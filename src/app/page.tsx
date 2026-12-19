@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   AudioLines,
   BarChart3,
+  BellRing,
   BookOpen,
   Check,
   CheckCircle2,
@@ -211,6 +212,8 @@ export default function Home() {
     eveningExercise: false,
   });
   const [showBedtimeScene, setShowBedtimeScene] = useState(false);
+  const [showAlarmPanel, setShowAlarmPanel] = useState(false);
+  const [alarmStartIntent, setAlarmStartIntent] = useState(false);
   const [devices, setDevices] = useState<MicDevice[]>([]);
   const [storage, setStorage] = useState({ used: 0, quota: 0 });
   const [persistent, setPersistent] = useState<boolean | null>(null);
@@ -1326,7 +1329,10 @@ export default function Home() {
           ) : (
             <button
               className="button-primary"
-              onClick={startRecording}
+              onClick={() => {
+                setAlarmStartIntent(true);
+                setShowAlarmPanel(true);
+              }}
               disabled={mode === "saving" || mode === "preparing"}
             >
               <AudioLines size={18} />
@@ -1339,6 +1345,22 @@ export default function Home() {
             </button>
           )}
         </div>
+        <button
+          type="button"
+          className="record-alarm-shortcut"
+          onClick={() => setShowAlarmPanel(true)}
+        >
+          <Clock3 size={15} />
+          <span>
+            <b>
+              {settings.alarm.enabled
+                ? `Будильник включён · ${settings.alarm.time}`
+                : "Выбрать будильник"}
+            </b>
+            <small>Время подъёма, отхода ко сну и дни повтора</small>
+          </span>
+          <ChevronRight size={15} />
+        </button>
         {mode === "idle" && !isTauri() && !secureContext && (
           <p className="secure-hint">
             <TriangleAlert size={13} /> Для доступа к микрофону нужен HTTPS или
@@ -1389,6 +1411,28 @@ export default function Home() {
       <div className="overview-grid">
         <div className="overview-primary">
           {renderRecordCard()}
+          <button
+            type="button"
+            className="overview-alarm-card"
+            onClick={() => setShowAlarmPanel(true)}
+          >
+            <span className="overview-alarm-icon">
+              <BellRing size={20} />
+            </span>
+            <span className="overview-alarm-copy">
+              <b>
+                {settings.alarm.enabled
+                  ? `Подъём в ${settings.alarm.time}`
+                  : "Настроить будильник"}
+              </b>
+              <small>
+                {settings.alarm.enabled
+                  ? `Отбой в ${settings.alarm.bedtime || "23:00"} · расписание на неделю`
+                  : "Время, дни повтора, звук и режим засыпания"}
+              </small>
+            </span>
+            <ChevronRight size={18} />
+          </button>
           <div className="week-card">
             <div className="card-heading">
               <div>
@@ -1927,6 +1971,7 @@ export default function Home() {
               <label htmlFor="profile-name">Имя или обращение</label>
               <input
                 id="profile-name"
+                placeholder="Например, Алексей"
                 value={settings.profile.name}
                 maxLength={80}
                 autoComplete="name"
@@ -1984,6 +2029,7 @@ export default function Home() {
                   min="1"
                   max="500"
                   step="0.1"
+                  placeholder="Например, 70"
                   value={settings.profile.weightKg ?? ""}
                   onChange={(event) =>
                     setSettings({
@@ -2006,6 +2052,7 @@ export default function Home() {
                   min="50"
                   max="250"
                   step="0.5"
+                  placeholder="Например, 175"
                   value={settings.profile.heightCm ?? ""}
                   onChange={(event) =>
                     setSettings({
@@ -2411,24 +2458,26 @@ export default function Home() {
           {page === "trends" && renderTrends()}
           {page === "journal" && renderJournal()}
           {page === "settings" && renderSettings()}
-          <div
-            className={
-              page === "settings"
-                ? "alarm-panel-host"
-                : "alarm-panel-host alarm-panel-host-hidden"
-            }
-            aria-hidden={page !== "settings"}
-          >
-            {settingsLoaded && (
-              <AlarmPanel
-                key={JSON.stringify(settings.alarm)}
-                settings={settings.alarm}
-                recordingActive={mode === "recording" && !paused}
-                currentLevel={level}
-                onSave={(alarm) => persistSettings({ ...settings, alarm })}
-              />
-            )}
-          </div>
+          {settingsLoaded && (
+            <AlarmPanel
+              key={JSON.stringify(settings.alarm)}
+              settings={settings.alarm}
+              recordingActive={mode === "recording" && !paused}
+              currentLevel={level}
+              open={showAlarmPanel}
+              startAfterSave={alarmStartIntent}
+              onClose={() => {
+                setShowAlarmPanel(false);
+                setAlarmStartIntent(false);
+              }}
+              onStartRecording={() => {
+                setShowAlarmPanel(false);
+                setAlarmStartIntent(false);
+                void startRecording();
+              }}
+              onSave={(alarm) => persistSettings({ ...settings, alarm })}
+            />
+          )}
           {page === "settings" && <AppFooter persistent={persistent} />}
         </div>
       </div>
@@ -2513,6 +2562,7 @@ function ProfileSetupDialog({
             <input
               autoComplete="name"
               maxLength={80}
+              placeholder="Например, Алексей"
               value={profile.name}
               onChange={(event) => update("name", event.target.value)}
             />
@@ -2546,6 +2596,7 @@ function ProfileSetupDialog({
                 min="1"
                 max="500"
                 step="0.1"
+                placeholder="Например, 70"
                 value={profile.weightKg ?? ""}
                 onChange={(event) =>
                   update(
@@ -2562,6 +2613,7 @@ function ProfileSetupDialog({
                 min="50"
                 max="250"
                 step="0.5"
+                placeholder="Например, 175"
                 value={profile.heightCm ?? ""}
                 onChange={(event) =>
                   update(

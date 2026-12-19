@@ -161,12 +161,23 @@ test("settings and local-storage actions show a visible success result", async (
     await user.click(
       screen.getByRole("button", { name: "Закрыть уведомление" }),
     );
+    await user.click(screen.getByRole("button", { name: "Обзор" }));
+    await user.click(
+      screen.getByRole("button", { name: /Настроить будильник/ }),
+    );
+    await screen.findByRole("dialog", { name: "Будильник" });
     await user.click(
       screen.getByRole("checkbox", {
         name: "Включить будильник на этом Mac",
       }),
     );
-    await user.selectOptions(screen.getByLabelText("Мелодия"), "wood-bird");
+    await user.click(screen.getByRole("button", { name: "8 часов" }));
+    await user.click(screen.getByRole("button", { name: "25 минут" }));
+    await user.selectOptions(
+      screen.getByLabelText("Звук будильника"),
+      "wood-bird",
+    );
+    await user.click(screen.getByRole("button", { name: "Вт" }));
     await user.click(
       screen.getByRole("button", { name: "Сохранить будильник" }),
     );
@@ -174,6 +185,9 @@ test("settings and local-storage actions show a visible success result", async (
     const savedAlarm = (await store.getSettings()).alarm;
     assert.equal(savedAlarm.enabled, true);
     assert.equal(savedAlarm.sound, "wood-bird");
+    assert.equal(savedAlarm.time, "08:25");
+    assert.equal(savedAlarm.repeatDays.includes(2), false);
+    assert.equal(savedAlarm.bedtime, "23:00");
   } finally {
     view.unmount();
     await clearTestDatabase();
@@ -493,6 +507,12 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
       within(navigation).getByRole("button", { name: /Записать ночь/ }),
     );
     await user.click(screen.getByRole("button", { name: /Начать запись/ }));
+    await screen.findByRole("dialog", { name: "Будильник" });
+    await user.click(
+      screen.getByRole("button", {
+        name: /Продолжить без изменения будильника/,
+      }),
+    );
     await screen.findByRole("button", { name: /Подготовка…/ });
     assert.ok(
       screen.getByText(/Проверяем хранилище и готовим локальную модель/),

@@ -47,14 +47,25 @@ export type UserProfile = {
   knownConditions: string;
   setupComplete: boolean;
 };
-export type AlarmSound = "soft-chime" | "wood-bird" | "warm-bell";
+export type AlarmSound =
+  | "soft-chime"
+  | "wood-bird"
+  | "warm-bell"
+  | "ocean"
+  | "rain"
+  | "piano"
+  | "custom";
 export type AlarmSettings = {
   enabled: boolean;
   time: string;
+  bedtime: string;
+  repeatDays: number[];
   wakeWindowMinutes: number;
   volume: number;
   sound: AlarmSound;
   fadeSeconds: number;
+  customAudioData?: string;
+  customAudioName?: string;
 };
 export type AppSettings = {
   deviceId: string;
@@ -88,6 +99,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   alarm: {
     enabled: false,
     time: "07:30",
+    bedtime: "23:00",
+    repeatDays: [1, 2, 3, 4, 5, 6, 0],
     wakeWindowMinutes: 20,
     volume: 0.7,
     sound: "soft-chime",

@@ -3197,34 +3197,97 @@ function NightDetail({
   const [current, setCurrent] = useState(0);
   const [length, setLength] = useState(night.duration);
   const [clipEnd, setClipEnd] = useState<number | null>(null);
+  const [playbackError, setPlaybackError] = useState("");
+  const [playbackLoading, setPlaybackLoading] = useState(false);
   const metrics = getNightAudioMetrics(night);
   useEffect(() => {
-    if (url && audioRef.current) audioRef.current.src = url;
+    const audio = audioRef.current;
+    if (!url || !audio) return;
+    audio.pause();
+    audio.src = url;
+    audio.load();
   }, [url, audioRef]);
+
+  const waitForAudioMetadata = (audio: HTMLAudioElement) => {
+    if (audio.readyState >= 1) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        cleanup();
+        reject(
+          new Error("Не удалось подготовить аудиофайл к воспроизведению."),
+        );
+      }, 12_000);
+      const cleanup = () => {
+        window.clearTimeout(timeout);
+        audio.removeEventListener("loadedmetadata", ready);
+        audio.removeEventListener("error", failed);
+      };
+      const ready = () => {
+        cleanup();
+        resolve();
+      };
+      const failed = () => {
+        cleanup();
+        reject(new Error("Браузер не смог прочитать аудиофайл этой записи."));
+      };
+      audio.addEventListener("loadedmetadata", ready, { once: true });
+      audio.addEventListener("error", failed, { once: true });
+      audio.load();
+    });
+  };
   const seek = (value: number) => {
     if (audioRef.current) audioRef.current.currentTime = value;
     setCurrent(value);
   };
-  const toggle = () => {
-    if (!audioRef.current) return;
-    setClipEnd(null);
-    if (playing) audioRef.current.pause();
-    else
-      void audioRef.current
-        .play()
-        .then(() => setPlaying(true))
-        .catch(() => setPlaying(false));
-  };
-  const playEvent = (event: SnoreEvent) => {
+  const toggle = async () => {
     const audio = audioRef.current;
     if (!audio || !url) return;
-    const from = Math.max(0, event.startSecond - 2);
-    setClipEnd(Math.min(length, event.endSecond + 2));
-    audio.currentTime = from;
-    void audio
-      .play()
-      .then(() => setPlaying(true))
-      .catch(() => setPlaying(false));
+    setClipEnd(null);
+    setPlaybackError("");
+    if (playing) {
+      audio.pause();
+      return;
+    }
+    setPlaybackLoading(true);
+    try {
+      await waitForAudioMetadata(audio);
+      await audio.play();
+      setPlaying(true);
+    } catch (error) {
+      setPlaying(false);
+      setPlaybackError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось воспроизвести запись. Проверьте звук устройства.",
+      );
+    } finally {
+      setPlaybackLoading(false);
+    }
+  };
+  const playEvent = async (event: SnoreEvent) => {
+    const audio = audioRef.current;
+    if (!audio || !url) return;
+    setPlaybackError("");
+    setPlaybackLoading(true);
+    try {
+      await waitForAudioMetadata(audio);
+      const from = Math.max(0, event.startSecond - 2);
+      const to = Math.min(audio.duration || length, event.endSecond + 2);
+      audio.currentTime = from;
+      setCurrent(from);
+      setClipEnd(to);
+      await audio.play();
+      setPlaying(true);
+    } catch (error) {
+      setPlaying(false);
+      setPlaybackError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось воспроизвести фрагмент.",
+      );
+    } finally {
+      setPlaybackLoading(false);
+    }
   };
   const fmt = (sec: number) =>
     `${pad(Math.floor(sec / 60))}:${pad(Math.floor(sec % 60))}`;
@@ -3423,11 +3486,12 @@ function NightDetail({
                     </span>
                     <button
                       type="button"
-                      disabled={!url}
+                      disabled={!url || playbackLoading}
                       onClick={() => playEvent(event)}
                       aria-label={`Прослушать фрагмент предполагаемого храпа около ${fmt(event.startSecond)}`}
                     >
-                      <Play size={13} fill="currentColor" /> Фрагмент
+                      <Play size={13} fill="currentColor" />
+                      {playbackLoading ? "Загрузка…" : "Фрагмент"}
                     </button>
                   </li>
                 ))}
@@ -3473,9 +3537,30 @@ function NightDetail({
               setLength(event.currentTarget.duration);
           }}
           onEnded={() => setPlaying(false)}
-          onPlay={() => setPlaying(true)}
+          onPlay={() => {
+            setPlaybackError("");
+            setPlaying(true);
+          }}
           onPause={() => setPlaying(false)}
+          onError={() => {
+            if (url) {
+              setPlaying(false);
+              setPlaybackError(
+                "Не удалось загрузить аудио. Проверьте, что запись полностью сохранена и формат поддерживается браузером.",
+              );
+            }
+          }}
         />
+        {playbackLoading && (
+          <p className="audio-loading" role="status" aria-live="polite">
+            Подготавливаем аудио…
+          </p>
+        )}
+        {playbackError && (
+          <p className="audio-playback-error" role="status" aria-live="polite">
+            {playbackError}
+          </p>
+        )}
         {url && (
           <div className="audio-controls">
             <button

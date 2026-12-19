@@ -116,6 +116,23 @@
   line-height: 1.5;
 }
 
+.audio-loading,
+.audio-playback-error {
+  margin: 9px 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.audio-loading {
+  background: #f0f4ed;
+  color: #465c49;
+}
+.audio-playback-error {
+  background: #fff0ed;
+  color: #8a4237;
+}
+
 .night-metric-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

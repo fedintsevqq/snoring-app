@@ -306,7 +306,17 @@ test("history shows model-marked events and plays only their nearby audio interv
     0,
     new Blob(["mock-night-audio"], { type: night.mimeType }),
   );
-  dom.window.HTMLMediaElement.prototype.play = () => Promise.resolve();
+  let playCalls = 0;
+  dom.window.HTMLMediaElement.prototype.play = function play() {
+    playCalls += 1;
+    return Promise.resolve();
+  };
+  dom.window.HTMLMediaElement.prototype.pause = function pause() {};
+  dom.window.HTMLMediaElement.prototype.load = function load() {
+    Object.defineProperty(this, "readyState", { configurable: true, value: 1 });
+    Object.defineProperty(this, "duration", { configurable: true, value: 120 });
+    this.dispatchEvent(new dom.window.Event("loadedmetadata"));
+  };
   await prepareSettings(store);
   const user = userEvent.setup();
   const view = render(React.createElement(Home));
@@ -329,6 +339,8 @@ test("history shows model-marked events and plays only their nearby audio interv
     );
     assert.ok(screen.getByText("Предполагаемый храп"));
     assert.ok(screen.getByText("Оценка модели 0.42"));
+    await user.click(screen.getByRole("button", { name: "Воспроизвести" }));
+    await waitFor(() => assert.equal(playCalls, 1));
     const eventButton = screen.getByRole("button", {
       name: /Прослушать фрагмент предполагаемого храпа/,
     });
@@ -339,6 +351,7 @@ test("history shows model-marked events and plays only their nearby audio interv
     await waitFor(() =>
       assert.equal(document.querySelector("audio")?.currentTime, 10.5),
     );
+    await waitFor(() => assert.equal(playCalls, 2));
   } finally {
     view.unmount();
     await clearTestDatabase();

@@ -19,7 +19,10 @@ import type {
   AlarmSettings,
   AlarmSound,
 } from "@/lib/recordings";
-import { chooseQuietWakeDelay } from "@/lib/sleep-insights";
+import {
+  canUseAcousticWakeWindow,
+  chooseQuietWakeDelay,
+} from "@/lib/sleep-insights";
 
 const toneSequences: Partial<Record<AlarmSound, number[]>> = {
   "soft-chime": [523, 659, 784, 659],
@@ -167,6 +170,7 @@ export function AlarmPanel({
   settings,
   recordingActive,
   currentLevel,
+  audioMeterAvailable,
   open,
   startAfterSave,
   onClose,
@@ -177,6 +181,7 @@ export function AlarmPanel({
   settings: AlarmSettings;
   recordingActive: boolean;
   currentLevel: number;
+  audioMeterAvailable: boolean;
   open: boolean;
   startAfterSave: boolean;
   onClose: () => void;
@@ -339,10 +344,26 @@ export function AlarmPanel({
         void playSound(false, settings);
         if (settings.stopRecordingAtAlarm && recordingActive)
           onAlarmStartRef.current();
-        setScheduleMessage(`${nextSchedule.label}: наступило выбранное время.`);
+        setScheduleMessage(
+          nextSchedule.wakeWindowMinutes > 0 &&
+            !canUseAcousticWakeWindow(
+              nextSchedule.wakeWindowMinutes,
+              recordingActive,
+              audioMeterAvailable,
+            )
+            ? `${nextSchedule.label}: наступило выбранное время. Умный акустический режим не сработал без активной записи и анализа микрофона.`
+            : `${nextSchedule.label}: наступило выбранное время.`,
+        );
         return;
       }
-      if (recordingActive && now >= windowStart) {
+      if (
+        canUseAcousticWakeWindow(
+          nextSchedule.wakeWindowMinutes,
+          recordingActive,
+          audioMeterAvailable,
+        ) &&
+        now >= windowStart
+      ) {
         if (levelRef.current <= 0.025) {
           quietStartedAt ??= now;
           const quietFor = (now - quietStartedAt) / 1_000;
@@ -361,7 +382,7 @@ export function AlarmPanel({
       }
     }, 1_000);
     return () => window.clearInterval(timer);
-  }, [recordingActive, ringing, settings, playSound]);
+  }, [audioMeterAvailable, recordingActive, ringing, settings, playSound]);
 
   useEffect(
     () => () => {
@@ -697,9 +718,9 @@ export function AlarmPanel({
             </select>
           </label>
           <label className="settings-control">
-            Окно тихого пробуждения
+            Умное пробуждение до выбранного времени
             <select
-              aria-label="Окно тихого пробуждения"
+              aria-label="Окно умного пробуждения"
               value={draft.wakeWindowMinutes}
               onChange={(event) =>
                 setDraft({
@@ -708,11 +729,15 @@ export function AlarmPanel({
                 })
               }
             >
-              <option value={0}>Только в выбранное время</option>
-              <option value={10}>До 10 минут раньше</option>
-              <option value={20}>До 20 минут раньше</option>
-              <option value={30}>До 30 минут раньше</option>
+              <option value={0}>Выключено — в заданное время</option>
+              <option value={10}>В течение последних 10 минут</option>
+              <option value={20}>В течение последних 20 минут</option>
+              <option value={30}>В течение последних 30 минут</option>
             </select>
+            <small className="alarm-field-hint">
+              Экспериментально: во время записи ищет 90 секунд тихого звука и
+              будит раньше; иначе — в заданное время. Фазы сна не определяются.
+            </small>
           </label>
         </div>
         <label className="alarm-file-picker">
@@ -779,11 +804,14 @@ export function AlarmPanel({
           </span>
         </label>
         <p className="sleep-safety-note">
-          Тихий интервал — только акустическая эвристика, не REM и не стадия
-          сна. При отсутствии непрерывной записи будильник сработает в заданное
-          время. Приложение должно оставаться открытым, а Mac — бодрствовать;
-          будильник не гарантирован после закрытия приложения или выключения
-          устройства.
+          Это доступный на Mac экспериментальный способ выбрать тихое окно, а не
+          определение лёгкой/глубокой стадии или REM. Микрофон не может надёжно
+          определить фазу сна или момент засыпания. Для настоящего пробуждения
+          по фазам понадобится интеграция с носимым датчиком. При отсутствии
+          активной записи или анализа микрофона сработает обычный будильник.
+          Приложение должно оставаться открытым, а Mac — бодрствовать; после
+          закрытия приложения или выключения устройства будильник не
+          гарантирован.
         </p>
         {(settings.enabled ||
           settings.extraSchedules?.some((schedule) => schedule.enabled)) &&

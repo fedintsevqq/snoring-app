@@ -138,6 +138,19 @@ export function calculateBmi(
   return weightKg / (heightM * heightM);
 }
 
+export function canUseAcousticWakeWindow(
+  wakeWindowMinutes: number,
+  recordingActive: boolean,
+  audioMeterAvailable: boolean,
+): boolean {
+  return (
+    Number.isFinite(wakeWindowMinutes) &&
+    wakeWindowMinutes > 0 &&
+    recordingActive &&
+    audioMeterAvailable
+  );
+}
+
 export function chooseQuietWakeDelay(
   currentLevel: number,
   quietForSeconds: number,

@@ -192,6 +192,7 @@ export default function Home() {
   const [paused, setPaused] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [level, setLevel] = useState(0);
+  const [audioMeterAvailable, setAudioMeterAvailable] = useState(false);
   const [audioFormat, setAudioFormat] = useState("ОПУС");
   const [snoreEventCount, setSnoreEventCount] = useState(0);
   const [recordings, setRecordings] = useState<Recording[]>([]);
@@ -491,6 +492,7 @@ export default function Home() {
 
   const startRecording = async () => {
     if (mode !== "idle") return;
+    setAudioMeterAvailable(false);
     let pendingMeta: Recording | null = null;
     setNotice(null);
     if (
@@ -730,6 +732,7 @@ export default function Home() {
         setMode("idle");
         setPaused(false);
         setLevel(0);
+        setAudioMeterAvailable(false);
       };
       recorderRef.current = recorder;
       let analyser: AnalyserNode | null = null;
@@ -740,6 +743,7 @@ export default function Home() {
         analyser.fftSize = 512;
         context.createMediaStreamSource(stream).connect(analyser);
         if (context.state === "suspended") await context.resume();
+        setAudioMeterAvailable(true);
       } catch {
         analyser = null;
         if (audioContextRef.current)
@@ -2473,6 +2477,7 @@ export default function Home() {
               settings={settings.alarm}
               recordingActive={mode === "recording" && !paused}
               currentLevel={level}
+              audioMeterAvailable={audioMeterAvailable}
               open={showAlarmPanel}
               startAfterSave={alarmStartIntent}
               onClose={() => {

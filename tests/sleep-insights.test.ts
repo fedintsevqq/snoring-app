@@ -4,6 +4,7 @@ import type { Recording } from "../src/lib/recordings";
 import {
   ageInYears,
   calculateBmi,
+  canUseAcousticWakeWindow,
   chooseQuietWakeDelay,
   getNightAudioMetrics,
   toRelativeDbfs,
@@ -83,6 +84,10 @@ test("calculates adult-only profile helpers and chooses a quiet wake moment only
   assert.equal(ageInYears("2040-01-01", new Date("2026-06-02T12:00:00")), null);
   assert.equal(calculateBmi(70, 175), 70 / 1.75 ** 2);
   assert.equal(calculateBmi(0, 175), null);
+  assert.equal(canUseAcousticWakeWindow(20, true, true), true);
+  assert.equal(canUseAcousticWakeWindow(20, false, true), false);
+  assert.equal(canUseAcousticWakeWindow(20, true, false), false);
+  assert.equal(canUseAcousticWakeWindow(0, true, true), false);
   assert.equal(chooseQuietWakeDelay(0.02, 90), true);
   assert.equal(chooseQuietWakeDelay(0.04, 200), false);
   assert.equal(chooseQuietWakeDelay(0.01, 30), false);

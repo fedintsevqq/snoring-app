@@ -198,6 +198,8 @@ test("fills newly introduced profile and alarm defaults when reading older setti
   assert.equal(settings.deviceId, "old-microphone");
   assert.equal(settings.profile.setupComplete, false);
   assert.equal(settings.alarm.enabled, false);
+  assert.equal(settings.alarm.stopRecordingAtAlarm, true);
+  assert.deepEqual(settings.alarm.extraSchedules, []);
 });
 
 test("clears recordings, audio parts, journals, and saved settings together", async () => {

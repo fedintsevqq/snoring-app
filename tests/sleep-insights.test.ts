@@ -38,9 +38,30 @@ test("reports acoustic metrics as relative levels, never calibrated dB SPL", () 
   assert.ok(metrics.averageCandidateEventDbfs !== null);
   assert.equal(metrics.peakCandidateEventDbfs, 20 * Math.log10(0.5));
   assert.equal(metrics.meanModelScore, 0.5);
+  assert.equal(metrics.candidateSnoreSharePercent, (25 / 3_600) * 100);
   assert.equal(metrics.analysisCoveragePercent, 80);
   assert.equal(toRelativeDbfs(0), -100);
   assert.equal(toRelativeDbfs(-1), null);
+});
+
+test("clips and merges overlapping candidate markers for a transparent night-share score", () => {
+  const metrics = getNightAudioMetrics({
+    ...baseRecording,
+    duration: 1_000,
+    snoreEvents: [
+      { id: "a", startSecond: -10, endSecond: 100, score: 0.6, model: "test" },
+      { id: "b", startSecond: 80, endSecond: 150, score: 0.7, model: "test" },
+      {
+        id: "outside",
+        startSecond: 2_000,
+        endSecond: 2_100,
+        score: 0.9,
+        model: "test",
+      },
+    ],
+  });
+  assert.equal(metrics.estimatedEventMinutes, 2.5);
+  assert.equal(metrics.candidateSnoreSharePercent, 15);
 });
 
 test("does not fabricate rates or levels for empty, invalid or zero-duration nights", () => {

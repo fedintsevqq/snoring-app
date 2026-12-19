@@ -13,6 +13,7 @@
     "desktop:dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "desktop:build": "npm run build && tauri build --config src-tauri/security.generated.conf.json",
     "test": "tsx --test tests/*.test.ts tests/*.test.tsx",
+    "qa:mcp": "node scripts/qa-mcp-server.mjs",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"src-tauri/**/*.json\" \"scripts/*.mjs\" \"tests/*.test.{ts,tsx}\" \".github/workflows/*.yml\" .github/dependabot.yml eslint.config.mjs package.json next.config.ts tsconfig.json README.md"
   },
   "dependencies": {
@@ -29,6 +30,7 @@
     "postcss": "^8.5.35"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@tauri-apps/cli": "^2.8.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
@@ -43,6 +45,7 @@
     "jsdom": "^27.4.0",
     "prettier": "^3.10.3",
     "tsx": "^4.20.6",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "zod": "^4.6.7"
   }
 }

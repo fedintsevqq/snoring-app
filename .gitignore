@@ -9,6 +9,7 @@ target/
 src-tauri/security.generated.conf.json
 dist/
 out/
+.qa/
 .next/
 DerivedData/
 xcuserdata/

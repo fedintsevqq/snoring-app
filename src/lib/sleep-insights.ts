@@ -25,6 +25,7 @@ export type NightAudioMetrics = {
   averageCandidateEventDbfs: number | null;
   peakCandidateEventDbfs: number | null;
   meanModelScore: number | null;
+  candidateSnoreSharePercent: number | null;
   analysisCoveragePercent: number | null;
 };
 
@@ -53,10 +54,29 @@ export function getNightAudioMetrics(recording: Recording): NightAudioMetrics {
     .map((event) => event.score)
     .filter((score) => Number.isFinite(score) && score >= 0);
   const hours = recording.duration > 0 ? recording.duration / 3600 : 0;
-  const totalEventSeconds = events.reduce(
-    (total, event) => total + event.endSecond - event.startSecond,
-    0,
-  );
+  const intervals = events
+    .map((event) => ({
+      start: Math.max(0, event.startSecond),
+      end: Math.min(recording.duration, event.endSecond),
+    }))
+    .filter((event) => event.end > event.start)
+    .sort((a, b) => a.start - b.start);
+  let totalEventSeconds = 0;
+  let intervalStart: number | null = null;
+  let intervalEnd = 0;
+  for (const interval of intervals) {
+    if (intervalStart === null) {
+      intervalStart = interval.start;
+      intervalEnd = interval.end;
+    } else if (interval.start <= intervalEnd) {
+      intervalEnd = Math.max(intervalEnd, interval.end);
+    } else {
+      totalEventSeconds += intervalEnd - intervalStart;
+      intervalStart = interval.start;
+      intervalEnd = interval.end;
+    }
+  }
+  if (intervalStart !== null) totalEventSeconds += intervalEnd - intervalStart;
   return {
     eventCount: events.length,
     estimatedEventMinutes: totalEventSeconds / 60,
@@ -76,6 +96,12 @@ export function getNightAudioMetrics(recording: Recording): NightAudioMetrics {
       : null,
     meanModelScore: scores.length
       ? scores.reduce((total, score) => total + score, 0) / scores.length
+      : null,
+    candidateSnoreSharePercent: hours
+      ? Math.max(
+          0,
+          Math.min(100, (totalEventSeconds / recording.duration) * 100),
+        )
       : null,
     analysisCoveragePercent:
       recording.snoreAnalysisCoverage === undefined

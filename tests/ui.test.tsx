@@ -178,6 +178,8 @@ test("settings and local-storage actions show a visible success result", async (
       "wood-bird",
     );
     await user.click(screen.getByRole("button", { name: "Вт" }));
+    await user.click(screen.getByRole("button", { name: /Добавить/ }));
+    assert.ok(screen.getByLabelText("Время подъёма Будильник 2"));
     await user.click(
       screen.getByRole("button", { name: "Сохранить будильник" }),
     );
@@ -188,6 +190,12 @@ test("settings and local-storage actions show a visible success result", async (
     assert.equal(savedAlarm.time, "08:25");
     assert.equal(savedAlarm.repeatDays.includes(2), false);
     assert.equal(savedAlarm.bedtime, "23:00");
+    assert.equal(savedAlarm.stopRecordingAtAlarm, true);
+    assert.equal(savedAlarm.extraSchedules?.length, 1);
+    assert.deepEqual(
+      savedAlarm.extraSchedules?.[0].repeatDays,
+      [1, 2, 3, 4, 5],
+    );
   } finally {
     view.unmount();
     await clearTestDatabase();

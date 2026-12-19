@@ -225,6 +225,9 @@ export default function Home() {
   const [playerUrl, setPlayerUrl] = useState<string | null>(null);
   const [journalNight, setJournalNight] = useState<Recording | null>(null);
   const now = useSyncExternalStore(subscribeClock, getClockSnapshot, () => 0);
+  const firstEnabledExtraAlarm = settings.alarm.extraSchedules?.find(
+    (schedule) => schedule.enabled,
+  );
   const secureContext = useSyncExternalStore(
     subscribeSecureContext,
     getSecureContext,
@@ -1355,7 +1358,9 @@ export default function Home() {
             <b>
               {settings.alarm.enabled
                 ? `Будильник включён · ${settings.alarm.time}`
-                : "Выбрать будильник"}
+                : firstEnabledExtraAlarm
+                  ? `${firstEnabledExtraAlarm.label} включён · ${firstEnabledExtraAlarm.time}`
+                  : "Выбрать будильник"}
             </b>
             <small>Время подъёма, отхода ко сну и дни повтора</small>
           </span>
@@ -1423,12 +1428,16 @@ export default function Home() {
               <b>
                 {settings.alarm.enabled
                   ? `Подъём в ${settings.alarm.time}`
-                  : "Настроить будильник"}
+                  : firstEnabledExtraAlarm
+                    ? `${firstEnabledExtraAlarm.label}: ${firstEnabledExtraAlarm.time}`
+                    : "Настроить будильник"}
               </b>
               <small>
                 {settings.alarm.enabled
-                  ? `Отбой в ${settings.alarm.bedtime || "23:00"} · расписание на неделю`
-                  : "Время, дни повтора, звук и режим засыпания"}
+                  ? `Отбой в ${settings.alarm.bedtime || "23:00"} · дни повтора настроены`
+                  : firstEnabledExtraAlarm
+                    ? `Отбой в ${firstEnabledExtraAlarm.bedtime} · ${settings.alarm.extraSchedules?.filter((schedule) => schedule.enabled).length ?? 0} расписаний активно`
+                    : "Время, дни повтора, звук и режим засыпания"}
               </small>
             </span>
             <ChevronRight size={18} />
@@ -2475,6 +2484,9 @@ export default function Home() {
                 setAlarmStartIntent(false);
                 void startRecording();
               }}
+              onAlarmStart={() => {
+                if (mode === "recording") void stopRecording();
+              }}
               onSave={(alarm) => persistSettings({ ...settings, alarm })}
             />
           )}
@@ -3259,6 +3271,14 @@ function NightDetail({
           aria-label="Акустические показатели ночи"
         >
           <div>
+            <span>Индекс отмеченного времени (0–100%)</span>
+            <b>
+              {metrics.candidateSnoreSharePercent === null
+                ? "—"
+                : `${metrics.candidateSnoreSharePercent.toFixed(2)}%`}
+            </b>
+          </div>
+          <div>
             <span>Метки предполагаемого храпа</span>
             <b>{metrics.eventCount}</b>
           </div>
@@ -3304,10 +3324,12 @@ function NightDetail({
           </div>
         </div>
         <p className="snore-disclaimer">
-          dBFS — относительный цифровой уровень этого микрофона, не громкость в
-          dB SPL. На показания влияют микрофон, расстояние и автоматическая
-          регулировка; по ним нельзя сравнивать разные устройства или оценивать
-          тяжесть заболевания.
+          Индекс 0–100% — только доля времени записи, отмеченная моделью как
+          предполагаемый храп; это не клиническая шкала и не сопоставимо со
+          SnoreLab Score. dBFS — относительный цифровой уровень микрофона, не
+          громкость в dB SPL. На него влияют микрофон, расстояние и
+          автоматическая регулировка; эти данные не оценивают тяжесть
+          заболевания.
         </p>
         <div className="waveform-box">
           <div
@@ -3609,6 +3631,19 @@ function JournalEditor({
               <option value="back">На спине</option>
               <option value="stomach">На животе</option>
             </select>
+          </label>
+          <label>
+            Что пробовали в эту ночь? (необязательно)
+            <textarea
+              aria-label="Что пробовали в эту ночь"
+              value={journal.remedies ?? ""}
+              onChange={(event) =>
+                setJournal({ ...journal, remedies: event.target.value })
+              }
+              placeholder="Например: спал на боку, использовал увлажнитель или устройство, назначенное врачом. Это дневник, не рекомендация."
+              maxLength={1000}
+              rows={2}
+            />
           </label>
           <label>
             Насколько отдохнули?{" "}

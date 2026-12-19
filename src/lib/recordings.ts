@@ -36,6 +36,7 @@ export type NightJournal = {
   position: "side" | "back" | "stomach" | "unknown";
   rested: number;
   note: string;
+  remedies?: string;
   updatedAt: number;
 };
 export type UserProfile = {
@@ -55,6 +56,15 @@ export type AlarmSound =
   | "rain"
   | "piano"
   | "custom";
+export type AlarmSchedule = {
+  id: string;
+  label: string;
+  enabled: boolean;
+  time: string;
+  bedtime: string;
+  repeatDays: number[];
+  wakeWindowMinutes: number;
+};
 export type AlarmSettings = {
   enabled: boolean;
   time: string;
@@ -64,8 +74,10 @@ export type AlarmSettings = {
   volume: number;
   sound: AlarmSound;
   fadeSeconds: number;
+  stopRecordingAtAlarm: boolean;
   customAudioData?: string;
   customAudioName?: string;
+  extraSchedules?: AlarmSchedule[];
 };
 export type AppSettings = {
   deviceId: string;
@@ -105,6 +117,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     volume: 0.7,
     sound: "soft-chime",
     fadeSeconds: 30,
+    stopRecordingAtAlarm: true,
+    extraSchedules: [],
   },
 };
 

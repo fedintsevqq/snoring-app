@@ -7,13 +7,18 @@ import {
   Moon,
   Pause,
   Play,
+  Plus,
   Sparkles,
   Sun,
   Volume2,
   X,
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { AlarmSettings, AlarmSound } from "@/lib/recordings";
+import type {
+  AlarmSchedule,
+  AlarmSettings,
+  AlarmSound,
+} from "@/lib/recordings";
 import { chooseQuietWakeDelay } from "@/lib/sleep-insights";
 
 const toneSequences: Partial<Record<AlarmSound, number[]>> = {
@@ -166,6 +171,7 @@ export function AlarmPanel({
   startAfterSave,
   onClose,
   onStartRecording,
+  onAlarmStart,
   onSave,
 }: {
   settings: AlarmSettings;
@@ -175,6 +181,7 @@ export function AlarmPanel({
   startAfterSave: boolean;
   onClose: () => void;
   onStartRecording: () => void;
+  onAlarmStart: () => void;
   onSave: (settings: AlarmSettings) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(settings);
@@ -191,6 +198,11 @@ export function AlarmPanel({
     previewTimeout?: number;
   } | null>(null);
   const snoozeUntilRef = useRef<number | undefined>(undefined);
+  const onAlarmStartRef = useRef(onAlarmStart);
+
+  useEffect(() => {
+    onAlarmStartRef.current = onAlarmStart;
+  }, [onAlarmStart]);
 
   useEffect(() => {
     levelRef.current = currentLevel;
@@ -280,9 +292,33 @@ export function AlarmPanel({
   );
 
   useEffect(() => {
-    if (!settings.enabled || ringing) return;
-    const targetAt = nextAlarmAt(settings.time, settings.repeatDays);
-    const windowStart = targetAt - settings.wakeWindowMinutes * 60_000;
+    const schedules = [
+      ...(settings.enabled
+        ? [
+            {
+              label: "Будильник",
+              time: settings.time,
+              repeatDays: settings.repeatDays,
+              wakeWindowMinutes: settings.wakeWindowMinutes,
+            },
+          ]
+        : []),
+      ...(settings.extraSchedules ?? [])
+        .filter((schedule) => schedule.enabled)
+        .map((schedule) => ({
+          ...schedule,
+          wakeWindowMinutes: schedule.wakeWindowMinutes,
+        })),
+    ];
+    if (!schedules.length || ringing) return;
+    const nextSchedule = schedules
+      .map((schedule) => ({
+        ...schedule,
+        targetAt: nextAlarmAt(schedule.time, schedule.repeatDays),
+      }))
+      .sort((a, b) => a.targetAt - b.targetAt)[0];
+    const targetAt = nextSchedule.targetAt;
+    const windowStart = targetAt - nextSchedule.wakeWindowMinutes * 60_000;
     let quietStartedAt: number | null = null;
     const timer = window.setInterval(() => {
       const now = Date.now();
@@ -292,6 +328,8 @@ export function AlarmPanel({
           snoozeUntilRef.current = undefined;
           setRinging(true);
           void playSound(false, settings);
+          if (settings.stopRecordingAtAlarm && recordingActive)
+            onAlarmStartRef.current();
           setScheduleMessage("Будильник: время отложенного пробуждения.");
         }
         return;
@@ -299,7 +337,9 @@ export function AlarmPanel({
       if (now >= targetAt) {
         setRinging(true);
         void playSound(false, settings);
-        setScheduleMessage("Будильник: наступило выбранное время.");
+        if (settings.stopRecordingAtAlarm && recordingActive)
+          onAlarmStartRef.current();
+        setScheduleMessage(`${nextSchedule.label}: наступило выбранное время.`);
         return;
       }
       if (recordingActive && now >= windowStart) {
@@ -309,6 +349,8 @@ export function AlarmPanel({
           if (chooseQuietWakeDelay(levelRef.current, quietFor)) {
             setRinging(true);
             void playSound(false, settings);
+            if (settings.stopRecordingAtAlarm && recordingActive)
+              onAlarmStartRef.current();
             setScheduleMessage(
               "Экспериментальное пробуждение в тихом акустическом интервале — это не определение фазы сна.",
             );
@@ -328,6 +370,33 @@ export function AlarmPanel({
     },
     [stopSound],
   );
+
+  const updateExtraSchedule = (id: string, update: Partial<AlarmSchedule>) =>
+    setDraft((current) => ({
+      ...current,
+      extraSchedules: (current.extraSchedules ?? []).map((schedule) =>
+        schedule.id === id ? { ...schedule, ...update } : schedule,
+      ),
+    }));
+  const addExtraSchedule = () => {
+    const number = (draft.extraSchedules?.length ?? 0) + 2;
+    const extraSchedules = draft.extraSchedules ?? [];
+    setDraft({
+      ...draft,
+      extraSchedules: [
+        ...extraSchedules,
+        {
+          id: `alarm-${Date.now()}`,
+          label: `Будильник ${number}`,
+          enabled: true,
+          time: "08:00",
+          bedtime: draft.bedtime,
+          repeatDays: [1, 2, 3, 4, 5],
+          wakeWindowMinutes: draft.wakeWindowMinutes,
+        },
+      ],
+    });
+  };
 
   const save = async () => {
     if (draft.enabled) {
@@ -447,14 +516,15 @@ export function AlarmPanel({
                   key={value}
                   className={active ? "selected" : ""}
                   aria-pressed={active}
-                  onClick={() =>
+                  onClick={() => {
+                    if (active && draft.repeatDays.length === 1) return;
                     setDraft({
                       ...draft,
                       repeatDays: active
                         ? draft.repeatDays.filter((day) => day !== value)
                         : [...draft.repeatDays, value].sort((a, b) => a - b),
-                    })
-                  }
+                    });
+                  }}
                 >
                   {label}
                 </button>
@@ -462,9 +532,132 @@ export function AlarmPanel({
             })}
           </div>
           <small className="alarm-field-hint">
-            Не выбраны дни — будильник повторяется ежедневно.
+            Выберите дни повтора; должен оставаться выбран хотя бы один день.
           </small>
         </div>
+        <section
+          className="alarm-extra-schedules"
+          aria-labelledby="extra-alarm-title"
+        >
+          <div className="alarm-extra-heading">
+            <div>
+              <span id="extra-alarm-title" className="alarm-field-title">
+                Другие расписания
+              </span>
+              <small className="alarm-field-hint">
+                Добавьте отдельный подъём с собственными днями недели.
+              </small>
+            </div>
+            <button
+              type="button"
+              className="outline-button"
+              onClick={addExtraSchedule}
+            >
+              <Plus size={14} /> Добавить
+            </button>
+          </div>
+          {(draft.extraSchedules ?? []).map((schedule) => (
+            <div className="alarm-extra-card" key={schedule.id}>
+              <div className="alarm-extra-card-top">
+                <label className="alarm-extra-toggle">
+                  <input
+                    type="checkbox"
+                    checked={schedule.enabled}
+                    onChange={(event) =>
+                      updateExtraSchedule(schedule.id, {
+                        enabled: event.target.checked,
+                      })
+                    }
+                  />
+                  <span>Активен</span>
+                </label>
+                <input
+                  aria-label={`Название ${schedule.label}`}
+                  className="alarm-extra-name"
+                  value={schedule.label}
+                  maxLength={32}
+                  onChange={(event) =>
+                    updateExtraSchedule(schedule.id, {
+                      label: event.target.value || "Будильник",
+                    })
+                  }
+                />
+                <button
+                  type="button"
+                  className="alarm-remove"
+                  aria-label={`Удалить ${schedule.label}`}
+                  onClick={() =>
+                    setDraft({
+                      ...draft,
+                      extraSchedules: (draft.extraSchedules ?? []).filter(
+                        (item) => item.id !== schedule.id,
+                      ),
+                    })
+                  }
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="alarm-extra-times">
+                <label className="settings-control">
+                  Время подъёма
+                  <input
+                    aria-label={`Время подъёма ${schedule.label}`}
+                    type="time"
+                    value={schedule.time}
+                    onChange={(event) =>
+                      updateExtraSchedule(schedule.id, {
+                        time: event.target.value,
+                      })
+                    }
+                  />
+                </label>
+                <label className="settings-control">
+                  Время отбоя
+                  <input
+                    aria-label={`Время отбоя ${schedule.label}`}
+                    type="time"
+                    value={schedule.bedtime}
+                    onChange={(event) =>
+                      updateExtraSchedule(schedule.id, {
+                        bedtime: event.target.value,
+                      })
+                    }
+                  />
+                </label>
+              </div>
+              <div
+                className="alarm-day-picker"
+                role="group"
+                aria-label={`Дни повтора ${schedule.label}`}
+              >
+                {weekDays.map(({ label, value }) => {
+                  const active = schedule.repeatDays.includes(value);
+                  return (
+                    <button
+                      type="button"
+                      key={value}
+                      className={active ? "selected" : ""}
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (active && schedule.repeatDays.length === 1) return;
+                        updateExtraSchedule(schedule.id, {
+                          repeatDays: active
+                            ? schedule.repeatDays.filter((day) => day !== value)
+                            : [...schedule.repeatDays, value].sort(
+                                (a, b) => a - b,
+                              ),
+                        });
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </section>
         <div className="profile-grid alarm-options-grid">
           <label className="settings-control">
             Звук будильника
@@ -570,6 +763,21 @@ export function AlarmPanel({
             }
           />
         </label>
+        <label className="alarm-stop-recording">
+          <input
+            type="checkbox"
+            checked={draft.stopRecordingAtAlarm}
+            onChange={(event) =>
+              setDraft({ ...draft, stopRecordingAtAlarm: event.target.checked })
+            }
+          />
+          <span>
+            <b>Завершать запись, когда будильник сработает</b>
+            <small>
+              Отключите, если нужно оставить микрофон включённым после подъёма.
+            </small>
+          </span>
+        </label>
         <p className="sleep-safety-note">
           Тихий интервал — только акустическая эвристика, не REM и не стадия
           сна. При отсутствии непрерывной записи будильник сработает в заданное
@@ -577,11 +785,13 @@ export function AlarmPanel({
           будильник не гарантирован после закрытия приложения или выключения
           устройства.
         </p>
-        {settings.enabled && scheduleMessage && (
-          <p className="alarm-status" role="status">
-            {scheduleMessage}
-          </p>
-        )}
+        {(settings.enabled ||
+          settings.extraSchedules?.some((schedule) => schedule.enabled)) &&
+          scheduleMessage && (
+            <p className="alarm-status" role="status">
+              {scheduleMessage}
+            </p>
+          )}
         {ringing ? (
           <div className="alarm-actions">
             <button className="button-primary small" onClick={stopAlarm}>

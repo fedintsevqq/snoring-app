@@ -28,15 +28,40 @@ export type NightJournal = {
   caffeine: boolean;
   lateMeal: boolean;
   congestion: boolean;
+  nicotine?: boolean;
+  eveningExercise?: boolean;
+  witnessedBreathingPause?: boolean;
+  daytimeSleepiness?: boolean;
+  morningHeadache?: boolean;
   position: "side" | "back" | "stomach" | "unknown";
   rested: number;
   note: string;
   updatedAt: number;
 };
+export type UserProfile = {
+  name: string;
+  birthDate: string;
+  sex: "female" | "male" | "unspecified";
+  weightKg: number | null;
+  heightCm: number | null;
+  knownConditions: string;
+  setupComplete: boolean;
+};
+export type AlarmSound = "soft-chime" | "wood-bird" | "warm-bell";
+export type AlarmSettings = {
+  enabled: boolean;
+  time: string;
+  wakeWindowMinutes: number;
+  volume: number;
+  sound: AlarmSound;
+  fadeSeconds: number;
+};
 export type AppSettings = {
   deviceId: string;
   bitrate: number;
   keepAwake: boolean;
+  profile: UserProfile;
+  alarm: AlarmSettings;
 };
 type AudioPart = {
   key: string;
@@ -47,10 +72,27 @@ type AudioPart = {
 
 const DB_NAME = "hrapnet-local";
 const DB_VERSION = 2;
-const DEFAULT_SETTINGS: AppSettings = {
+export const DEFAULT_SETTINGS: AppSettings = {
   deviceId: "",
-  bitrate: 20000,
+  bitrate: 20_000,
   keepAwake: true,
+  profile: {
+    name: "",
+    birthDate: "",
+    sex: "unspecified",
+    weightKg: null,
+    heightCm: null,
+    knownConditions: "",
+    setupComplete: false,
+  },
+  alarm: {
+    enabled: false,
+    time: "07:30",
+    wakeWindowMinutes: 20,
+    volume: 0.7,
+    sound: "soft-chime",
+    fadeSeconds: 30,
+  },
 };
 
 function openDb(): Promise<IDBDatabase> {
@@ -137,7 +179,11 @@ function run<T>(
 }
 
 export async function requestPersistentStorage(): Promise<boolean> {
-  if (navigator.storage?.persist) return navigator.storage.persist();
+  try {
+    if (navigator.storage?.persist) return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
   return false;
 }
 
@@ -353,14 +399,19 @@ export const getJournal = (id: string) =>
   );
 export const saveJournal = (journal: NightJournal) =>
   run("journal", (tx) => tx.objectStore("journal").put(journal));
-export const getSettings = async (): Promise<AppSettings> =>
-  (
-    await run<{ key: string; value: AppSettings } | undefined>(
-      "settings",
-      (tx) => tx.objectStore("settings").get("app"),
-    )
-  )?.value ?? DEFAULT_SETTINGS;
-export const saveSettings = (settings: AppSettings) =>
+export const getSettings = async (): Promise<AppSettings> => {
+  const stored = await run<
+    { key: string; value: Partial<AppSettings> } | undefined
+  >("settings", (tx) => tx.objectStore("settings").get("app"));
+  const value = stored?.value;
+  return {
+    ...DEFAULT_SETTINGS,
+    ...value,
+    profile: { ...DEFAULT_SETTINGS.profile, ...value?.profile },
+    alarm: { ...DEFAULT_SETTINGS.alarm, ...value?.alarm },
+  };
+};
+export const saveSettings = (settings: Partial<AppSettings>) =>
   run("settings", (tx) =>
     tx.objectStore("settings").put({ key: "app", value: settings }),
   );

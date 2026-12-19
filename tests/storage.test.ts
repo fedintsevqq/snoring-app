@@ -187,6 +187,19 @@ test("upgrades the original v1 database without losing old nights", async () => 
   assert.equal((await store.getRecordingBlob("legacy")).size, 4);
 });
 
+test("fills newly introduced profile and alarm defaults when reading older settings", async () => {
+  const store = await import("../src/lib/recordings");
+  await store.saveSettings({
+    deviceId: "old-microphone",
+    bitrate: 32_000,
+    keepAwake: false,
+  });
+  const settings = await store.getSettings();
+  assert.equal(settings.deviceId, "old-microphone");
+  assert.equal(settings.profile.setupComplete, false);
+  assert.equal(settings.alarm.enabled, false);
+});
+
 test("clears recordings, audio parts, journals, and saved settings together", async () => {
   const store = await import("../src/lib/recordings");
   const night: Recording = {
@@ -212,6 +225,7 @@ test("clears recordings, audio parts, journals, and saved settings together", as
     updatedAt: 200,
   });
   await store.saveSettings({
+    ...store.DEFAULT_SETTINGS,
     deviceId: "mic-private-id",
     bitrate: 32_000,
     keepAwake: false,
@@ -222,9 +236,5 @@ test("clears recordings, audio parts, journals, and saved settings together", as
   assert.deepEqual(await store.listRecordings(), []);
   assert.equal(await store.getJournal(night.id), undefined);
   assert.equal((await store.getRecordingBlob(night.id)).size, 0);
-  assert.deepEqual(await store.getSettings(), {
-    deviceId: "",
-    bitrate: 20_000,
-    keepAwake: true,
-  });
+  assert.deepEqual(await store.getSettings(), store.DEFAULT_SETTINGS);
 });

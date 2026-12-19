@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import "./theme.css";
 import "./snore-detection.css";
+import "./sleep-tools.css";
 
 export const metadata: Metadata = {
   title: "ХрапаНет — xrapa.net",

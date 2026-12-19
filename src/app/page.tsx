@@ -54,6 +54,7 @@ import {
   getJournal,
   getSettings,
   getStorageEstimate,
+  DEFAULT_SETTINGS,
   listRecordings,
   recoverInterruptedRecordings,
   removeRecording,
@@ -70,12 +71,19 @@ import {
   type SnoreAnalysisStatus,
   type SnoreEvent,
   type SoundSample,
+  type UserProfile,
 } from "@/lib/recordings";
 import {
   attachSnoreDetection,
   type SnoreDetectionSession,
 } from "@/lib/snore-detection";
 import { buildNightReportCsv } from "@/lib/reports";
+import {
+  ageInYears,
+  calculateBmi,
+  getNightAudioMetrics,
+} from "@/lib/sleep-insights";
+import { AlarmPanel, BedtimeScene } from "./sleep-tools";
 
 type HistoryStatus = RecordingStatus | "all";
 type Page =
@@ -148,6 +156,11 @@ const blankJournal = (recordingId: string): NightJournal => ({
   caffeine: false,
   lateMeal: false,
   congestion: false,
+  nicotine: false,
+  eveningExercise: false,
+  witnessedBreathingPause: false,
+  daytimeSleepiness: false,
+  morningHeadache: false,
   position: "unknown",
   rested: 3,
   note: "",
@@ -182,11 +195,22 @@ export default function Home() {
   const [snoreEventCount, setSnoreEventCount] = useState(0);
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [journals, setJournals] = useState<Record<string, NightJournal>>({});
-  const [settings, setSettings] = useState<AppSettings>({
-    deviceId: "",
-    bitrate: 20000,
-    keepAwake: true,
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [settingsSaveState, setSettingsSaveState] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
+  const [persistentRequesting, setPersistentRequesting] = useState(false);
+  const [eveningContext, setEveningContext] = useState({
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    nicotine: false,
+    eveningExercise: false,
   });
+  const [showBedtimeScene, setShowBedtimeScene] = useState(false);
   const [devices, setDevices] = useState<MicDevice[]>([]);
   const [storage, setStorage] = useState({ used: 0, quota: 0 });
   const [persistent, setPersistent] = useState<boolean | null>(null);
@@ -219,6 +243,7 @@ export default function Home() {
   const snoreAnalysisCoverageRef = useRef<number | undefined>(undefined);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const sleepLockRef = useRef(false);
+  const liveLevelRef = useRef(0);
   const rafRef = useRef(0);
   const startAtRef = useRef(0);
   const elapsedRef = useRef(0);
@@ -276,6 +301,8 @@ export default function Home() {
       ]);
       if (!live) return;
       setSettings(storedSettings);
+      setSettingsLoaded(true);
+      setSetupRequired(!storedSettings.profile.setupComplete);
       await refresh();
       if (interrupted.length)
         setNotice({
@@ -343,6 +370,11 @@ export default function Home() {
   );
 
   const currentHour = new Date(now).getHours();
+  const profileAge = ageInYears(settings.profile.birthDate, new Date(now));
+  const profileBmi =
+    profileAge !== null && profileAge >= 18
+      ? calculateBmi(settings.profile.weightKg, settings.profile.heightCm)
+      : null;
   const greeting =
     currentHour < 12
       ? "Доброе утро"
@@ -410,17 +442,45 @@ export default function Home() {
 
   const persistSettings = async (next: AppSettings) => {
     setSettings(next);
+    setSettingsSaveState("saving");
     if (!next.keepAwake) releaseAwake();
     else if (mode === "recording" && !paused) void ensureWakeLock();
     try {
       await saveSettings(next);
+      setSettingsSaveState("saved");
       setNotice({
         text: "Настройки сохранены на этом устройстве.",
         tone: "success",
       });
-    } catch {
-      setNotice({ text: "Не удалось сохранить настройки.", tone: "error" });
+      window.setTimeout(() => setSettingsSaveState("idle"), 2_500);
+      return true;
+    } catch (error) {
+      setSettingsSaveState("error");
+      setNotice({
+        text:
+          error instanceof Error
+            ? `Не удалось сохранить настройки: ${error.message}`
+            : "Не удалось сохранить настройки.",
+        tone: "error",
+      });
+      return false;
     }
+  };
+
+  const saveProfile = async (profile: UserProfile) => {
+    const saved = await persistSettings({
+      ...settings,
+      profile: { ...profile, setupComplete: true },
+    });
+    if (saved) setSetupRequired(false);
+  };
+
+  const skipProfileSetup = async () => {
+    const saved = await persistSettings({
+      ...settings,
+      profile: { ...settings.profile, setupComplete: true },
+    });
+    if (saved) setSetupRequired(false);
   };
 
   const startRecording = async () => {
@@ -532,6 +592,16 @@ export default function Home() {
         snoreAnalysisStatus: "incomplete",
       };
       await createRecording(meta);
+      await saveJournal({
+        ...blankJournal(id),
+        ...eveningContext,
+        updatedAt: startedAt,
+      }).catch(() =>
+        setNotice({
+          text: "Запись началась, но не удалось сохранить вечерние отметки.",
+          tone: "warning",
+        }),
+      );
       pendingMeta = meta;
       startAtRef.current = Date.now();
       elapsedRef.current = 0;
@@ -766,7 +836,9 @@ export default function Home() {
         const rms = Math.sqrt(sum / values.length);
         const meterNow = Date.now();
         if (meterNow - lastMeterAtRef.current >= 120) {
-          setLevel(Math.min(1, rms * 6));
+          const liveLevel = Math.min(1, rms * 6);
+          liveLevelRef.current = liveLevel;
+          setLevel(liveLevel);
           lastMeterAtRef.current = meterNow;
         }
         const activeSeconds =
@@ -996,8 +1068,10 @@ export default function Home() {
   const exportJournalBackup = () => {
     const backup = {
       format: "xrapa.net-local-backup",
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
+      profile: settings.profile,
+      alarm: settings.alarm,
       recordings: recordings.map((recording) => ({
         recording,
         journal: journals[recording.id] ?? null,
@@ -1015,7 +1089,7 @@ export default function Home() {
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     setNotice({
-      text: "Файл дневника скачан. Аудиозаписи сохраняются отдельно из истории ночей.",
+      text: "Файл профиля и дневника скачан. Он может содержать личные и медицинские сведения; храните его безопасно. Аудиозаписи скачиваются отдельно из истории ночей.",
       tone: "success",
     });
   };
@@ -1452,6 +1526,61 @@ export default function Home() {
         </div>
       )}
       {renderRecordCard()}
+      <section
+        className="settings-card evening-checklist"
+        aria-labelledby="evening-title"
+      >
+        <div className="settings-heading">
+          <div className="settings-icon">
+            <Moon size={18} />
+          </div>
+          <div>
+            <h2 id="evening-title">Перед сном</h2>
+            <p>
+              Отметьте вечерние факторы — они сохранятся вместе с этой ночью и
+              помогут сравнивать наблюдения.
+            </p>
+          </div>
+        </div>
+        <div className="evening-factor-list">
+          {(
+            [
+              ["alcohol", "Алкоголь"],
+              ["nicotine", "Никотин / курение"],
+              ["caffeine", "Кофеин"],
+              ["lateMeal", "Поздний ужин"],
+              ["eveningExercise", "Интенсивный спорт вечером"],
+              ["congestion", "Заложенность носа"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={`journal-flag ${eveningContext[key] ? "checked" : ""}`}
+              aria-pressed={eveningContext[key]}
+              onClick={() =>
+                setEveningContext((current) => ({
+                  ...current,
+                  [key]: !current[key],
+                }))
+              }
+            >
+              {eveningContext[key] ? <Check size={14} /> : <Plus size={14} />}
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="journal-privacy">
+          Это личные отметки, не медицинские рекомендации. Не меняйте
+          назначенные лекарства по подсказкам приложения.
+        </p>
+        <button
+          className="outline-button"
+          onClick={() => setShowBedtimeScene(true)}
+        >
+          <Sparkles size={14} /> Открыть спокойный экран
+        </button>
+      </section>
       <div className="before-record-grid">
         <div className="surface-card">
           <div className="surface-icon">
@@ -1781,6 +1910,158 @@ export default function Home() {
       />
       <div className="settings-layout">
         <div className="settings-main">
+          <section className="settings-card profile-settings">
+            <div className="settings-heading">
+              <div className="settings-icon">
+                <Activity size={18} />
+              </div>
+              <div>
+                <h2>Локальный профиль</h2>
+                <p>
+                  Необязательные сведения для личного контекста. Они не
+                  устанавливают диагноз.
+                </p>
+              </div>
+            </div>
+            <div className="settings-control">
+              <label htmlFor="profile-name">Имя или обращение</label>
+              <input
+                id="profile-name"
+                value={settings.profile.name}
+                maxLength={80}
+                autoComplete="name"
+                onChange={(event) =>
+                  setSettings({
+                    ...settings,
+                    profile: { ...settings.profile, name: event.target.value },
+                  })
+                }
+              />
+            </div>
+            <div className="profile-grid">
+              <label className="settings-control" htmlFor="profile-birth">
+                Дата рождения
+                <input
+                  id="profile-birth"
+                  type="date"
+                  value={settings.profile.birthDate}
+                  onChange={(event) =>
+                    setSettings({
+                      ...settings,
+                      profile: {
+                        ...settings.profile,
+                        birthDate: event.target.value,
+                      },
+                    })
+                  }
+                />
+              </label>
+              <label className="settings-control" htmlFor="profile-sex">
+                Пол (необязательно)
+                <select
+                  id="profile-sex"
+                  value={settings.profile.sex}
+                  onChange={(event) =>
+                    setSettings({
+                      ...settings,
+                      profile: {
+                        ...settings.profile,
+                        sex: event.target.value as UserProfile["sex"],
+                      },
+                    })
+                  }
+                >
+                  <option value="unspecified">Не указывать</option>
+                  <option value="female">Женский</option>
+                  <option value="male">Мужской</option>
+                </select>
+              </label>
+              <label className="settings-control" htmlFor="profile-weight">
+                Вес, кг (необязательно)
+                <input
+                  id="profile-weight"
+                  type="number"
+                  min="1"
+                  max="500"
+                  step="0.1"
+                  value={settings.profile.weightKg ?? ""}
+                  onChange={(event) =>
+                    setSettings({
+                      ...settings,
+                      profile: {
+                        ...settings.profile,
+                        weightKg: event.target.value
+                          ? Number(event.target.value)
+                          : null,
+                      },
+                    })
+                  }
+                />
+              </label>
+              <label className="settings-control" htmlFor="profile-height">
+                Рост, см (необязательно)
+                <input
+                  id="profile-height"
+                  type="number"
+                  min="50"
+                  max="250"
+                  step="0.5"
+                  value={settings.profile.heightCm ?? ""}
+                  onChange={(event) =>
+                    setSettings({
+                      ...settings,
+                      profile: {
+                        ...settings.profile,
+                        heightCm: event.target.value
+                          ? Number(event.target.value)
+                          : null,
+                      },
+                    })
+                  }
+                />
+              </label>
+            </div>
+            <div className="settings-control">
+              <label htmlFor="profile-conditions">
+                Диагнозы, уже поставленные врачом (необязательно)
+              </label>
+              <textarea
+                id="profile-conditions"
+                rows={3}
+                maxLength={1000}
+                value={settings.profile.knownConditions}
+                placeholder="Только то, чем вы хотите поделиться для личной справки. Приложение не определяет заболевания и не подбирает лечение."
+                onChange={(event) =>
+                  setSettings({
+                    ...settings,
+                    profile: {
+                      ...settings.profile,
+                      knownConditions: event.target.value,
+                    },
+                  })
+                }
+              />
+            </div>
+            <p className="profile-metric">
+              {profileAge === null
+                ? "Для расчёта взрослого ИМТ укажите дату рождения. Расчёт не является диагнозом и не оценивает риск апноэ."
+                : profileAge < 18
+                  ? "ИМТ для взрослых здесь не рассчитывается. Для детей и подростков используют возрастные медицинские нормативы."
+                  : profileBmi === null
+                    ? "ИМТ появится после заполнения роста и веса. Это ориентировочный расчёт, не диагноз и не оценка апноэ."
+                    : `Расчётный взрослый ИМТ: ${profileBmi.toFixed(1)}. Это ориентир, не диагноз и не оценка апноэ.`}
+            </p>
+            <button
+              className={`button-primary small save-settings ${settingsSaveState === "saved" ? "is-saved" : ""}`}
+              disabled={settingsSaveState === "saving"}
+              onClick={() => void saveProfile(settings.profile)}
+            >
+              <Check size={15} />
+              {settingsSaveState === "saved"
+                ? "Профиль сохранён"
+                : "Сохранить профиль"}
+            </button>
+          </section>
           <section className="settings-card">
             <div className="settings-heading">
               <div className="settings-icon">
@@ -1842,10 +2123,25 @@ export default function Home() {
               </small>
             </div>
             <button
-              className="button-primary small save-settings"
+              className={`button-primary small save-settings ${settingsSaveState === "saved" ? "is-saved" : ""}`}
+              disabled={settingsSaveState === "saving"}
               onClick={() => void persistSettings(settings)}
+              aria-live="polite"
             >
-              <Check size={15} /> Сохранить настройки
+              {settingsSaveState === "saving" ? (
+                <Activity size={15} />
+              ) : settingsSaveState === "error" ? (
+                <TriangleAlert size={15} />
+              ) : (
+                <Check size={15} />
+              )}
+              {settingsSaveState === "saving"
+                ? "Сохраняем…"
+                : settingsSaveState === "saved"
+                  ? "Настройки сохранены"
+                  : settingsSaveState === "error"
+                    ? "Повторить сохранение"
+                    : "Сохранить настройки"}
             </button>
           </section>
           <section className="settings-card">
@@ -1902,21 +2198,45 @@ export default function Home() {
               </small>
             </div>
             <button
-              className="outline-button"
-              onClick={() => {
-                void requestPersistentStorage().then((value) => {
+              className={`outline-button ${persistent === true ? "is-saved" : ""}`}
+              disabled={persistentRequesting}
+              aria-live="polite"
+              onClick={async () => {
+                setPersistentRequesting(true);
+                try {
+                  if (isTauri()) {
+                    setNotice({
+                      text: "Записи хранятся в локальном профиле приложения Mac, но само приложение их не шифрует. Для защиты включите FileVault в настройках macOS и храните резервную копию отдельно.",
+                      tone: "info",
+                    });
+                    return;
+                  }
+                  const value = await requestPersistentStorage();
                   setPersistent(value);
                   setNotice({
                     text: value
-                      ? "Браузер будет стараться сохранять локальные данные."
-                      : "Браузер не гарантирует постоянное хранение. Скачивайте важные записи.",
+                      ? "Браузер будет стараться сохранять локальные данные. Это не шифрование: скачивайте резервные копии."
+                      : "Браузер не поддержал постоянное хранение. Скачивайте важные записи и резервные копии.",
                     tone: value ? "success" : "warning",
                   });
-                });
+                } catch {
+                  setNotice({
+                    text: "Не удалось проверить защиту хранилища. Записи всё равно остаются локальными.",
+                    tone: "warning",
+                  });
+                } finally {
+                  setPersistentRequesting(false);
+                }
               }}
             >
               <ShieldCheck size={14} />{" "}
-              {persistent ? "Хранилище защищено" : "Защитить локальные данные"}
+              {persistentRequesting
+                ? "Проверяем…"
+                : persistent === true
+                  ? "Постоянное хранение включено"
+                  : isTauri()
+                    ? "Как защитить данные на Mac"
+                    : "Защитить локальные данные"}
             </button>
           </section>
           <section className="settings-card data-settings">
@@ -1958,11 +2278,9 @@ export default function Home() {
                   try {
                     pauseAudioPlayback();
                     await clearAllData();
-                    setSettings({
-                      deviceId: "",
-                      bitrate: 20_000,
-                      keepAwake: true,
-                    });
+                    setSettings(DEFAULT_SETTINGS);
+                    setSetupRequired(true);
+                    setPage("overview");
                     setHistorySearch("");
                     setHistoryRange("all");
                     setHistoryStatus("all");
@@ -2016,7 +2334,6 @@ export default function Home() {
           </div>
         </aside>
       </div>
-      <AppFooter persistent={persistent} />
     </>
   );
 
@@ -2094,8 +2411,40 @@ export default function Home() {
           {page === "trends" && renderTrends()}
           {page === "journal" && renderJournal()}
           {page === "settings" && renderSettings()}
+          <div
+            className={
+              page === "settings"
+                ? "alarm-panel-host"
+                : "alarm-panel-host alarm-panel-host-hidden"
+            }
+            aria-hidden={page !== "settings"}
+          >
+            {settingsLoaded && (
+              <AlarmPanel
+                key={JSON.stringify(settings.alarm)}
+                settings={settings.alarm}
+                recordingActive={mode === "recording" && !paused}
+                currentLevel={level}
+                onSave={(alarm) => persistSettings({ ...settings, alarm })}
+              />
+            )}
+          </div>
+          {page === "settings" && <AppFooter persistent={persistent} />}
         </div>
       </div>
+      {setupRequired && (
+        <ProfileSetupDialog
+          initial={settings.profile}
+          onSave={saveProfile}
+          onSkip={skipProfileSetup}
+        />
+      )}
+      {showBedtimeScene && (
+        <BedtimeScene
+          onClose={() => setShowBedtimeScene(false)}
+          onStartRecording={startRecording}
+        />
+      )}
       {mobileMenu && (
         <button
           aria-label="Закрыть меню"
@@ -2125,6 +2474,135 @@ export default function Home() {
         />
       )}
     </main>
+  );
+}
+
+function ProfileSetupDialog({
+  initial,
+  onSave,
+  onSkip,
+}: {
+  initial: UserProfile;
+  onSave: (profile: UserProfile) => void;
+  onSkip: () => void;
+}) {
+  const [profile, setProfile] = useState(initial);
+  const update = <K extends keyof UserProfile>(key: K, value: UserProfile[K]) =>
+    setProfile((current) => ({ ...current, [key]: value }));
+  return (
+    <div className="modal-backdrop profile-onboarding-backdrop">
+      <section
+        className="journal-modal profile-onboarding"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-onboarding-title"
+      >
+        <div className="modal-top">
+          <div>
+            <span className="modal-kicker">ТОЛЬКО НА ЭТОМ УСТРОЙСТВЕ</span>
+            <h2 id="profile-onboarding-title">Настроить профиль</h2>
+            <p>
+              Заполните только те поля, которыми хотите поделиться с
+              приложением.
+            </p>
+          </div>
+        </div>
+        <div className="journal-fields">
+          <label>
+            Имя или обращение
+            <input
+              autoComplete="name"
+              maxLength={80}
+              value={profile.name}
+              onChange={(event) => update("name", event.target.value)}
+            />
+          </label>
+          <label>
+            Дата рождения
+            <input
+              type="date"
+              value={profile.birthDate}
+              onChange={(event) => update("birthDate", event.target.value)}
+            />
+          </label>
+          <label>
+            Пол (необязательно)
+            <select
+              value={profile.sex}
+              onChange={(event) =>
+                update("sex", event.target.value as UserProfile["sex"])
+              }
+            >
+              <option value="unspecified">Не указывать</option>
+              <option value="female">Женский</option>
+              <option value="male">Мужской</option>
+            </select>
+          </label>
+          <div className="profile-grid">
+            <label>
+              Вес, кг
+              <input
+                type="number"
+                min="1"
+                max="500"
+                step="0.1"
+                value={profile.weightKg ?? ""}
+                onChange={(event) =>
+                  update(
+                    "weightKg",
+                    event.target.value ? Number(event.target.value) : null,
+                  )
+                }
+              />
+            </label>
+            <label>
+              Рост, см
+              <input
+                type="number"
+                min="50"
+                max="250"
+                step="0.5"
+                value={profile.heightCm ?? ""}
+                onChange={(event) =>
+                  update(
+                    "heightCm",
+                    event.target.value ? Number(event.target.value) : null,
+                  )
+                }
+              />
+            </label>
+          </div>
+          <label>
+            Диагнозы, уже поставленные врачом (необязательно)
+            <textarea
+              rows={2}
+              maxLength={1000}
+              value={profile.knownConditions}
+              placeholder="Можно оставить пустым. Приложение не выводит диагнозы из профиля."
+              onChange={(event) =>
+                update("knownConditions", event.target.value)
+              }
+            />
+          </label>
+        </div>
+        <p className="journal-privacy">
+          ХрапаНет не определяет заболевания и не назначает лечение. Вес, рост и
+          дата рождения остаются в локальном профиле; профиль можно пропустить
+          или удалить.
+        </p>
+        <div className="modal-actions">
+          <button className="outline-button" onClick={onSkip}>
+            Пропустить
+          </button>
+          <button
+            className="button-primary small"
+            onClick={() => onSave(profile)}
+          >
+            <Check size={14} /> Сохранить профиль
+          </button>
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -2615,6 +3093,8 @@ function JournalTags({ journal }: { journal: NightJournal }) {
     [journal.caffeine, "Кофеин"],
     [journal.lateMeal, "Поздний ужин"],
     [journal.congestion, "Насморк"],
+    [journal.nicotine, "Никотин"],
+    [journal.eveningExercise, "Спорт вечером"],
   ]
     .filter(([active]) => active)
     .map(([, label]) => label);
@@ -2653,6 +3133,7 @@ function NightDetail({
   const [current, setCurrent] = useState(0);
   const [length, setLength] = useState(night.duration);
   const [clipEnd, setClipEnd] = useState<number | null>(null);
+  const metrics = getNightAudioMetrics(night);
   useEffect(() => {
     if (url && audioRef.current) audioRef.current.src = url;
   }, [url, audioRef]);
@@ -2721,6 +3202,61 @@ function NightDetail({
             <LockKeyhole size={13} /> Только локально
           </span>
         </div>
+        <div
+          className="night-metric-grid"
+          aria-label="Акустические показатели ночи"
+        >
+          <div>
+            <span>Метки предполагаемого храпа</span>
+            <b>{metrics.eventCount}</b>
+          </div>
+          <div>
+            <span>Метки в час записи</span>
+            <b>{metrics.eventsPerHour?.toFixed(1) ?? "—"}</b>
+          </div>
+          <div>
+            <span>Средний уровень входа</span>
+            <b>
+              {metrics.averageSignalDbfs === null
+                ? "—"
+                : `${metrics.averageSignalDbfs.toFixed(1)} dBFS`}
+            </b>
+          </div>
+          <div>
+            <span>Пиковый уровень входа</span>
+            <b>
+              {metrics.peakSignalDbfs === null
+                ? "—"
+                : `${metrics.peakSignalDbfs.toFixed(1)} dBFS`}
+            </b>
+          </div>
+          <div>
+            <span>Средний уровень рядом с метками</span>
+            <b>
+              {metrics.averageCandidateEventDbfs === null
+                ? "—"
+                : `${metrics.averageCandidateEventDbfs.toFixed(1)} dBFS`}
+            </b>
+          </div>
+          <div>
+            <span>Пик рядом с метками</span>
+            <b>
+              {metrics.peakCandidateEventDbfs === null
+                ? "—"
+                : `${metrics.peakCandidateEventDbfs.toFixed(1)} dBFS`}
+            </b>
+          </div>
+          <div>
+            <span>Суммарная длительность меток</span>
+            <b>{metrics.estimatedEventMinutes.toFixed(1)} мин</b>
+          </div>
+        </div>
+        <p className="snore-disclaimer">
+          dBFS — относительный цифровой уровень этого микрофона, не громкость в
+          dB SPL. На показания влияют микрофон, расстояние и автоматическая
+          регулировка; по ним нельзя сравнивать разные устройства или оценивать
+          тяжесть заболевания.
+        </p>
         <div className="waveform-box">
           <div
             className="waveform"
@@ -2839,6 +3375,13 @@ function NightDetail({
             4.0). Отметки могут ошибаться: оценка модели — не вероятность и не
             медицинский вывод.
           </p>
+          <p className="sleep-safety-note">
+            Запись звука не измеряет воздушный поток, движение грудной клетки,
+            кислород или REM. Она не может подтвердить или исключить апноэ и не
+            подсказывает лечение. При наблюдаемых паузах дыхания, удушье во сне
+            или выраженной дневной сонливости обратитесь к врачу/специалисту по
+            сну; для диагностики может потребоваться исследование сна.
+          </p>
         </section>
         <audio
           ref={audioRef}
@@ -2924,7 +3467,16 @@ function JournalEditor({
 }) {
   const [journal, setJournal] = useState(initial);
   const flag = (
-    key: "alcohol" | "caffeine" | "lateMeal" | "congestion",
+    key:
+      | "alcohol"
+      | "caffeine"
+      | "lateMeal"
+      | "congestion"
+      | "nicotine"
+      | "eveningExercise"
+      | "witnessedBreathingPause"
+      | "daytimeSleepiness"
+      | "morningHeadache",
     label: string,
   ) => (
     <button
@@ -2972,8 +3524,23 @@ function JournalEditor({
               {flag("caffeine", "Кофеин")}
               {flag("lateMeal", "Поздний ужин")}
               {flag("congestion", "Заложенность носа")}
+              {flag("nicotine", "Никотин / курение")}
+              {flag("eveningExercise", "Интенсивный спорт вечером")}
             </span>
           </label>
+          <label>
+            Наблюдения для личной заметки / обсуждения с врачом
+            <span className="journal-flags">
+              {flag("witnessedBreathingPause", "Кто-то замечал паузы дыхания")}
+              {flag("daytimeSleepiness", "Сильная дневная сонливость")}
+              {flag("morningHeadache", "Головная боль утром")}
+            </span>
+          </label>
+          <p className="sleep-safety-note">
+            Эти отметки не подтверждают апноэ и не заменяют обследование. При
+            наблюдаемых остановках дыхания, удушье во сне или выраженной дневной
+            сонливости обсудите это со специалистом по сну.
+          </p>
           <label>
             В какой позе чаще спали?
             <select

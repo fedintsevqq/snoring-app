@@ -113,6 +113,73 @@ const waitForStorageInit = async (
   );
 };
 
+const prepareSettings = async (store: typeof import("../src/lib/recordings")) =>
+  store.saveSettings({
+    ...store.DEFAULT_SETTINGS,
+    profile: { ...store.DEFAULT_SETTINGS.profile, setupComplete: true },
+  });
+
+test("first launch can save a local profile and proceed into the app", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await screen.findByRole("dialog", { name: "Настроить профиль" });
+    await user.type(screen.getByLabelText("Имя или обращение"), "Алексей");
+    await user.click(screen.getByRole("button", { name: "Сохранить профиль" }));
+    await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+    const saved = await store.getSettings();
+    assert.equal(saved.profile.name, "Алексей");
+    assert.equal(saved.profile.setupComplete, true);
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("settings and local-storage actions show a visible success result", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(screen.getByRole("button", { name: "Настройки" }));
+    await screen.findByRole("heading", { name: "Настройки." });
+    await user.click(
+      screen.getByRole("button", { name: "Сохранить настройки" }),
+    );
+    await screen.findByText("Настройки сохранены на этом устройстве.");
+    await user.click(
+      screen.getByRole("button", { name: "Постоянное хранение включено" }),
+    );
+    await screen.findByText(
+      "Браузер будет стараться сохранять локальные данные. Это не шифрование: скачивайте резервные копии.",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Закрыть уведомление" }),
+    );
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Включить будильник на этом Mac",
+      }),
+    );
+    await user.selectOptions(screen.getByLabelText("Мелодия"), "wood-bird");
+    await user.click(
+      screen.getByRole("button", { name: "Сохранить будильник" }),
+    );
+    await screen.findByText("Настройки сохранены на этом устройстве.");
+    const savedAlarm = (await store.getSettings()).alarm;
+    assert.equal(savedAlarm.enabled, true);
+    assert.equal(savedAlarm.sound, "wood-bird");
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
 test("history search, date/status filters and CSV export work together", async () => {
   await clearTestDatabase();
   const { render, screen, waitFor, userEvent, Home, store } = await ui();
@@ -136,6 +203,7 @@ test("history search, date/status filters and CSV export work together", async (
     clickedDownloads.push(this.download);
   };
 
+  await prepareSettings(store);
   const user = userEvent.setup();
   const view = render(React.createElement(Home));
   try {
@@ -217,6 +285,7 @@ test("history shows model-marked events and plays only their nearby audio interv
     new Blob(["mock-night-audio"], { type: night.mimeType }),
   );
   dom.window.HTMLMediaElement.prototype.play = () => Promise.resolve();
+  await prepareSettings(store);
   const user = userEvent.setup();
   const view = render(React.createElement(Home));
   try {
@@ -294,6 +363,7 @@ test("microphone preflight captures a live meter then releases the device withou
     value: MockAudioContext,
   });
 
+  await prepareSettings(store);
   const user = userEvent.setup();
   const view = render(React.createElement(Home));
   try {

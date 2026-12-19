@@ -36,6 +36,20 @@ jobs:
         run: rustup target add ${{ matrix.rust_target }}
       - name: Build unsigned DMG
         run: npm run desktop:build -- --target ${{ matrix.rust_target }}
+      - name: Verify DMG image
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg)
+          if (( ${#images[@]} == 0 )); then
+            echo "No DMG was produced" >&2
+            exit 1
+          fi
+          for image in "${images[@]}"; do
+            hdiutil verify "$image"
+            shasum -a 256 "$image" | tee "$image.sha256"
+          done
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v4
         with:

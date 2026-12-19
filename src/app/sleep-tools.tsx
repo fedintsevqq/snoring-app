@@ -19,10 +19,11 @@ import type {
   AlarmSettings,
   AlarmSound,
 } from "@/lib/recordings";
+import { chooseQuietWakeDelay } from "@/lib/sleep-insights";
 import {
-  canUseAcousticWakeWindow,
-  chooseQuietWakeDelay,
-} from "@/lib/sleep-insights";
+  hasRecentMotionWakeSignal,
+  type MotionSensorStatus,
+} from "@/lib/acoustic-motion";
 
 const toneSequences: Partial<Record<AlarmSound, number[]>> = {
   "soft-chime": [523, 659, 784, 659],
@@ -171,6 +172,8 @@ export function AlarmPanel({
   recordingActive,
   currentLevel,
   audioMeterAvailable,
+  motionSensorStatus,
+  motionEvents,
   open,
   startAfterSave,
   onClose,
@@ -182,6 +185,8 @@ export function AlarmPanel({
   recordingActive: boolean;
   currentLevel: number;
   audioMeterAvailable: boolean;
+  motionSensorStatus: MotionSensorStatus;
+  motionEvents: number[];
   open: boolean;
   startAfterSave: boolean;
   onClose: () => void;
@@ -345,44 +350,63 @@ export function AlarmPanel({
         if (settings.stopRecordingAtAlarm && recordingActive)
           onAlarmStartRef.current();
         setScheduleMessage(
-          nextSchedule.wakeWindowMinutes > 0 &&
-            !canUseAcousticWakeWindow(
-              nextSchedule.wakeWindowMinutes,
-              recordingActive,
-              audioMeterAvailable,
-            )
-            ? `${nextSchedule.label}: наступило выбранное время. Умный акустический режим не сработал без активной записи и анализа микрофона.`
-            : `${nextSchedule.label}: наступило выбранное время.`,
+          nextSchedule.wakeWindowMinutes > 0 && !recordingActive
+            ? `${nextSchedule.label}: наступило выбранное время. Ночная запись не шла, поэтому сработал резервный будильник.`
+            : nextSchedule.wakeWindowMinutes > 0 &&
+                motionSensorStatus !== "ready"
+              ? `${nextSchedule.label}: наступило выбранное время. Датчик движения не смог откалиброваться; сработал резервный будильник.`
+              : `${nextSchedule.label}: наступило выбранное время.`,
         );
         return;
       }
       if (
-        canUseAcousticWakeWindow(
-          nextSchedule.wakeWindowMinutes,
-          recordingActive,
-          audioMeterAvailable,
-        ) &&
+        nextSchedule.wakeWindowMinutes > 0 &&
+        recordingActive &&
         now >= windowStart
       ) {
-        if (levelRef.current <= 0.025) {
-          quietStartedAt ??= now;
-          const quietFor = (now - quietStartedAt) / 1_000;
-          if (chooseQuietWakeDelay(levelRef.current, quietFor)) {
-            setRinging(true);
-            void playSound(false, settings);
-            if (settings.stopRecordingAtAlarm && recordingActive)
-              onAlarmStartRef.current();
-            setScheduleMessage(
-              "Экспериментальное пробуждение в тихом акустическом интервале — это не определение фазы сна.",
-            );
+        if (
+          motionSensorStatus === "ready" &&
+          hasRecentMotionWakeSignal(motionEvents, now, windowStart)
+        ) {
+          setRinging(true);
+          void playSound(false, settings);
+          if (settings.stopRecordingAtAlarm && recordingActive)
+            onAlarmStartRef.current();
+          setScheduleMessage(
+            "Датчик заметил повторные движения в окне пробуждения. Это признак активности, а не определение фазы сна.",
+          );
+          return;
+        }
+
+        if (motionSensorStatus === "unavailable" && audioMeterAvailable) {
+          if (levelRef.current <= 0.025) {
+            quietStartedAt ??= now;
+            const quietFor = (now - quietStartedAt) / 1_000;
+            if (chooseQuietWakeDelay(levelRef.current, quietFor)) {
+              setRinging(true);
+              void playSound(false, settings);
+              if (settings.stopRecordingAtAlarm && recordingActive)
+                onAlarmStartRef.current();
+              setScheduleMessage(
+                "Резервное пробуждение в тихом акустическом интервале. Это не определение фазы сна.",
+              );
+            }
+          } else {
+            quietStartedAt = null;
           }
-        } else {
-          quietStartedAt = null;
         }
       }
     }, 1_000);
     return () => window.clearInterval(timer);
-  }, [audioMeterAvailable, recordingActive, ringing, settings, playSound]);
+  }, [
+    audioMeterAvailable,
+    motionEvents,
+    motionSensorStatus,
+    recordingActive,
+    ringing,
+    settings,
+    playSound,
+  ]);
 
   useEffect(
     () => () => {
@@ -735,8 +759,12 @@ export function AlarmPanel({
               <option value={30}>В течение последних 30 минут</option>
             </select>
             <small className="alarm-field-hint">
-              Экспериментально: во время записи ищет 90 секунд тихого звука и
-              будит раньше; иначе — в заданное время. Фазы сна не определяются.
+              Экспериментально: динамики подают тихий высокочастотный сигнал,
+              микрофон отслеживает отражения. Два всплеска движения за минуту в
+              выбранном окне могут запустить будильник. Если датчик не удаётся
+              откалибровать, используется резервный тихий интервал; иначе без
+              признаков активности — заданное время. Это не распознавание фаз;
+              если сигнал слышен или мешает, выключите режим.
             </small>
           </label>
         </div>
@@ -804,15 +832,27 @@ export function AlarmPanel({
           </span>
         </label>
         <p className="sleep-safety-note">
-          Это доступный на Mac экспериментальный способ выбрать тихое окно, а не
-          определение лёгкой/глубокой стадии или REM. Микрофон не может надёжно
-          определить фазу сна или момент засыпания. Для настоящего пробуждения
-          по фазам понадобится интеграция с носимым датчиком. При отсутствии
-          активной записи или анализа микрофона сработает обычный будильник.
-          Приложение должно оставаться открытым, а Mac — бодрствовать; после
-          закрытия приложения или выключения устройства будильник не
-          гарантирован.
+          Датчик движения — экспериментальная оценка активности по отражённому
+          звуковому сигналу, а не определение лёгкой/глубокой стадии или REM.
+          Движение партнёра или питомца может повлиять на результат. Если датчик
+          не откалибруется, будет использован резервный акустический интервал;
+          если активности не обнаружится — фиксированное время. Приложение
+          должно оставаться открытым, а Mac — бодрствовать; после закрытия
+          приложения или выключения устройства будильник не гарантирован.
         </p>
+        {recordingActive &&
+          ((settings.enabled && settings.wakeWindowMinutes > 0) ||
+            settings.extraSchedules?.some(
+              (schedule) => schedule.enabled && schedule.wakeWindowMinutes > 0,
+            )) && (
+            <p className="alarm-status" role="status" aria-live="polite">
+              {motionSensorStatus === "ready"
+                ? "Датчик движения работает локально; ждём возможный момент пробуждения в заданном окне."
+                : motionSensorStatus === "calibrating"
+                  ? "Проверяем сигнал движения. Для лучшего результата расположите Mac рядом с кроватью, направив к ней микрофон и динамики."
+                  : "Датчик движения недоступен; резервный режим или фиксированное время."}
+            </p>
+          )}
         {(settings.enabled ||
           settings.extraSchedules?.some((schedule) => schedule.enabled)) &&
           scheduleMessage && (

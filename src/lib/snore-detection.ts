@@ -156,6 +156,7 @@ export async function attachSnoreDetection(
   let worklet: AudioWorkletNode | null = null;
   let muted: GainNode | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
+  let inputFilter: BiquadFilterNode | null = null;
   try {
     const workletUrl = new URL(
       "/audio-worklets/pcm-capture.js",
@@ -163,6 +164,9 @@ export async function attachSnoreDetection(
     );
     await context.audioWorklet.addModule(workletUrl.toString());
     source = context.createMediaStreamSource(stream);
+    inputFilter = context.createBiquadFilter();
+    inputFilter.type = "lowpass";
+    inputFilter.frequency.value = Math.min(7_600, context.sampleRate * 0.4);
     worklet = new AudioWorkletNode(context, "hrapanet-pcm-capture", {
       numberOfInputs: 1,
       numberOfOutputs: 1,
@@ -170,11 +174,13 @@ export async function attachSnoreDetection(
     });
     muted = context.createGain();
     muted.gain.value = 0;
-    source.connect(worklet);
+    source.connect(inputFilter);
+    inputFilter.connect(worklet);
     worklet.connect(muted);
     muted.connect(context.destination);
   } catch (error) {
     source?.disconnect();
+    inputFilter?.disconnect();
     worklet?.disconnect();
     muted?.disconnect();
     model.dispose();
@@ -265,6 +271,7 @@ export async function attachSnoreDetection(
       worklet?.port.removeEventListener("message", onMessage);
       worklet?.port.close();
       source?.disconnect();
+      inputFilter?.disconnect();
       worklet?.disconnect();
       muted?.disconnect();
       await pendingInference?.catch(() => undefined);

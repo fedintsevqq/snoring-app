@@ -78,6 +78,11 @@ import {
   attachSnoreDetection,
   type SnoreDetectionSession,
 } from "@/lib/snore-detection";
+import {
+  attachAcousticMotionSensor,
+  type AcousticMotionSession,
+  type MotionSensorStatus,
+} from "@/lib/acoustic-motion";
 import { buildNightReportCsv } from "@/lib/reports";
 import {
   ageInYears,
@@ -193,6 +198,9 @@ export default function Home() {
   const [elapsed, setElapsed] = useState(0);
   const [level, setLevel] = useState(0);
   const [audioMeterAvailable, setAudioMeterAvailable] = useState(false);
+  const [motionSensorStatus, setMotionSensorStatus] =
+    useState<MotionSensorStatus>("unavailable");
+  const [motionEvents, setMotionEvents] = useState<number[]>([]);
   const [audioFormat, setAudioFormat] = useState("ОПУС");
   const [snoreEventCount, setSnoreEventCount] = useState(0);
   const [recordings, setRecordings] = useState<Recording[]>([]);
@@ -240,10 +248,13 @@ export default function Home() {
     () => false,
   );
 
+  const settingsRef = useRef(settings);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const snoreDetectorRef = useRef<SnoreDetectionSession | null>(null);
+  const acousticMotionRef = useRef<AcousticMotionSession | null>(null);
+  const keepMotionSensorRef = useRef(false);
   const snoreStopRef = useRef<Promise<void> | null>(null);
   const snoreEventsRef = useRef<SnoreEvent[]>([]);
   const snoreAnalysisStatusRef = useRef<SnoreAnalysisStatus>("unavailable");
@@ -271,6 +282,10 @@ export default function Home() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const previousUrlRef = useRef<string | null>(null);
   const selectedNightRef = useRef<Recording | null>(null);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
 
   const refresh = useCallback(async () => {
     try {
@@ -448,6 +463,7 @@ export default function Home() {
   };
 
   const persistSettings = async (next: AppSettings) => {
+    settingsRef.current = next;
     setSettings(next);
     setSettingsSaveState("saving");
     if (!next.keepAwake) releaseAwake();
@@ -492,7 +508,10 @@ export default function Home() {
 
   const startRecording = async () => {
     if (mode !== "idle") return;
+    keepMotionSensorRef.current = true;
     setAudioMeterAvailable(false);
+    setMotionSensorStatus("unavailable");
+    setMotionEvents([]);
     let pendingMeta: Recording | null = null;
     setNotice(null);
     if (
@@ -733,6 +752,11 @@ export default function Home() {
         setPaused(false);
         setLevel(0);
         setAudioMeterAvailable(false);
+        keepMotionSensorRef.current = false;
+        acousticMotionRef.current?.stop();
+        acousticMotionRef.current = null;
+        setMotionSensorStatus("unavailable");
+        setMotionEvents([]);
       };
       recorderRef.current = recorder;
       let analyser: AnalyserNode | null = null;
@@ -744,6 +768,32 @@ export default function Home() {
         context.createMediaStreamSource(stream).connect(analyser);
         if (context.state === "suspended") await context.resume();
         setAudioMeterAvailable(true);
+        const alarmSettings = settingsRef.current.alarm;
+        const smartWakeRequested =
+          (alarmSettings.enabled && alarmSettings.wakeWindowMinutes > 0) ||
+          (alarmSettings.extraSchedules ?? []).some(
+            (schedule) => schedule.enabled && schedule.wakeWindowMinutes > 0,
+          );
+        if (smartWakeRequested) {
+          void attachAcousticMotionSensor(
+            context,
+            stream,
+            () => {
+              const now = Date.now();
+              setMotionEvents((events) => [
+                ...events.filter((time) => now - time < 120_000),
+                now,
+              ]);
+            },
+            setMotionSensorStatus,
+          )
+            .then((session) => {
+              if (keepMotionSensorRef.current)
+                acousticMotionRef.current = session;
+              else session.stop();
+            })
+            .catch(() => setMotionSensorStatus("unavailable"));
+        }
       } catch {
         analyser = null;
         if (audioContextRef.current)
@@ -884,6 +934,9 @@ export default function Home() {
       samplerRef.current = tick;
       tick();
     } catch (error) {
+      keepMotionSensorRef.current = false;
+      acousticMotionRef.current?.stop();
+      acousticMotionRef.current = null;
       await snoreDetectorRef.current?.stop().catch(() => undefined);
       snoreDetectorRef.current = null;
       streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -2478,6 +2531,8 @@ export default function Home() {
               recordingActive={mode === "recording" && !paused}
               currentLevel={level}
               audioMeterAvailable={audioMeterAvailable}
+              motionSensorStatus={motionSensorStatus}
+              motionEvents={motionEvents}
               open={showAlarmPanel}
               startAfterSave={alarmStartIntent}
               onClose={() => {

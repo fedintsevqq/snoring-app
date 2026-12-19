@@ -1,0 +1,112 @@
+/* Local snore-event review. */
+.snore-live-count {
+  margin: 12px 0 0;
+  color: var(--muted, #8b91a7);
+  font-size: 12px;
+}
+.snore-results {
+  margin: 22px 0;
+  padding: 18px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  border-radius: 16px;
+  background: var(--surface-soft, rgba(255, 255, 255, 0.025));
+}
+.snore-results-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.snore-results-heading h3 {
+  margin: 4px 0 0;
+  font-size: 18px;
+}
+.snore-result-count {
+  display: grid;
+  min-width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  border-radius: 50%;
+  font-variant-numeric: tabular-nums;
+}
+.snore-timeline {
+  position: relative;
+  height: 22px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(140, 151, 173, 0.14),
+    rgba(140, 151, 173, 0.07)
+  );
+}
+.snore-timeline-marker {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  min-width: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #bd91ff;
+  cursor: pointer;
+}
+.snore-event-list {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  margin: 12px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.snore-event-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+}
+.snore-event-list li > span {
+  display: grid;
+  gap: 2px;
+}
+.snore-event-list li b,
+.snore-event-list li small {
+  font-variant-numeric: tabular-nums;
+}
+.snore-event-list li small,
+.snore-results > p {
+  color: var(--muted, #8b91a7);
+  font-size: 12px;
+}
+.snore-event-list button {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.15));
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.snore-event-list button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.snore-disclaimer {
+  margin: 14px 0 0;
+  color: var(--muted, #8b91a7);
+  font-size: 11px;
+  line-height: 1.5;
+}
+@media (max-width: 540px) {
+  .snore-results {
+    padding: 14px;
+  }
+}

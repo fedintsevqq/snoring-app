@@ -1,0 +1,40 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ХрапаНет",
+  "version": "0.1.0",
+  "identifier": "net.xrapa.hrapanet",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../out"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "ХрапаНет — xrapa.net",
+        "width": 1120,
+        "height": 860,
+        "minWidth": 760,
+        "minHeight": 640,
+        "resizable": true,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' asset: http://asset.localhost; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' asset: http://asset.localhost data: blob:; font-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' asset: http://asset.localhost blob:; connect-src 'self' ipc: http://ipc.localhost blob:; worker-src 'self' blob:; manifest-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/icon.png", "icons/icon.icns"],
+    "targets": ["app", "dmg"],
+    "category": "Lifestyle",
+    "shortDescription": "Личный дневник ночных записей",
+    "longDescription": "Личный дневник ночных записей. Аудио сохраняется только на этом устройстве.",
+    "macOS": {
+      "minimumSystemVersion": "12.3",
+      "infoPlist": "Info.plist"
+    }
+  }
+}

@@ -1,0 +1,45 @@
+name: Unsigned macOS DMG
+
+on:
+  push:
+    branches:
+      - arena/01e6bee2-snoring-app
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-dmg:
+    name: Build ${{ matrix.arch }} DMG
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: Apple Silicon
+            rust_target: aarch64-apple-darwin
+          - arch: Intel
+            rust_target: x86_64-apple-darwin
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.rust_target }}
+      - name: Build unsigned DMG
+        run: npm run desktop:build -- --target ${{ matrix.rust_target }}
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xrapa-macos-${{ matrix.arch }}-unsigned
+          path: src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14

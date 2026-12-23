@@ -1,0 +1,93 @@
+name: Publish desktop release artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to publish
+        required: true
+        type: string
+      source_run_id:
+        description: Completed Desktop release installers run containing the platform artifacts
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    name: Publish verified desktop assets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release inputs
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
+          run_info="$(gh run view "$SOURCE_RUN_ID" --json workflowName,conclusion,event,headBranch)"
+          [[ "$(jq -r .workflowName <<<"$run_info")" == "Desktop release installers" ]]
+          [[ "$(jq -r .conclusion <<<"$run_info")" == "failure" ]]
+          [[ "$(jq -r .event <<<"$run_info")" == "push" ]]
+          [[ "$(jq -r .headBranch <<<"$run_info")" == "$RELEASE_TAG" ]]
+      - name: Download platform installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: xrapa-release-*
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: release-assets
+      - name: Publish installers and diagnostics
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$(find release-assets -type f -print -quit)"
+          while IFS= read -r -d '' checksum; do
+            folder="$(basename "$(dirname "$checksum")")"
+            mv "$checksum" "$(dirname "$checksum")/${folder}-SHA256SUMS"
+          done < <(find release-assets -type f -name SHA256SUMS -print0)
+
+          report_error() {
+            local detail
+            detail="$(tail -n 30 publish-release.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g; s/:/%3A/g; s/,/%2C/g')"
+            echo "::error title=Release publishing diagnostic::$detail"
+          }
+
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if ! gh release create "$RELEASE_TAG" --draft --verify-tag --title "ХрапаНет $RELEASE_TAG" --notes "Готовые установщики ХрапаНет для macOS, Windows и Linux. Архивы не подписаны. MSI включается только при доступности WiX; на Windows всегда прикладывается NSIS установщик. Файлы SHA-256 включены в assets." >publish-release.log 2>&1; then
+              cat publish-release.log
+              report_error
+              exit 1
+            fi
+          fi
+
+          while IFS= read -r -d '' asset; do
+            echo "Uploading $(basename "$asset")"
+            if ! gh release upload "$RELEASE_TAG" "$asset" --clobber >publish-release.log 2>&1; then
+              cat publish-release.log
+              report_error
+              exit 1
+            fi
+          done < <(find release-assets -type f -print0 | sort -z)
+
+          if ! gh release edit "$RELEASE_TAG" --draft=false >publish-release.log 2>&1; then
+            cat publish-release.log
+            report_error
+            exit 1
+          fi
+      - name: Upload publish diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-publish-diagnostics
+          path: publish-release.log
+          if-no-files-found: ignore
+          retention-days: 7

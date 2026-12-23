@@ -119,8 +119,9 @@ export async function writeSecurityArtifacts(outputDirectory = root) {
       `${JSON.stringify(
         {
           build: {
-            beforeBuildCommand:
-              "node -e \"console.log('Using prebuilt secure static frontend')\"",
+            // Static assets are built once and supplied by the release workflow.
+            // An empty hook avoids shell-specific quoting and skips a redundant rebuild.
+            beforeBuildCommand: "",
           },
           app: { security: { csp: desktopCsp } },
         },

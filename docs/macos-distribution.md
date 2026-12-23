@@ -1,6 +1,6 @@
 # macOS signing and notarization
 
-A macOS DMG intended for distribution must contain a Developer ID-signed, Apple-notarized app. The signed CI and release workflows stop before producing/uploading a distribution DMG if signing or notarization credentials are missing. A separate manual workflow can create an explicitly unsigned, short-lived development artifact for a developer's own Mac; it is not a safe public installer and may be blocked by Gatekeeper or Chrome. Do not distribute unsigned DMGs or remove quarantine from an unverified download.
+A macOS DMG intended for distribution must contain a Developer ID-signed, Apple-notarized app. The signed CI and release workflows stop before producing/uploading a distribution DMG if signing or notarization credentials are missing. A separate manual `unsigned_test` mode can create an explicitly unsigned, short-lived development artifact for a developer's own Mac; it is not a safe public installer and may be blocked by Gatekeeper or Chrome. Do not distribute unsigned DMGs or remove quarantine from an unverified download.
 
 ## One-time Apple setup
 
@@ -33,7 +33,7 @@ Only use an artifact from a successful run of the signed workflow. In the run, v
 
 ## Personal unsigned testing
 
-The **UNSIGNED macOS development build** workflow is manual-only, requires explicitly checking the unsigned-build acknowledgement, and retains artifacts for three days. Select Apple Silicon or Intel to match the Mac. The artifact includes a checksum and the source commit, but neither the checksum nor a successful container check makes it signed, notarized, or safe for general distribution. Use it only for personal testing of this repository's own build; Chrome and Gatekeeper may block it. Do not put these artifacts on the public Releases page.
+The **Signed macOS DMG** workflow also has an explicitly acknowledged `unsigned_test` mode for personal testing. It is manual-only, labels artifacts as unsigned, and retains them for three days. Select Apple Silicon or Intel to match the Mac. The artifact includes a checksum and source commit, but neither the checksum nor a successful container check makes it signed, notarized, or safe for general distribution. Use it only for personal testing of this repository's own build; Chrome and Gatekeeper may block it. Do not put these artifacts on the public Releases page.
 
 ## A previously downloaded unsigned app
 

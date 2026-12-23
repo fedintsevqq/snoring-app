@@ -27,6 +27,7 @@
   },
   "bundle": {
     "active": true,
+    "useLocalToolsDir": true,
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "category": "Lifestyle",
     "shortDescription": "Личный дневник ночных записей",

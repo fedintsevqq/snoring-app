@@ -1,0 +1,65 @@
+name: Unsigned macOS DMG
+
+on:
+  push:
+    branches:
+      - arena/01e6bee2-snoring-app
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-dmg:
+    name: Build ${{ matrix.arch }} DMG
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: Apple Silicon
+            rust_target: aarch64-apple-darwin
+          - arch: Intel
+            rust_target: x86_64-apple-darwin
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Download and verify AST v6.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run model:fetch
+      - name: Set up Rust toolchain and target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+      - name: Build unsigned DMG
+        run: npm run desktop:build -- --target ${{ matrix.rust_target }}
+      - name: Verify DMG image
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg)
+          if (( ${#images[@]} == 0 )); then
+            echo "No DMG was produced" >&2
+            exit 1
+          fi
+          for image in "${images[@]}"; do
+            hdiutil verify "$image"
+            shasum -a 256 "$image" | tee "$image.sha256"
+          done
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xrapa-macos-${{ matrix.arch }}-unsigned
+          path: src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14

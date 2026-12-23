@@ -2,6 +2,8 @@ name: Web quality checks
 
 on:
   push:
+    branches:
+      - main
   pull_request:
 
 permissions:

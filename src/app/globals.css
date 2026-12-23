@@ -2553,3 +2553,77 @@ button:disabled {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The night-start action is the moon itself: visibly interactive, touch-safe,
+   and discoverable by keyboard without relying on a hover-only affordance. */
+.record-moon-cta {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 260ms ease;
+}
+.record-moon-cta .visual-core {
+  transition:
+    transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 260ms ease;
+}
+.record-moon-cta .record-moon-prompt {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: -28px;
+  width: max-content;
+  max-width: 180px;
+  border: 1px solid rgba(225, 232, 214, 0.2);
+  border-radius: 999px;
+  padding: 7px 12px;
+  background: rgba(22, 34, 29, 0.94);
+  color: #f2f5ea;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -5px);
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+.record-moon-cta:not(:disabled):hover,
+.record-moon-cta:not(:disabled):focus-visible {
+  transform: scale(1.08);
+}
+.record-moon-cta:not(:disabled):hover .visual-core,
+.record-moon-cta:not(:disabled):focus-visible .visual-core {
+  transform: scale(1.1);
+  box-shadow: 0 0 35px rgba(195, 213, 164, 0.42);
+}
+.record-moon-cta:not(:disabled):hover .record-moon-prompt,
+.record-moon-cta:not(:disabled):focus-visible .record-moon-prompt {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.record-moon-cta:disabled {
+  cursor: wait;
+}
+@media (hover: none) {
+  .record-moon-cta .record-moon-prompt {
+    bottom: -29px;
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .record-moon-cta,
+  .record-moon-cta .visual-core,
+  .record-moon-cta .record-moon-prompt {
+    transition: none;
+  }
+}

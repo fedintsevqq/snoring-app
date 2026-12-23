@@ -9,8 +9,17 @@ target/
 src-tauri/security.generated.conf.json
 dist/
 out/
+.qa/
 .next/
 DerivedData/
 xcuserdata/
 *.wav
 *.opus
+training-data/
+datasets/
+training-artifacts/
+.venv/
+.venv-*/
+public/models/*.onnx
+public/models/*-head.json
+public/models/snore-head-*.json

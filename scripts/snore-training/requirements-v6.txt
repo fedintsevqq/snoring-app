@@ -1,0 +1,7 @@
+# Install PyTorch separately using the wheel matching your CPU/NVIDIA CUDA/AMD ROCm setup.
+transformers>=4.44,<5
+soundfile>=0.12
+scipy>=1.11
+librosa>=0.10
+onnx>=1.15
+numpy>=1.26

@@ -1,0 +1,79 @@
+.mac-security-backdrop {
+  position: fixed;
+  z-index: 180;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(4, 7, 14, 0.78);
+  backdrop-filter: blur(10px);
+}
+
+.mac-security-dialog {
+  position: relative;
+  width: min(560px, 100%);
+  padding: clamp(22px, 4vw, 32px);
+  border: 1px solid #343d56;
+  border-radius: 20px;
+  background: #141a2a;
+  color: #e8edff;
+  box-shadow: 0 28px 88px rgba(0, 0, 0, 0.55);
+}
+
+.mac-security-dialog h2 {
+  margin: 10px 48px 12px 0;
+  color: #f0f2ff;
+  font-size: 25px;
+}
+
+.mac-security-dialog > p,
+.mac-security-dialog li {
+  color: #c1cbe1;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.mac-security-dialog ol {
+  display: grid;
+  gap: 10px;
+  padding-left: 23px;
+}
+
+.mac-security-close {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #343d56;
+  border-radius: 50%;
+  background: #202840;
+  color: #e8edff;
+}
+
+.mac-security-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.mac-security-error {
+  padding: 10px 12px;
+  border: 1px solid #714050;
+  border-radius: 10px;
+  background: #321b2a;
+  color: #ffb2c1 !important;
+}
+
+@media (max-width: 520px) {
+  .mac-security-backdrop {
+    padding: 12px;
+  }
+  .mac-security-dialog {
+    max-height: 90vh;
+    overflow: auto;
+  }
+}

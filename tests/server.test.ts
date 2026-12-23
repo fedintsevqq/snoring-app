@@ -71,6 +71,10 @@ test("static server sets headers, serves HEAD safely, and rejects write methods"
   const get = await rawRequest(origin, "/");
   assert.equal(get.status, 200);
   assert.match(get.body, /private-night-log/);
+  assert.equal(
+    get.headers["content-length"],
+    String(Buffer.byteLength("<main>private-night-log</main>")),
+  );
   assert.equal(get.headers["x-content-type-options"], "nosniff");
   assert.match(get.headers["content-security-policy"], /object-src 'none'/);
   assert.match(get.headers["permissions-policy"], /microphone=\(self\)/);
@@ -78,6 +82,10 @@ test("static server sets headers, serves HEAD safely, and rejects write methods"
   const head = await rawRequest(origin, "/", "HEAD");
   assert.equal(head.status, 200);
   assert.equal(head.body, "");
+  assert.equal(
+    head.headers["content-length"],
+    String(Buffer.byteLength("<main>private-night-log</main>")),
+  );
 
   const post = await rawRequest(origin, "/", "POST");
   assert.equal(post.status, 405);

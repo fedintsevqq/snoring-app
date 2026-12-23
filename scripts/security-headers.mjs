@@ -35,7 +35,9 @@ export function collectInlineScriptHashes(html) {
 }
 
 export function createCsp(scriptHashes, { desktop = false } = {}) {
-  const scripts = ["'self'", ...scriptHashes].join(" ");
+  // ONNX Runtime Web's WASM backend requires the narrowly scoped wasm-eval
+  // source; this does not enable JavaScript eval or inline scripts.
+  const scripts = ["'self'", "'wasm-unsafe-eval'", ...scriptHashes].join(" ");
   const assetSources = desktop ? " asset: http://asset.localhost" : "";
   const connectSources = desktop
     ? "'self' blob: ipc: http://ipc.localhost"

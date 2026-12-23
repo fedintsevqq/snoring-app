@@ -53,9 +53,13 @@ let uiImports:
       render: typeof import("@testing-library/react").render;
       screen: typeof import("@testing-library/react").screen;
       waitFor: typeof import("@testing-library/react").waitFor;
+      fireEvent: typeof import("@testing-library/react").fireEvent;
+      act: typeof import("@testing-library/react").act;
       userEvent: typeof import("@testing-library/user-event").default;
       within: typeof import("@testing-library/react").within;
       Home: typeof import("../src/app/page").default;
+      JournalEditor: typeof import("../src/app/page").JournalEditor;
+      ProfileSetupDialog: typeof import("../src/app/page").ProfileSetupDialog;
       store: typeof import("../src/lib/recordings");
     }>
   | undefined;
@@ -69,9 +73,13 @@ async function ui() {
     render: testing.render,
     screen: testing.screen,
     waitFor: testing.waitFor,
+    fireEvent: testing.fireEvent,
+    act: testing.act,
     userEvent: user.default,
     within: testing.within,
     Home: app.default,
+    JournalEditor: app.JournalEditor,
+    ProfileSetupDialog: app.ProfileSetupDialog,
     store,
   }));
   return uiImports;
@@ -109,9 +117,991 @@ const waitForStorageInit = async (
   waitFor: typeof import("@testing-library/react").waitFor,
 ) => {
   await waitFor(() =>
-    assert.ok(screen.getByText("Локальное хранилище защищено")),
+    assert.ok(screen.getByText("Браузер пометил хранилище как постоянное")),
   );
 };
+
+const prepareSettings = async (store: typeof import("../src/lib/recordings")) =>
+  store.saveSettings({
+    ...store.DEFAULT_SETTINGS,
+    profile: { ...store.DEFAULT_SETTINGS.profile, setupComplete: true },
+  });
+
+test("journal editor cannot dismiss while its save is pending", async () => {
+  const { render, screen, userEvent, fireEvent, act, JournalEditor } =
+    await ui();
+  const night = makeNight("journal-save", Date.now(), "ready");
+  const initial = {
+    recordingId: night.id,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    position: "unknown" as const,
+    rested: 3,
+    note: "",
+    updatedAt: Date.now(),
+  };
+  let resolveSave!: () => void;
+  const savePending = new Promise<void>((resolve) => {
+    resolveSave = resolve;
+  });
+  let closeCalls = 0;
+  const view = render(
+    React.createElement(JournalEditor, {
+      night,
+      initial,
+      onClose: () => closeCalls++,
+      onSave: () => savePending,
+    }),
+  );
+  try {
+    const user = userEvent.setup();
+    assert.ok(screen.getByRole("group", { name: "Что было вечером?" }));
+    const alcoholToggle = screen.getByRole("button", { name: "Алкоголь" });
+    assert.equal(alcoholToggle.getAttribute("aria-pressed"), "false");
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Никотин / курение" })
+        .getAttribute("aria-pressed"),
+      "false",
+      "legacy diary fields should be exposed as unpressed toggles to assistive technology",
+    );
+    await user.click(alcoholToggle);
+    assert.equal(alcoholToggle.getAttribute("aria-pressed"), "true");
+    await user.click(screen.getByRole("button", { name: "Сохранить заметку" }));
+    await screen.findByRole("button", { name: "Сохраняем…" });
+    assert.equal(
+      alcoholToggle.hasAttribute("disabled"),
+      true,
+      "journal controls must not accept edits that would land outside the in-flight save snapshot",
+    );
+    const closeButton = screen.getByRole("button", { name: "Закрыть" });
+    assert.equal(closeButton.getAttribute("aria-disabled"), "true");
+    await user.click(closeButton);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.mouseDown(screen.getByRole("dialog").parentElement!);
+    assert.equal(closeCalls, 0);
+    await act(async () => {
+      resolveSave();
+      await savePending;
+    });
+    await screen.findByRole("button", { name: "Сохранить заметку" });
+    await user.click(closeButton);
+    assert.equal(closeCalls, 1);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("Escape closes only the topmost dialog when multiple modals are open", async () => {
+  const { render, screen, fireEvent, JournalEditor } = await ui();
+  const firstNight = makeNight("first-modal", Date.now(), "ready");
+  const secondNight = makeNight("second-modal", Date.now() + 1, "ready");
+  const journalFor = (recordingId: string) => ({
+    recordingId,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    position: "unknown" as const,
+    rested: 3,
+    note: "",
+    updatedAt: Date.now(),
+  });
+  const closed: string[] = [];
+  const view = render(
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(JournalEditor, {
+        night: firstNight,
+        initial: journalFor(firstNight.id),
+        onClose: () => closed.push(firstNight.id),
+        onSave: async () => undefined,
+      }),
+      React.createElement(JournalEditor, {
+        night: secondNight,
+        initial: journalFor(secondNight.id),
+        onClose: () => closed.push(secondNight.id),
+        onSave: async () => undefined,
+      }),
+    ),
+  );
+  try {
+    assert.equal(screen.getAllByRole("dialog").length, 2);
+    fireEvent.keyDown(window, { key: "Escape" });
+    assert.deepEqual(
+      closed,
+      [secondNight.id],
+      "Escape must be handled by the modal that currently owns focus only",
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
+test("nested modal focus trapping keeps Tab navigation inside the top dialog", async () => {
+  const { render, screen, userEvent, within, JournalEditor } = await ui();
+  const firstNight = makeNight("outer-modal", Date.now(), "ready");
+  const secondNight = makeNight("inner-modal", Date.now() + 1, "ready");
+  const journalFor = (recordingId: string) => ({
+    recordingId,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    position: "unknown" as const,
+    rested: 3,
+    note: "",
+    updatedAt: Date.now(),
+  });
+  const view = render(
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(JournalEditor, {
+        night: firstNight,
+        initial: journalFor(firstNight.id),
+        onClose: () => undefined,
+        onSave: async () => undefined,
+      }),
+      React.createElement(JournalEditor, {
+        night: secondNight,
+        initial: journalFor(secondNight.id),
+        onClose: () => undefined,
+        onSave: async () => undefined,
+      }),
+    ),
+  );
+  try {
+    const user = userEvent.setup();
+    const dialogs = screen.getAllByRole("dialog");
+    const topDialog = dialogs[dialogs.length - 1];
+    await user.tab();
+    assert.equal(
+      document.activeElement,
+      within(topDialog).getByRole("button", { name: "Алкоголь" }),
+      "Tab should advance to the next control in the top dialog, not reset to the first control",
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
+test("batched diary edits to separate flags preserve both values", async () => {
+  const { render, screen, fireEvent, act, JournalEditor } = await ui();
+  const night = makeNight("journal-batched-flags", Date.now(), "ready");
+  const initial = {
+    recordingId: night.id,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    position: "unknown" as const,
+    rested: 3,
+    note: "",
+    updatedAt: Date.now(),
+  };
+  let saved: import("../src/lib/recordings").NightJournal | undefined;
+  const view = render(
+    React.createElement(JournalEditor, {
+      night,
+      initial,
+      onClose: () => undefined,
+      onSave: async (journal) => {
+        saved = journal;
+      },
+    }),
+  );
+  try {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Алкоголь" }));
+      fireEvent.click(screen.getByRole("button", { name: "Кофеин" }));
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Сохранить заметку" }),
+      );
+    });
+    assert.equal(saved?.alcohol, true);
+    assert.equal(saved?.caffeine, true);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("journal editor refreshes untouched entries without discarding a local draft", async () => {
+  const { render, screen, waitFor, userEvent, JournalEditor } = await ui();
+  const night = makeNight("journal-live-refresh", Date.now(), "ready");
+  const initial = {
+    recordingId: night.id,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    position: "unknown" as const,
+    rested: 3,
+    note: "Saved in this tab",
+    updatedAt: 100,
+  };
+  const onSave = async () => undefined;
+  const view = render(
+    React.createElement(JournalEditor, {
+      night,
+      initial,
+      onClose: () => undefined,
+      onSave,
+    }),
+  );
+  try {
+    const note = screen.getByLabelText("Заметка для себя");
+    view.rerender(
+      React.createElement(JournalEditor, {
+        night,
+        initial: { ...initial, note: "Updated in another tab", updatedAt: 200 },
+        onClose: () => undefined,
+        onSave,
+      }),
+    );
+    await waitFor(() =>
+      assert.equal(
+        (note as HTMLTextAreaElement).value,
+        "Updated in another tab",
+      ),
+    );
+
+    const user = userEvent.setup();
+    await user.clear(note);
+    await user.type(note, "My unsaved change");
+    view.rerender(
+      React.createElement(JournalEditor, {
+        night,
+        initial: { ...initial, note: "A newer remote note", updatedAt: 300 },
+        onClose: () => undefined,
+        onSave,
+      }),
+    );
+    assert.equal((note as HTMLTextAreaElement).value, "My unsaved change");
+  } finally {
+    view.unmount();
+  }
+});
+
+test("profile setup locks its fields and prevents duplicate saves while persistence is pending", async () => {
+  const { render, screen, userEvent, act, ProfileSetupDialog, store } =
+    await ui();
+  const initial = {
+    ...store.DEFAULT_SETTINGS.profile,
+    setupComplete: false,
+  };
+  let resolveSave!: () => void;
+  const pendingSave = new Promise<void>((resolve) => {
+    resolveSave = resolve;
+  });
+  let saveCalls = 0;
+  let skipCalls = 0;
+  const view = render(
+    React.createElement(ProfileSetupDialog, {
+      initial,
+      today: "2026-12-18",
+      onSave: () => {
+        saveCalls += 1;
+        return pendingSave;
+      },
+      onSkip: () => {
+        skipCalls += 1;
+      },
+    }),
+  );
+  try {
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Имя или обращение"), "Ирина");
+    const saveButton = screen.getByRole("button", {
+      name: "Сохранить профиль",
+    });
+    await user.click(saveButton);
+    await screen.findByRole("button", { name: "Сохраняем профиль…" });
+    assert.equal(
+      (screen.getByLabelText("Имя или обращение") as HTMLInputElement).disabled,
+      true,
+    );
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Пропустить" })
+        .hasAttribute("disabled"),
+      true,
+    );
+    await user.click(saveButton);
+    await user.click(screen.getByRole("button", { name: "Пропустить" }));
+    assert.equal(saveCalls, 1);
+    assert.equal(skipCalls, 0);
+    await act(async () => {
+      resolveSave();
+      await pendingSave;
+    });
+    assert.equal(
+      (screen.getByLabelText("Имя или обращение") as HTMLInputElement).disabled,
+      false,
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
+test("first launch can save a local profile and proceed into the app", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, act, Home, store } = await ui();
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await screen.findByRole("dialog", { name: "Настроить профиль" });
+    const nameInput = screen.getByLabelText(
+      "Имя или обращение",
+    ) as HTMLInputElement;
+    await user.type(nameInput, "Алексей");
+    await waitFor(() => assert.equal(nameInput.value, "Алексей"));
+    const saveButton = screen.getByRole("button", {
+      name: "Сохранить профиль",
+    });
+    await waitFor(() =>
+      assert.equal(saveButton.hasAttribute("disabled"), false),
+    );
+    await act(async () => {
+      await user.click(saveButton);
+    });
+    await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+    const saved = await store.getSettings();
+    assert.equal(saved.profile.name, "Алексей");
+    assert.equal(saved.profile.setupComplete, true);
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("skipping onboarding recovers from an invalid legacy birth date", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await store.saveSettings({
+    ...store.DEFAULT_SETTINGS,
+    profile: {
+      ...store.DEFAULT_SETTINGS.profile,
+      birthDate: "not-a-date",
+      setupComplete: false,
+    },
+  });
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await screen.findByRole("dialog", { name: "Настроить профиль" });
+    await user.click(screen.getByRole("button", { name: "Пропустить" }));
+    await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+    const saved = await store.getSettings();
+    assert.equal(saved.profile.setupComplete, true);
+    assert.equal(saved.profile.birthDate, "");
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("week chart updates its guide scale when a night exceeds eight hours", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, Home, store } = await ui();
+  await store.createRecording({
+    ...makeNight("long-night-chart", Date.now(), "ready"),
+    duration: 10 * 60 * 60,
+  });
+  await prepareSettings(store);
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    assert.ok(screen.getByText("12 ч"));
+    assert.ok(screen.getByText("6 ч"));
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("medical recommendations remain available before the first recorded night", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Динамика" }));
+    await screen.findByRole("heading", { name: "Медицинские рекомендации" });
+    assert.ok(
+      screen.getByText(/Приложение не может подтвердить или исключить апноэ/),
+    );
+    assert.ok(screen.getByText(/Пока недостаточно данных для сравнения/));
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("sleep trends show diary device context and cautious medical guidance", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  const night = {
+    ...makeNight("health-analytics-night", Date.now() - 60_000, "ready"),
+    snoreAnalysisStatus: "ready" as const,
+    snoreAnalysisCoverage: 0.98,
+    snoreEvents: [
+      {
+        id: "analytics-marker",
+        startSecond: 20,
+        endSecond: 22,
+        score: 0.6,
+        model: "test-model",
+      },
+    ],
+  };
+  await store.createRecording(night);
+  await store.saveJournal({
+    recordingId: night.id,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    witnessedBreathingPause: true,
+    gaspingOrChoking: true,
+    daytimeSleepiness: false,
+    morningHeadache: false,
+    position: "side",
+    devicesUsed: ["dental_appliance"],
+    rested: 4,
+    note: "",
+    updatedAt: night.startedAt,
+  });
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(screen.getByRole("button", { name: "Динамика" }));
+    await screen.findByRole("heading", { name: "Аналитика сна" });
+    assert.ok(screen.getByRole("heading", { name: "Ваши следующие шаги" }));
+    assert.ok(
+      screen.getByRole("heading", { name: "Медицинские рекомендации" }),
+    );
+    assert.ok(
+      screen.getByText(
+        /повод обсудить симптомы с врачом или специалистом по сну/,
+      ),
+    );
+    assert.ok(screen.getByText("Капа, подобранная стоматологом / врачом"));
+    assert.ok(screen.getByText(/Модельные метки\/час записи: 0\.1/));
+    assert.ok(screen.getByText(/не подтверждают храп|не подтверждают апноэ/));
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("support form previews and copies a local report without attaching profile or audio data", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await store.saveSettings({
+    ...store.DEFAULT_SETTINGS,
+    profile: {
+      ...store.DEFAULT_SETTINGS.profile,
+      setupComplete: true,
+      knownConditions: "PRIVATE-PROFILE-SECRET",
+    },
+  });
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(
+      screen.getByRole("button", { name: "Справка и обратная связь" }),
+    );
+    await screen.findByRole("dialog", { name: "Справка и обратная связь" });
+    await user.type(
+      screen.getByLabelText("Описание проблемы"),
+      "Экспорт не открывает окно",
+    );
+    await user.type(
+      screen.getByLabelText("Шаги для воспроизведения (необязательно)"),
+      "Открыл настройки; нажал экспорт",
+    );
+    const preview = screen.getByLabelText("Предварительный просмотр отчёта");
+    assert.match(
+      (preview as HTMLTextAreaElement).value,
+      /Экспорт не открывает окно/,
+    );
+    assert.doesNotMatch(
+      (preview as HTMLTextAreaElement).value,
+      /PRIVATE-PROFILE-SECRET/,
+    );
+    await user.click(screen.getByRole("button", { name: "Скопировать отчёт" }));
+    await screen.findByText(
+      "Отчёт скопирован. Вы сами решаете, куда его отправить.",
+    );
+    await user.type(screen.getByLabelText("Описание проблемы"), "!");
+    assert.equal(
+      screen.queryByText(
+        "Отчёт скопирован. Вы сами решаете, куда его отправить.",
+      ),
+      null,
+      "editing the report invalidates the previous copy confirmation",
+    );
+    await user.keyboard("{Escape}");
+    await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("settings refuse to save profile values outside the validated ranges", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    const menuButton = screen.getByRole("button", { name: "Открыть меню" });
+    assert.equal(menuButton.getAttribute("aria-expanded"), "false");
+    await user.click(menuButton);
+    assert.equal(menuButton.getAttribute("aria-label"), "Закрыть меню");
+    assert.equal(menuButton.getAttribute("aria-expanded"), "true");
+    const sidebar = document.querySelector("aside.sidebar")!;
+    const sidebarFocusable = Array.from(
+      sidebar.querySelectorAll<HTMLElement>("a[href], button:not([disabled])"),
+    );
+    assert.equal(document.activeElement, sidebarFocusable[0]);
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    assert.equal(document.activeElement, sidebarFocusable.at(-1));
+    await user.keyboard("{Tab}");
+    assert.equal(document.activeElement, sidebarFocusable[0]);
+    const firstMenuItem = document.querySelector<HTMLButtonElement>(
+      "#primary-navigation button",
+    );
+    assert.ok(firstMenuItem);
+    firstMenuItem.focus();
+    await user.keyboard("{Escape}");
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Открыть меню" })
+        .getAttribute("aria-expanded"),
+      "false",
+    );
+    assert.equal(document.activeElement, menuButton);
+    await user.click(menuButton);
+    await user.click(screen.getByRole("button", { name: /Личный профиль/ }));
+    await screen.findByRole("heading", { name: "Настройки." });
+    assert.equal(menuButton.getAttribute("aria-expanded"), "false");
+    const weight = screen.getByLabelText("Вес, кг (необязательно)");
+    await user.type(weight, "501");
+    assert.ok(screen.getByRole("alert"));
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Сохранить профиль" })
+        .hasAttribute("disabled"),
+      true,
+    );
+    assert.equal((await store.getSettings()).profile.weightKg, null);
+    await user.click(
+      screen.getByRole("switch", { name: "Не давать устройству уснуть" }),
+    );
+    await screen.findByText(
+      "Сохранённые настройки записаны. Новые изменения остались в черновике — сохраните их отдельно.",
+    );
+    const savedSettings = await store.getSettings();
+    assert.equal(savedSettings.keepAwake, false);
+    assert.equal(
+      savedSettings.profile.weightKg,
+      null,
+      "saving another preference must not bypass invalid profile validation",
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("an unavailable storage estimate is shown as unknown rather than zero usage", async () => {
+  await clearTestDatabase();
+  const originalStorage = Object.getOwnPropertyDescriptor(
+    dom.window.navigator,
+    "storage",
+  );
+  Object.defineProperty(dom.window.navigator, "storage", {
+    configurable: true,
+    value: {
+      estimate: async () => {
+        throw new Error("storage estimate unavailable");
+      },
+      persisted: async () => true,
+      persist: async () => true,
+    },
+  });
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Настройки" }));
+    await screen.findByText("оценка хранилища недоступна");
+    assert.ok(screen.getByText("—"));
+  } finally {
+    view.unmount();
+    if (originalStorage)
+      Object.defineProperty(dom.window.navigator, "storage", originalStorage);
+    else Reflect.deleteProperty(dom.window.navigator, "storage");
+    await clearTestDatabase();
+  }
+});
+
+test("overview lists every enabled alarm when multiple schedules are active", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, Home, store } = await ui();
+  await store.saveSettings({
+    ...store.DEFAULT_SETTINGS,
+    profile: { ...store.DEFAULT_SETTINGS.profile, setupComplete: true },
+    alarm: {
+      ...store.DEFAULT_SETTINGS.alarm,
+      enabled: true,
+      time: "07:30",
+      extraSchedules: [
+        {
+          id: "early-shift",
+          label: "Ранняя смена",
+          enabled: true,
+          time: "06:00",
+          bedtime: "22:00",
+          repeatDays: [1, 2, 3, 4, 5],
+          wakeWindowMinutes: 0,
+        },
+      ],
+    },
+  });
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    const alarmCard = screen.getByRole("button", {
+      name: /Расписания: 07:30 · 06:00/,
+    });
+    assert.match(alarmCard.textContent ?? "", /2 активных расписания/);
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("settings refresh from another tab when the application regains focus", async () => {
+  await clearTestDatabase();
+  const { act } = await import("@testing-library/react");
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await store.saveSettings({
+      keepAwake: false,
+      alarm: {
+        ...store.DEFAULT_SETTINGS.alarm,
+        enabled: true,
+        time: "06:15",
+      },
+    });
+    await act(async () => {
+      window.dispatchEvent(new dom.window.Event("focus"));
+    });
+    await waitFor(() => {
+      assert.equal(
+        screen
+          .getByRole("button", { name: /Подъём в 06:15/ })
+          .textContent?.includes("06:15"),
+        true,
+      );
+    });
+    await user.click(screen.getByRole("button", { name: "Настройки" }));
+    assert.equal(
+      screen
+        .getByRole("switch", { name: "Не давать устройству уснуть" })
+        .getAttribute("aria-checked"),
+      "false",
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("saving a profile preserves alarm settings changed in another tab", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    const otherTabAlarm = {
+      ...store.DEFAULT_SETTINGS.alarm,
+      enabled: true,
+      time: "06:15",
+    };
+    await store.saveSettings({ alarm: otherTabAlarm });
+    await user.click(screen.getByRole("button", { name: "Настройки" }));
+    await user.type(screen.getByLabelText("Имя или обращение"), "Алексей");
+    await user.click(screen.getByRole("button", { name: "Сохранить профиль" }));
+    await screen.findByText("Настройки сохранены на этом устройстве.");
+    assert.ok(screen.getByRole("button", { name: "Профиль сохранён" }));
+    await user.type(screen.getByLabelText("Имя или обращение"), " Смирнов");
+    assert.ok(screen.getByRole("button", { name: "Сохранить профиль" }));
+    const stored = await store.getSettings();
+    assert.equal(stored.profile.name, "Алексей");
+    assert.equal(stored.alarm.time, "06:15");
+    assert.equal(stored.alarm.enabled, true);
+    await user.click(screen.getByRole("button", { name: "Обзор" }));
+    await user.click(screen.getByRole("button", { name: /Подъём в 06:15/ }));
+    await screen.findByRole("dialog", { name: "Будильник" });
+    assert.equal(
+      screen.getByRole("button", { name: "Выбрать минуты" }).textContent,
+      "15",
+      "the current tab should reflect alarm settings merged from another tab",
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("settings and local-storage actions show a visible success result", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(screen.getByRole("button", { name: "Настройки" }));
+    await screen.findByRole("heading", { name: "Настройки." });
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Настройки" })
+        .getAttribute("aria-current"),
+      "page",
+    );
+    assert.equal(
+      screen
+        .getByRole("switch", { name: "Не давать устройству уснуть" })
+        .getAttribute("aria-checked"),
+      "true",
+    );
+    const settingsAxe = (await import("axe-core")).default;
+    const settingsAccessibility = await settingsAxe.run(document);
+    assert.deepEqual(
+      settingsAccessibility.violations.map(({ id, impact, help, nodes }) => ({
+        id,
+        impact,
+        help,
+        nodes: nodes.map(({ html, target }) => ({ html, target })),
+      })),
+      [],
+      "The settings screen should have no automated structural accessibility violations",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Сохранить настройки" }),
+    );
+    await screen.findByText("Настройки сохранены на этом устройстве.");
+    await user.click(
+      screen.getByRole("button", { name: "Постоянное хранение включено" }),
+    );
+    await screen.findByText(
+      "Браузер будет стараться сохранять локальные данные. Это не шифрование: скачивайте резервные копии.",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Закрыть уведомление" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Обзор" }));
+    await user.click(
+      screen.getByRole("button", { name: /Настроить будильник/ }),
+    );
+    await screen.findByRole("dialog", { name: "Будильник" });
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Включить будильник на этом устройстве",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "8 часов" }));
+    await user.click(screen.getByRole("button", { name: "25 минут" }));
+    await user.selectOptions(
+      screen.getByLabelText("Звук будильника"),
+      "wood-bird",
+    );
+    await user.click(screen.getByRole("button", { name: "Вт" }));
+    await user.click(screen.getByRole("button", { name: /Добавить/ }));
+    assert.ok(screen.getByLabelText("Время подъёма Будильник 2"));
+    await user.click(
+      screen.getByRole("button", { name: "Сохранить будильник" }),
+    );
+    const savedAlarm = (await store.getSettings()).alarm;
+    assert.equal(savedAlarm.enabled, true);
+    assert.equal(savedAlarm.sound, "wood-bird");
+    assert.equal(savedAlarm.time, "08:25");
+    assert.equal(savedAlarm.repeatDays.includes(2), false);
+    assert.equal(savedAlarm.bedtime, "23:00");
+    assert.equal(savedAlarm.stopRecordingAtAlarm, true);
+    assert.equal(savedAlarm.extraSchedules?.length, 1);
+    assert.deepEqual(
+      savedAlarm.extraSchedules?.[0].repeatDays,
+      [1, 2, 3, 4, 5],
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("an in-progress recording cannot be deleted and history refreshes after another tab finishes it", async () => {
+  await clearTestDatabase();
+  const { act } = await import("@testing-library/react");
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  const active = {
+    ...makeNight("active-recording", Date.now(), "ready"),
+    status: "recording" as const,
+  };
+  await store.createRecording(active);
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(screen.getByRole("button", { name: /История ночей/ }));
+    await screen.findByRole("heading", { name: "Ночи." });
+    const deleteButton = screen.getByRole("button", {
+      name: /Удалить запись/,
+    });
+    assert.equal(deleteButton.hasAttribute("disabled"), true);
+    await user.click(deleteButton);
+    assert.equal((await store.listRecordings()).length, 1);
+
+    await store.finishRecording({
+      ...active,
+      status: "ready",
+      endedAt: Date.now(),
+    });
+    await act(async () => {
+      window.dispatchEvent(new dom.window.Event("focus"));
+    });
+    await screen.findByText("Аудио готово");
+    assert.equal(deleteButton.hasAttribute("disabled"), false);
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("an open night closes and releases its audio URL when another tab deletes it", async () => {
+  await clearTestDatabase();
+  const { act } = await import("@testing-library/react");
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  const night = makeNight("deleted-in-another-tab", Date.now(), "ready");
+  await store.createRecording(night);
+  const revoked: string[] = [];
+  const originalRevoke = URL.revokeObjectURL;
+  URL.revokeObjectURL = (url: string) => revoked.push(url);
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(
+      screen.getAllByRole("button", { name: "Открыть запись" })[0],
+    );
+    await screen.findByRole("dialog");
+    await store.removeRecording(night.id);
+    await act(async () => {
+      window.dispatchEvent(new dom.window.Event("focus"));
+    });
+    await waitFor(() =>
+      assert.ok(screen.getByText(/удалена в другой вкладке/)),
+    );
+    assert.deepEqual(revoked, ["blob:https://xrapa.test/report"]);
+  } finally {
+    view.unmount();
+    URL.revokeObjectURL = originalRevoke;
+    await clearTestDatabase();
+  }
+});
+
+test("bulk deletion is blocked while another tab has a live recording", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await store.createRecording({
+    id: "remote-live-recording",
+    startedAt: Date.now(),
+    duration: 10,
+    size: 0,
+    mimeType: "audio/webm",
+    status: "recording",
+    samples: [],
+  });
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(screen.getByRole("button", { name: "Настройки" }));
+    const deleteAll = screen.getByRole("button", {
+      name: "Удалить все данные",
+    });
+    assert.equal(deleteAll.hasAttribute("disabled"), true);
+    assert.match(deleteAll.getAttribute("title") ?? "", /другой вкладке/);
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("bulk deletion explains when another tab starts recording during confirmation", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  const originalConfirm = window.confirm;
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(screen.getByRole("button", { name: "Настройки" }));
+    window.confirm = () => {
+      void store.createRecording({
+        id: "recording-started-during-confirm",
+        startedAt: Date.now(),
+        duration: 0,
+        size: 0,
+        mimeType: "audio/webm",
+        status: "recording",
+        samples: [],
+      });
+      return true;
+    };
+    await user.click(
+      screen.getByRole("button", { name: "Удалить все данные" }),
+    );
+    await waitFor(() =>
+      assert.ok(screen.getByText(/Завершите запись в другой вкладке/)),
+    );
+  } finally {
+    window.confirm = originalConfirm;
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
 
 test("history search, date/status filters and CSV export work together", async () => {
   await clearTestDatabase();
@@ -126,6 +1116,9 @@ test("history search, date/status filters and CSV export work together", async (
     caffeine: false,
     lateMeal: false,
     congestion: false,
+    witnessedBreathingPause: true,
+    daytimeSleepiness: true,
+    morningHeadache: true,
     position: "side",
     rested: 3,
     note: "Тихий вечер",
@@ -136,17 +1129,22 @@ test("history search, date/status filters and CSV export work together", async (
     clickedDownloads.push(this.download);
   };
 
+  await prepareSettings(store);
   const user = userEvent.setup();
   const view = render(React.createElement(Home));
   try {
     await waitForStorageInit(screen, waitFor);
     await user.click(screen.getByRole("button", { name: /История ночей/ }));
     await screen.findByRole("heading", { name: "Ночи." });
+    await screen.findByText(/Показано 2 из 2/);
+    assert.ok(screen.getByText("14.0 ч"));
+    assert.ok(
+      screen.getByText(/Экспериментальная модель может отмечать звуки/),
+    );
+    assert.equal(screen.queryByText(/Храп не распознаётся/), null);
 
     const axe = (await import("axe-core")).default;
-    const accessibility = await axe.run(document, {
-      rules: { "color-contrast": { enabled: false } },
-    });
+    const accessibility = await axe.run(document);
     assert.deepEqual(
       accessibility.violations.map(({ id, impact, help }) => ({
         id,
@@ -187,6 +1185,12 @@ test("history search, date/status filters and CSV export work together", async (
     await waitFor(() => assert.equal(clickedDownloads.length, 1));
     assert.match(clickedDownloads[0], /xrapa-net-night-report-.*\.csv/);
     assert.ok(screen.getByText(/В нём нет аудио и текста личных заметок/));
+
+    await user.click(screen.getByRole("button", { name: "Дневник" }));
+    await screen.findByRole("heading", { name: "Дневник привычек." });
+    assert.ok(screen.getByText("Паузы дыхания"));
+    assert.ok(screen.getByText("Дневная сонливость"));
+    assert.ok(screen.getByText("Головная боль утром"));
   } finally {
     view.unmount();
     await clearTestDatabase();
@@ -196,8 +1200,13 @@ test("history search, date/status filters and CSV export work together", async (
 test("history shows model-marked events and plays only their nearby audio interval", async () => {
   await clearTestDatabase();
   const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  const { act, fireEvent } = await import("@testing-library/react");
   const night = {
     ...makeNight("night-with-events", Date.now() - 86_400_000, "ready"),
+    samples: [
+      { second: 10, rms: 0.08, peak: 0.2 },
+      { second: 7 * 60 * 60 + 10, rms: 0.9, peak: 0.95 },
+    ],
     snoreAnalysisStatus: "ready" as const,
     snoreAnalysisCoverage: 1,
     snoreEvents: [
@@ -208,6 +1217,13 @@ test("history shows model-marked events and plays only their nearby audio interv
         score: 0.42,
         model: "yamnet-tfjs-v1",
       },
+      {
+        id: "event-after-audio",
+        startSecond: 7 * 60 * 60,
+        endSecond: 7 * 60 * 60 + 3,
+        score: 0.65,
+        model: "yamnet-tfjs-v1",
+      },
     ],
   };
   await store.createRecording(night);
@@ -216,17 +1232,37 @@ test("history shows model-marked events and plays only their nearby audio interv
     0,
     new Blob(["mock-night-audio"], { type: night.mimeType }),
   );
-  dom.window.HTMLMediaElement.prototype.play = () => Promise.resolve();
+  let playCalls = 0;
+  let pauseCalls = 0;
+  let deferMetadata = false;
+  dom.window.HTMLMediaElement.prototype.play = function play() {
+    playCalls += 1;
+    return Promise.resolve();
+  };
+  dom.window.HTMLMediaElement.prototype.pause = function pause() {
+    pauseCalls += 1;
+    this.dispatchEvent(new dom.window.Event("pause"));
+  };
+  dom.window.HTMLMediaElement.prototype.load = function load() {
+    if (deferMetadata) return;
+    Object.defineProperty(this, "readyState", { configurable: true, value: 1 });
+    Object.defineProperty(this, "duration", { configurable: true, value: 120 });
+    this.dispatchEvent(new dom.window.Event("loadedmetadata"));
+  };
+  await prepareSettings(store);
   const user = userEvent.setup();
   const view = render(React.createElement(Home));
   try {
     await waitForStorageInit(screen, waitFor);
     await user.click(screen.getByRole("button", { name: "Открыть запись" }));
     await screen.findByRole("dialog");
+    assert.equal(
+      document.querySelectorAll(".waveform .wave-has-data").length,
+      1,
+      "samples beyond the saved duration must not distort the waveform timeline",
+    );
     const axe = (await import("axe-core")).default;
-    const accessibility = await axe.run(document, {
-      rules: { "color-contrast": { enabled: false } },
-    });
+    const accessibility = await axe.run(document);
     assert.deepEqual(
       accessibility.violations.map(({ id, impact, help }) => ({
         id,
@@ -238,6 +1274,49 @@ test("history shows model-marked events and plays only their nearby audio interv
     );
     assert.ok(screen.getByText("Предполагаемый храп"));
     assert.ok(screen.getByText("Оценка модели 0.42"));
+    assert.equal(
+      screen.queryByRole("button", {
+        name: "Прослушать фрагмент предполагаемого храпа около 420:00",
+      }),
+      null,
+      "events at or beyond the saved audio duration must not be shown as playable",
+    );
+    const audio = document.querySelector("audio")!;
+    Object.defineProperty(audio, "readyState", {
+      configurable: true,
+      value: 0,
+    });
+    deferMetadata = true;
+    const playButton = screen.getByRole("button", { name: "Воспроизвести" });
+    await user.click(playButton);
+    assert.equal(
+      playButton.hasAttribute("disabled"),
+      true,
+      "playback controls must lock while metadata is loading to prevent overlapping play requests",
+    );
+    await user.click(playButton);
+    assert.equal(playCalls, 0);
+    const timelineMarker = screen.getByRole("button", {
+      name: /Прослушать предполагаемый эпизод/,
+    });
+    assert.equal(
+      timelineMarker.hasAttribute("disabled"),
+      true,
+      "timeline markers must not start overlapping playback while audio loads",
+    );
+    deferMetadata = false;
+    await act(async () => {
+      Object.defineProperty(audio, "readyState", {
+        configurable: true,
+        value: 1,
+      });
+      Object.defineProperty(audio, "duration", {
+        configurable: true,
+        value: 120,
+      });
+      audio.dispatchEvent(new dom.window.Event("loadedmetadata"));
+    });
+    await waitFor(() => assert.equal(playCalls, 1));
     const eventButton = screen.getByRole("button", {
       name: /Прослушать фрагмент предполагаемого храпа/,
     });
@@ -248,6 +1327,117 @@ test("history shows model-marked events and plays only their nearby audio interv
     await waitFor(() =>
       assert.equal(document.querySelector("audio")?.currentTime, 10.5),
     );
+    await waitFor(() => assert.equal(playCalls, 2));
+    await user.click(screen.getByRole("button", { name: "Пауза" }));
+    await user.click(screen.getByRole("button", { name: "Воспроизвести" }));
+    await waitFor(() => assert.equal(playCalls, 3));
+    const pausesBeforeClipEnd = pauseCalls;
+    await act(async () => {
+      audio.currentTime = 17;
+      audio.dispatchEvent(new dom.window.Event("timeupdate"));
+    });
+    assert.equal(
+      pauseCalls,
+      pausesBeforeClipEnd + 1,
+      "pausing and resuming an event preview must retain its clip boundary",
+    );
+
+    await user.click(eventButton);
+    await waitFor(() => assert.equal(playCalls, 4));
+
+    const pausesBeforeSeek = pauseCalls;
+    fireEvent.change(screen.getByLabelText("Позиция воспроизведения"), {
+      target: { value: "30" },
+    });
+    await act(async () => {
+      audio.dispatchEvent(new dom.window.Event("timeupdate"));
+    });
+    assert.equal(audio.currentTime, 30);
+    assert.equal(
+      pauseCalls,
+      pausesBeforeSeek,
+      "manual seeking outside an event clip should resume normal full-recording playback",
+    );
+
+    await user.selectOptions(
+      screen.getByLabelText("Ваша оценка"),
+      "sounds_like_snore",
+    );
+    await user.type(
+      screen.getByLabelText("Личная заметка к фрагменту"),
+      "Проверено вручную",
+    );
+    await user.click(screen.getByRole("button", { name: "Сохранить оценку" }));
+    await screen.findByText("Ваша оценка сохранена на этом устройстве.");
+    const reviewed = await store.getRecording(night.id);
+    assert.equal(reviewed?.snoreEvents?.[0]?.userReview, "sounds_like_snore");
+    assert.equal(reviewed?.snoreEvents?.[0]?.userNote, "Проверено вручную");
+    await user.type(
+      screen.getByLabelText("Личная заметка к фрагменту"),
+      " ещё уточнение",
+    );
+    assert.equal(
+      screen.queryByText("Ваша оценка сохранена на этом устройстве."),
+      null,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Закрыть" }));
+    await user.click(screen.getByRole("button", { name: "Динамика" }));
+    await screen.findByRole("heading", { name: "Динамика." });
+    assert.ok(screen.getByText("Модельных меток за период"));
+    assert.ok(screen.getByText("Модельные метки по ночам за выбранный период"));
+    assert.ok(screen.getByText("1.5 с"));
+    assert.ok(screen.getByText("Предыдущие 14 дней:"));
+    assert.ok(screen.getByRole("heading", { name: "Календарь анализа" }));
+    const trendPeriod = screen.getByRole("combobox", {
+      name: "Период динамики звуков",
+    });
+    await user.selectOptions(trendPeriod, "7");
+    assert.ok(screen.getByText("Предыдущие 7 дней:"));
+    assert.ok(
+      screen.getByText("В предыдущем периоде нет результатов для сравнения"),
+    );
+    const trendAxe = (await import("axe-core")).default;
+    const trendAccessibility = await trendAxe.run(document);
+    assert.deepEqual(
+      trendAccessibility.violations.map(({ id, impact, help }) => ({
+        id,
+        impact,
+        help,
+      })),
+      [],
+      "The trend calendar and comparison controls should have no automated structural violations",
+    );
+    deferMetadata = true;
+    await user.click(
+      screen.getByRole("button", {
+        name: /1 запись с анализом, 1 модельная метка.*Открыть запись/,
+      }),
+    );
+    await screen.findByRole("dialog");
+    const delayedAudio = document.querySelector("audio")!;
+    Object.defineProperty(delayedAudio, "readyState", {
+      configurable: true,
+      value: 0,
+    });
+    const callsBeforeDismiss = playCalls;
+    await user.click(screen.getByRole("button", { name: "Воспроизвести" }));
+    await screen.findByText("Подготавливаем аудио…");
+    await user.click(screen.getByRole("button", { name: "Закрыть" }));
+    deferMetadata = false;
+    await act(async () => {
+      Object.defineProperty(delayedAudio, "readyState", {
+        configurable: true,
+        value: 1,
+      });
+      delayedAudio.dispatchEvent(new dom.window.Event("loadedmetadata"));
+      await Promise.resolve();
+    });
+    assert.equal(
+      playCalls,
+      callsBeforeDismiss,
+      "closing the detail must cancel a pending metadata wait before playback can start",
+    );
   } finally {
     view.unmount();
     await clearTestDatabase();
@@ -256,6 +1446,7 @@ test("history shows model-marked events and plays only their nearby audio interv
 
 test("microphone preflight captures a live meter then releases the device without saving audio", async () => {
   await clearTestDatabase();
+  const { act } = await import("@testing-library/react");
   const { render, screen, waitFor, userEvent, Home, store } = await ui();
   let stoppedTracks = 0;
   const track = { stop: () => stoppedTracks++ };
@@ -263,11 +1454,39 @@ test("microphone preflight captures a live meter then releases the device withou
     getTracks: () => [track],
     getAudioTracks: () => [track],
   } as unknown as MediaStream;
+  let microphonePermissionGranted = false;
+  let availableDeviceId = "alternate-mic";
+  let deferEnumerations = false;
+  const pendingEnumerations: Array<
+    (devices: { kind: string; deviceId: string; label: string }[]) => void
+  > = [];
+  const deviceChangeListeners = new Set<() => void>();
   Object.defineProperty(dom.window.navigator, "mediaDevices", {
     configurable: true,
     value: {
-      getUserMedia: async () => stream,
-      enumerateDevices: async () => [],
+      getUserMedia: async () => {
+        microphonePermissionGranted = true;
+        return stream;
+      },
+      enumerateDevices: () => {
+        if (deferEnumerations)
+          return new Promise((resolve) => pendingEnumerations.push(resolve));
+        return Promise.resolve(
+          microphonePermissionGranted
+            ? [
+                {
+                  kind: "audioinput",
+                  deviceId: availableDeviceId,
+                  label: availableDeviceId,
+                },
+              ]
+            : [],
+        );
+      },
+      addEventListener: (_type: string, listener: () => void) =>
+        deviceChangeListeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) =>
+        deviceChangeListeners.delete(listener),
     },
   });
   class MockAudioContext {
@@ -294,12 +1513,18 @@ test("microphone preflight captures a live meter then releases the device withou
     value: MockAudioContext,
   });
 
+  await prepareSettings(store);
   const user = userEvent.setup();
   const view = render(React.createElement(Home));
   try {
     await waitForStorageInit(screen, waitFor);
     await user.click(screen.getByRole("button", { name: /Настройки/ }));
     await screen.findByRole("heading", { name: "Микрофон" });
+    assert.equal(
+      screen.queryByRole("option", { name: "Alternate mic" }),
+      null,
+      "the unpermissioned device is intentionally hidden by the browser",
+    );
     await user.click(
       screen.getByRole("button", {
         name: /Проверить микрофон без сохранения звука/,
@@ -309,13 +1534,131 @@ test("microphone preflight captures a live meter then releases the device withou
     assert.ok(
       screen.getByRole("meter", { name: "Текущий уровень входного сигнала" }),
     );
+    assert.equal(
+      (screen.getByLabelText("Устройство ввода") as HTMLSelectElement).disabled,
+      true,
+      "the microphone selection must stay aligned with the device currently being tested",
+    );
 
     await user.click(
       screen.getByRole("button", { name: "Остановить тест микрофона" }),
     );
     await waitFor(() => assert.equal(stoppedTracks, 1));
+    assert.equal(
+      (screen.getByLabelText("Устройство ввода") as HTMLSelectElement).disabled,
+      false,
+    );
     assert.ok(screen.getByText(/Тест остановлен/));
+    assert.ok(
+      await screen.findByRole("option", { name: "alternate-mic" }),
+      "available input devices should become selectable as soon as microphone permission is granted",
+    );
+    availableDeviceId = "new-mic";
+    await act(async () => {
+      deviceChangeListeners.forEach((listener) => listener());
+    });
+    assert.ok(
+      await screen.findByRole("option", { name: "new-mic" }),
+      "connecting or disconnecting a microphone should refresh the selectable device list",
+    );
+    assert.equal(screen.queryByRole("option", { name: "alternate-mic" }), null);
+
+    deferEnumerations = true;
+    availableDeviceId = "older-result";
+    await act(async () => {
+      deviceChangeListeners.forEach((listener) => listener());
+    });
+    availableDeviceId = "latest-result";
+    await act(async () => {
+      deviceChangeListeners.forEach((listener) => listener());
+    });
+    assert.equal(pendingEnumerations.length, 2);
+    await act(async () => {
+      pendingEnumerations[1]([
+        {
+          kind: "audioinput",
+          deviceId: "latest-result",
+          label: "latest-result",
+        },
+      ]);
+    });
+    await screen.findByRole("option", { name: "latest-result" });
+    await act(async () => {
+      pendingEnumerations[0]([
+        {
+          kind: "audioinput",
+          deviceId: "older-result",
+          label: "older-result",
+        },
+      ]);
+      await Promise.resolve();
+    });
+    assert.ok(screen.getByRole("option", { name: "latest-result" }));
+    assert.equal(screen.queryByRole("option", { name: "older-result" }), null);
     assert.deepEqual(await store.listRecordings(), []);
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("microphone permission denial is explained and never creates an empty recording", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, within, Home, store } =
+    await ui();
+  let mediaRequests = 0;
+  Object.defineProperty(dom.window.navigator, "mediaDevices", {
+    configurable: true,
+    value: {
+      getUserMedia: async () => {
+        mediaRequests += 1;
+        throw new DOMException("Permission denied", "NotAllowedError");
+      },
+      enumerateDevices: async () => [],
+    },
+  });
+  Object.defineProperty(globalThis, "MediaRecorder", {
+    configurable: true,
+    value: class {
+      static isTypeSupported() {
+        return true;
+      }
+    },
+  });
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    const navigation = screen.getByRole("navigation", {
+      name: "Основная навигация",
+    });
+    await user.click(
+      within(navigation).getByRole("button", { name: /Записать ночь/ }),
+    );
+    await user.click(screen.getByRole("button", { name: /Начать запись/ }));
+    await screen.findByRole("dialog", { name: "Будильник" });
+    await user.click(
+      screen.getByRole("button", {
+        name: /Продолжить без изменения будильника/,
+      }),
+    );
+
+    assert.ok(
+      await screen.findByText(
+        "Нет доступа к микрофону. Разрешите запись в настройках системы или браузера.",
+      ),
+    );
+    assert.equal(mediaRequests, 1);
+    assert.deepEqual(await store.listRecordings(), []);
+    assert.equal(
+      (
+        screen.getByRole("button", {
+          name: "Начать запись",
+        }) as HTMLButtonElement
+      ).disabled,
+      false,
+    );
   } finally {
     view.unmount();
     await clearTestDatabase();
@@ -326,17 +1669,28 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
   await clearTestDatabase();
   const { render, screen, waitFor, userEvent, within, Home, store } =
     await ui();
+  const { act } = await import("@testing-library/react");
   let stoppedTracks = 0;
   const track = new dom.window.EventTarget() as MediaStreamTrack;
+  Object.defineProperty(track, "readyState", { value: "live" });
   track.stop = () => stoppedTracks++;
   const stream = {
     getTracks: () => [track],
     getAudioTracks: () => [track],
   } as unknown as MediaStream;
+  let mediaRequests = 0;
   Object.defineProperty(dom.window.navigator, "mediaDevices", {
     configurable: true,
     value: {
-      getUserMedia: async () => stream,
+      getUserMedia: async (constraints: MediaStreamConstraints) => {
+        mediaRequests += 1;
+        if ((constraints.audio as MediaTrackConstraints).deviceId)
+          throw new DOMException(
+            "Device is disconnected",
+            "OverconstrainedError",
+          );
+        return stream;
+      },
       enumerateDevices: async () => [],
     },
   });
@@ -371,8 +1725,13 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     configurable: true,
     value: MockMediaRecorder,
   });
+  const audioContexts: { state: string; resumeCalls: number }[] = [];
   class QuietAudioContext {
     state = "running";
+    resumeCalls = 0;
+    constructor() {
+      audioContexts.push(this);
+    }
     createAnalyser() {
       return {
         fftSize: 512,
@@ -388,12 +1747,39 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
       } as unknown as MediaStreamAudioSourceNode;
     }
     async close() {}
-    async resume() {}
-    async suspend() {}
+    async resume() {
+      this.resumeCalls += 1;
+      this.state = "running";
+    }
+    async suspend() {
+      this.state = "suspended";
+    }
   }
   Object.defineProperty(globalThis, "AudioContext", {
     configurable: true,
     value: QuietAudioContext,
+  });
+  await prepareSettings(store);
+  await store.saveSettings({ deviceId: "disconnected-mic" });
+
+  const originalWakeLock = Object.getOwnPropertyDescriptor(
+    dom.window.navigator,
+    "wakeLock",
+  );
+  let resolveWakeLock!: (sentinel: WakeLockSentinel) => void;
+  let wakeLockRequests = 0;
+  let wakeLockReleases = 0;
+  const pendingWakeLock = new Promise<WakeLockSentinel>((resolve) => {
+    resolveWakeLock = resolve;
+  });
+  Object.defineProperty(dom.window.navigator, "wakeLock", {
+    configurable: true,
+    value: {
+      request: () => {
+        wakeLockRequests += 1;
+        return pendingWakeLock;
+      },
+    },
   });
 
   const user = userEvent.setup();
@@ -422,7 +1808,23 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     await user.click(
       within(navigation).getByRole("button", { name: /Записать ночь/ }),
     );
+    const nasalAid = screen.getByRole("button", {
+      name: "Назальная полоска / расширитель",
+    });
+    await user.click(nasalAid);
+    assert.equal(nasalAid.getAttribute("aria-pressed"), "true");
+    await user.click(
+      screen.getByRole("button", {
+        name: "CPAP/PAP или другое назначенное устройство",
+      }),
+    );
     await user.click(screen.getByRole("button", { name: /Начать запись/ }));
+    await screen.findByRole("dialog", { name: "Будильник" });
+    await user.click(
+      screen.getByRole("button", {
+        name: /Продолжить без изменения будильника/,
+      }),
+    );
     await screen.findByRole("button", { name: /Подготовка…/ });
     assert.ok(
       screen.getByText(/Проверяем хранилище и готовим локальную модель/),
@@ -430,20 +1832,87 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     holdEstimate = false;
     releaseEstimate({ usage: 0, quota: 512 * 1024 * 1024 });
     await screen.findByText("ИДЁТ ЗАПИСЬ");
+    assert.equal(
+      mediaRequests,
+      2,
+      "an unavailable saved device should retry once with the default input",
+    );
+    assert.equal((await store.getSettings()).deviceId, "");
+    assert.ok(screen.getByText(/Выбранный микрофон недоступен.*по умолчанию/));
+
+    await store.saveSettings({ bitrate: 32_000 });
+    await act(async () => {
+      window.dispatchEvent(new dom.window.Event("focus"));
+    });
+    await user.click(screen.getByRole("button", { name: "Настройки" }));
+    await screen.findByRole("heading", { name: "Настройки." });
+    await waitFor(() =>
+      assert.equal(
+        (screen.getByLabelText("Качество аудио") as HTMLSelectElement).value,
+        "32000",
+        "a successful microphone fallback must not leave a false unsaved-settings diff that blocks cross-tab refresh",
+      ),
+    );
+    await user.click(screen.getByRole("switch"));
+    await screen.findByText("Настройки сохранены на этом устройстве.");
+    const wakeLockSentinel = {
+      addEventListener: () => undefined,
+      release: async () => {
+        wakeLockReleases += 1;
+      },
+    } as unknown as WakeLockSentinel;
+    await act(async () => {
+      resolveWakeLock(wakeLockSentinel);
+      await pendingWakeLock;
+    });
+    await waitFor(() => assert.equal(wakeLockReleases, 1));
+    await user.click(screen.getByRole("switch"));
+    await screen.findByText("Настройки сохранены на этом устройстве.");
+    await waitFor(() => assert.equal(wakeLockRequests, 2));
+    await user.click(
+      within(
+        screen.getByRole("navigation", { name: "Основная навигация" }),
+      ).getByRole("button", { name: /Записать ночь/ }),
+    );
 
     await user.click(screen.getByRole("button", { name: /Пауза/ }));
     await screen.findByText("Запись приостановлена");
+    const recordingAudioContext = audioContexts.at(-1);
+    assert.equal(recordingAudioContext?.state, "suspended");
+    await act(async () => {
+      document.dispatchEvent(new dom.window.Event("visibilitychange"));
+      await Promise.resolve();
+    });
+    assert.equal(
+      recordingAudioContext?.state,
+      "suspended",
+      "returning to the foreground while paused must not resume microphone processing",
+    );
+    assert.equal(recordingAudioContext?.resumeCalls, 0);
     await user.click(screen.getByRole("button", { name: /Продолжить/ }));
     await screen.findByText("Ночь под наблюдением");
+    await waitFor(() => assert.equal(wakeLockRequests, 3));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_100));
+    });
     await user.click(screen.getByRole("button", { name: /Завершить ночь/ }));
     await screen.findByText(/Ночь сохранена на этом устройстве/);
 
     const [night] = await store.listRecordings();
     assert.ok(night);
+    assert.deepEqual(
+      (await store.getJournal(night.id))?.devicesUsed,
+      ["nasal_aid", "pap_device"],
+      "selected pre-sleep devices must be saved with that night's journal",
+    );
     assert.equal(night.status, "ready");
     assert.equal(night.snoreAnalysisStatus, "unavailable");
     assert.deepEqual(night.snoreEvents, []);
     assert.equal(night.size, 11);
+    assert.ok(
+      night.samples.some((sample) => sample.second < night.duration),
+      "the final partial signal bucket must be retained inside the saved duration",
+    );
     assert.equal(
       await (await store.getRecordingBlob(night.id)).text(),
       "night-audio",
@@ -454,6 +1923,9 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
       configurable: true,
       value: originalStorage,
     });
+    if (originalWakeLock)
+      Object.defineProperty(dom.window.navigator, "wakeLock", originalWakeLock);
+    else Reflect.deleteProperty(dom.window.navigator, "wakeLock");
     view.unmount();
     await clearTestDatabase();
   }

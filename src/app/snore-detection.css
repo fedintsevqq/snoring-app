@@ -99,6 +99,52 @@
   cursor: not-allowed;
   opacity: 0.5;
 }
+.snore-review-form {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.8fr) minmax(180px, 1.2fr);
+  gap: 9px 12px;
+  align-items: end;
+}
+.snore-review-form label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted, #9aa5c1);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.snore-review-form select,
+.snore-review-form textarea {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--line, #343d56);
+  border-radius: 9px;
+  background: var(--white, #101525);
+  color: var(--ink, #edf1ff);
+  font: inherit;
+}
+.snore-review-form textarea {
+  resize: vertical;
+}
+.snore-review-form > button {
+  min-height: 38px;
+  justify-self: start;
+  padding: 0 12px;
+  border: 1px solid var(--line, #343d56);
+  border-radius: 9px;
+  background: #30264e;
+  color: #f0edff;
+  cursor: pointer;
+}
+.snore-review-form > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.snore-review-form > span {
+  grid-column: 1 / -1;
+  color: var(--muted, #9aa5c1);
+  font-size: 11px;
+}
 .snore-disclaimer {
   margin: 14px 0 0;
   color: var(--muted, #8b91a7);
@@ -108,5 +154,136 @@
 @media (max-width: 540px) {
   .snore-results {
     padding: 14px;
+  }
+}
+
+/* Local review, wearable timestamp associations, and future multi-head display. */
+.borderline-review,
+.respiratory-pattern-results,
+.wearable-correlation {
+  margin-top: 18px;
+  padding: 14px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.15));
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+}
+.borderline-review h3,
+.respiratory-pattern-results h3,
+.wearable-correlation h3 {
+  margin: 0 0 7px;
+  color: var(--ink, #edf1ff);
+  font-size: 13px;
+}
+.borderline-review > p,
+.respiratory-pattern-results > p,
+.wearable-correlation > p,
+.wearable-correlation small {
+  color: var(--muted, #9aa5c1);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.borderline-review > p,
+.respiratory-pattern-results > p,
+.wearable-correlation > p {
+  margin: 5px 0 10px;
+}
+.wearable-correlation ul {
+  margin: 8px 0;
+  padding-left: 18px;
+  color: var(--ink, #edf1ff);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.wearable-correlation small {
+  display: block;
+}
+.wearable-import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.wearable-import-actions button {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.15));
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.wearable-import-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.wearable-import code {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.wearable-event-timeline {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+}
+.wearable-event-timeline li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  color: var(--muted, #9aa5c1);
+  font-size: 11px;
+}
+.wearable-event-timeline b {
+  color: var(--ink, #edf1ff);
+  font-variant-numeric: tabular-nums;
+}
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+.review-actions button {
+  flex: 1 1 150px;
+  justify-content: center;
+}
+.personal-layer-settings {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.15));
+  border-radius: 10px;
+}
+.personal-layer-settings > b {
+  color: var(--ink, #edf1ff);
+  font-size: 12px;
+}
+.personal-layer-settings > small,
+.personal-layer-settings > span {
+  color: var(--muted, #9aa5c1);
+  font-size: 11px;
+  line-height: 1.55;
+}
+.personal-layer-settings > button {
+  justify-self: start;
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--line, #343d56);
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.personal-layer-settings > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+@media (max-width: 540px) {
+  .review-actions button {
+    flex-basis: 100%;
   }
 }

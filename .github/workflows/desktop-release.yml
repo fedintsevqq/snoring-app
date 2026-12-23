@@ -1,0 +1,230 @@
+name: Desktop release installers
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Release quality gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Check formatting, lint, and types
+        run: |
+          npm run format:check
+          npm run lint
+          npm run typecheck
+      - name: Run test suite
+        run: npm test
+      - name: Build static app
+        run: npm run build
+      - name: Check dependency advisories
+        run: npm audit --audit-level=moderate
+
+  model:
+    name: Verify and stage AST v6.2 model
+    needs: [quality]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download and verify AST v6.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run model:fetch
+      - name: Share verified model with platform builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: ast-v6-model
+          path: |
+            public/models/snore-ast-v6.onnx
+            public/models/snore-ast-v6-head.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    needs: [model]
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: Apple Silicon
+            asset_prefix: macos-arm64
+            rust_target: aarch64-apple-darwin
+          - arch: Intel
+            asset_prefix: macos-x64
+            rust_target: x86_64-apple-darwin
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Download verified AST model
+        uses: actions/download-artifact@v4
+        with:
+          name: ast-v6-model
+          path: public/models
+      - name: Install dependencies
+        run: npm ci
+      - name: Set up Rust toolchain and target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+      - name: Build unsigned macOS DMG
+        run: npm run desktop:build -- --target ${{ matrix.rust_target }} --bundles dmg
+      - name: Prepare release assets and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          while IFS= read -r -d '' bundle; do
+            cp "$bundle" "release-assets/${{ matrix.asset_prefix }}-$(basename "$bundle")"
+          done < <(find src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg -type f -name '*.dmg' -print0)
+          test -n "$(find release-assets -type f -name '*.dmg' -print -quit)"
+          for asset in release-assets/*.dmg; do
+            name="$(basename "$asset")"
+            (cd release-assets && shasum -a 256 "$name" > "$name.sha256")
+          done
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: xrapa-release-${{ matrix.asset_prefix }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Windows x64
+    needs: [model]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install NSIS
+        run: choco install nsis --yes --no-progress
+      - name: Download verified AST model
+        uses: actions/download-artifact@v4
+        with:
+          name: ast-v6-model
+          path: public/models
+      - name: Install dependencies
+        run: npm ci
+      - name: Build MSI and NSIS installers
+        run: npm run desktop:build -- --bundles "msi,nsis"
+      - name: Prepare release assets and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          while IFS= read -r -d '' bundle; do
+            cp "$bundle" "release-assets/windows-x64-$(basename "$bundle")"
+          done < <(find src-tauri/target/release/bundle -type f \( -name '*.msi' -o -name '*-setup.exe' \) -print0)
+          test -n "$(find release-assets -type f -print -quit)"
+          (cd release-assets && sha256sum * > SHA256SUMS)
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: xrapa-release-windows-x64
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Linux x64
+    needs: [model]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libfuse2 libwebkit2gtk-4.1-dev
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Download verified AST model
+        uses: actions/download-artifact@v4
+        with:
+          name: ast-v6-model
+          path: public/models
+      - name: Install dependencies
+        run: npm ci
+      - name: Build AppImage and deb packages
+        run: npm run desktop:build -- --bundles appimage,deb
+      - name: Prepare release assets and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          while IFS= read -r -d '' bundle; do
+            cp "$bundle" "release-assets/linux-x64-$(basename "$bundle")"
+          done < <(find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.AppImage' \) -print0)
+          test -n "$(find release-assets -type f -print -quit)"
+          (cd release-assets && sha256sum * > SHA256SUMS)
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: xrapa-release-linux-x64
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    needs: [macos, windows, linux]
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: xrapa-release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish installers to the tagged GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --generate-notes --title "ХрапаНет $GITHUB_REF_NAME"

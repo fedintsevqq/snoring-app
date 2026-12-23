@@ -1,0 +1,996 @@
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.profile-settings .settings-control input,
+.profile-settings .settings-control select,
+.profile-settings .settings-control textarea,
+.profile-onboarding input,
+.profile-onboarding select,
+.profile-onboarding textarea,
+.alarm-panel .settings-control input,
+.alarm-panel .settings-control select,
+.bedtime-controls select {
+  width: 100%;
+  min-height: 40px;
+  margin-top: 6px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: #263a2f;
+}
+
+.profile-settings .settings-control input,
+.profile-settings .settings-control select,
+.profile-settings .settings-control textarea,
+.profile-onboarding input,
+.profile-onboarding select,
+.profile-onboarding textarea {
+  color: #263a2f;
+}
+
+.alarm-panel .settings-control input,
+.alarm-panel .settings-control select,
+.bedtime-controls select {
+  color: #263a2f;
+}
+
+.profile-metric,
+.sleep-safety-note {
+  margin: 12px 0;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: #f3f4ee;
+  color: #657168;
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+.evening-checklist {
+  margin: 14px 0;
+}
+
+.evening-factor-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 9px;
+}
+
+.evening-checklist .journal-privacy {
+  margin-bottom: 14px;
+  line-height: 1.6;
+}
+
+.save-settings.is-saved,
+.outline-button.is-saved,
+.button-primary.is-saved {
+  border-color: #6e9870;
+  background: #e8f2e6;
+  color: #2f6545;
+}
+
+.profile-settings .settings-control,
+.alarm-panel .settings-control {
+  display: flex;
+  flex-direction: column;
+}
+
+.alarm-panel-host-hidden {
+  display: none;
+}
+
+.alarm-enabled {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 12px 0 16px;
+  color: #263a2f;
+  font-weight: 700;
+}
+
+.alarm-enabled input {
+  accent-color: var(--green);
+  width: 16px;
+  height: 16px;
+}
+
+.alarm-volume {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+  color: #54645a;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.alarm-volume span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.alarm-volume input {
+  accent-color: var(--green);
+  width: 100%;
+}
+
+.alarm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.alarm-status {
+  margin: 9px 0;
+  color: #416d4f;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.audio-loading,
+.audio-playback-error {
+  margin: 9px 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.audio-loading {
+  background: #f0f4ed;
+  color: #465c49;
+}
+.audio-playback-error {
+  background: #fff0ed;
+  color: #8a4237;
+}
+
+.night-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.night-metric-grid > div {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #e9ece4;
+  border-radius: 10px;
+  background: #fafbf7;
+}
+
+.night-metric-grid span {
+  display: block;
+  color: #7d897f;
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.night-metric-grid b {
+  display: block;
+  margin-top: 6px;
+  color: #315b43;
+  font-size: 15px;
+}
+
+.profile-onboarding-backdrop {
+  z-index: 110;
+}
+
+.profile-onboarding {
+  max-height: min(90vh, 780px);
+  overflow-y: auto;
+}
+
+.bedtime-backdrop {
+  position: fixed;
+  z-index: 130;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 120%, #3c6570 0, #172e3b 38%, #101c2a 78%),
+    #101c2a;
+  color: #edf0e9;
+  transition:
+    filter 2s ease,
+    opacity 2s ease;
+}
+
+.bedtime-backdrop.scene-dark {
+  filter: brightness(0.18);
+}
+
+.bedtime-stars {
+  position: absolute;
+  inset: 0;
+  opacity: 0.34;
+  background-image:
+    radial-gradient(1px 1px at 15% 20%, #fff 60%, transparent),
+    radial-gradient(1px 1px at 73% 14%, #fff 60%, transparent),
+    radial-gradient(1px 1px at 84% 57%, #fff 60%, transparent),
+    radial-gradient(1px 1px at 28% 67%, #fff 60%, transparent),
+    radial-gradient(1px 1px at 52% 31%, #fff 60%, transparent),
+    radial-gradient(1px 1px at 41% 82%, #fff 60%, transparent);
+  animation: star-drift 70s linear infinite alternate;
+}
+
+.bedtime-orb {
+  position: absolute;
+  top: 14%;
+  left: 50%;
+  width: min(32vw, 310px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 35% 30%,
+    #f0ddaf 0,
+    #c8b17f 37%,
+    #8c9b87 75%
+  );
+  box-shadow: 0 0 110px #c7bd8a35;
+  transform: translateX(-50%);
+  animation: moon-breathe 18s ease-in-out infinite alternate;
+}
+
+.bedtime-orb span {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: #172e3b;
+  transform: translate(15%, -9%);
+  opacity: 0.92;
+}
+
+.bedtime-controls,
+.bedtime-caption {
+  position: relative;
+  z-index: 1;
+  width: min(520px, calc(100vw - 36px));
+  padding: 28px;
+  border: 1px solid #ffffff20;
+  border-radius: 22px;
+  background: #101d2dc9;
+  box-shadow: 0 24px 80px #0005;
+  backdrop-filter: blur(14px);
+}
+
+.bedtime-controls .modal-kicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #d7cba9;
+}
+
+.bedtime-controls h2 {
+  margin: 12px 0 8px;
+  color: #f4f0e4;
+  font: 500 34px/1.1 var(--display);
+}
+
+.bedtime-controls p,
+.bedtime-caption small {
+  color: #d0d7d4;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.bedtime-controls label {
+  display: block;
+  margin: 18px 0;
+  color: #e1e7de;
+  font-size: 11px;
+}
+
+.bedtime-controls .button-primary {
+  min-height: 44px;
+}
+
+.bedtime-caption {
+  position: absolute;
+  bottom: 26px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #dbe3df;
+  font-size: 12px;
+}
+
+.bedtime-caption small {
+  display: block;
+  margin-left: auto;
+  max-width: 190px;
+  font-size: 10px;
+}
+
+.scene-aurora .bedtime-orb {
+  background: radial-gradient(
+    ellipse at 42% 35%,
+    #b6efca 0,
+    #589b8d 23%,
+    #354c72 54%,
+    #1d273b 73%
+  );
+  box-shadow:
+    0 0 80px #65d7ba44,
+    inset -28px -15px 40px #0c142c;
+}
+.scene-aurora .bedtime-orb::before {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 30deg,
+    transparent 0 23%,
+    #74f0c255 32%,
+    #a6a4fc66 39%,
+    transparent 52% 76%,
+    #79d6f044 87%,
+    transparent
+  );
+  filter: blur(15px);
+  animation: aurora-flow 9s ease-in-out infinite alternate;
+}
+.bedtime-backdrop.scene-ocean {
+  background: radial-gradient(
+    ellipse at 50% 110%,
+    #2c7990 0,
+    #12364b 46%,
+    #091a2d 100%
+  );
+}
+.scene-ocean .bedtime-orb {
+  top: 22%;
+  width: min(56vw, 390px);
+  height: min(26vw, 185px);
+  border-radius: 50% 50% 42% 42%;
+  background: linear-gradient(180deg, #92d9da, #4d9ea9 45%, #246779 100%);
+  box-shadow: 0 30px 65px #38abc344;
+  animation: sea-breathe 7s ease-in-out infinite alternate;
+}
+.scene-ocean .bedtime-orb span {
+  inset: 40% -8% auto;
+  height: 2px;
+  background: #e2ffef88;
+  box-shadow:
+    0 12px 0 #d3f8ec55,
+    0 24px 0 #c5f0e744;
+}
+.scene-starlight .bedtime-orb {
+  width: min(35vw, 250px);
+  background: radial-gradient(
+    circle at 35% 30%,
+    #fff4ce,
+    #d4c6a4 30%,
+    #877f77 60%,
+    #3e4653 100%
+  );
+  box-shadow:
+    0 0 95px #fff0bd2e,
+    inset -20px -15px 40px #152036;
+}
+.scene-starlight .bedtime-orb span {
+  width: 35%;
+  height: 35%;
+  left: 10%;
+  top: 20%;
+  border-radius: 50%;
+  background: #24344d;
+  opacity: 0.7;
+}
+@keyframes aurora-flow {
+  from {
+    transform: rotate(-12deg) scale(0.92) translateY(8%);
+    opacity: 0.55;
+  }
+  to {
+    transform: rotate(18deg) scale(1.14) translateY(-6%);
+    opacity: 1;
+  }
+}
+@keyframes sea-breathe {
+  from {
+    transform: translate(-50%, 0) scaleX(0.96);
+  }
+  to {
+    transform: translate(-50%, 6px) scaleX(1.05);
+  }
+}
+
+.bedtime-close {
+  position: absolute;
+  z-index: 2;
+  top: 20px;
+  right: 20px;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 1px solid #ffffff35;
+  border-radius: 50%;
+  background: #ffffff12;
+  color: white;
+}
+
+@keyframes moon-breathe {
+  from {
+    transform: translateX(-50%) scale(0.96);
+    opacity: 0.8;
+  }
+  to {
+    transform: translateX(-50%) scale(1.04);
+    opacity: 1;
+  }
+}
+
+@keyframes star-drift {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-12px);
+  }
+}
+
+@media (max-width: 760px) {
+  .night-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .profile-grid {
+    grid-template-columns: 1fr;
+  }
+  .bedtime-orb {
+    top: 8%;
+    width: min(54vw, 230px);
+  }
+  .bedtime-caption {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .bedtime-caption small {
+    flex-basis: 100%;
+    max-width: none;
+    margin-left: 25px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bedtime-orb,
+  .bedtime-stars {
+    animation: none;
+  }
+}
+
+/* High-contrast fields: labels, entered text and placeholders must remain legible. */
+.profile-settings input:not([type="checkbox"]):not([type="range"]),
+.profile-settings select,
+.profile-settings textarea,
+.profile-onboarding input:not([type="checkbox"]):not([type="range"]),
+.profile-onboarding select,
+.profile-onboarding textarea,
+.alarm-panel
+  input:not([type="checkbox"]):not([type="range"]):not([type="file"]),
+.alarm-panel select,
+.alarm-panel textarea {
+  color: #182820 !important;
+  background-color: #fff !important;
+  -webkit-text-fill-color: #182820;
+  border: 1px solid #b8c5b8 !important;
+  font-size: 14px;
+  line-height: 1.45;
+  opacity: 1;
+}
+.profile-settings input::placeholder,
+.profile-settings textarea::placeholder,
+.profile-onboarding input::placeholder,
+.profile-onboarding textarea::placeholder {
+  color: #6a776d;
+  opacity: 1;
+}
+.profile-settings textarea,
+.profile-onboarding textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+.profile-settings .settings-control,
+.profile-onboarding label {
+  color: #dce5fa;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.alarm-panel .settings-control {
+  color: #263a2f;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.alarm-panel-fieldset {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.alarm-modal-backdrop {
+  position: fixed;
+  z-index: 130;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  padding: 24px;
+  background: #101c18a8;
+  backdrop-filter: blur(12px);
+}
+.alarm-modal-backdrop.is-ringing {
+  z-index: 300;
+}
+.alarm-modal-card {
+  position: relative;
+  width: min(760px, 100%);
+  max-height: min(92vh, 900px);
+  overflow: auto;
+  margin: auto;
+  padding: clamp(22px, 4vw, 34px);
+  border: 1px solid #ffffff9c;
+  border-radius: 24px;
+  background: linear-gradient(155deg, #fff 0%, #f6f7f0 100%);
+  box-shadow: 0 30px 100px #07140f55;
+}
+.alarm-modal-card .settings-heading {
+  padding-right: 34px;
+}
+.alarm-modal-close {
+  position: absolute;
+  z-index: 1;
+  top: 18px;
+  right: 18px;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #dce4da;
+  border-radius: 50%;
+  background: #f4f7f1;
+  color: #304c3b;
+}
+.alarm-modal-close[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.alarm-modal-card .settings-heading h2 {
+  color: #183526;
+  font-size: 24px;
+}
+.alarm-modal-card .settings-heading p {
+  color: #617166;
+  line-height: 1.6;
+}
+.alarm-time-grid {
+  display: grid;
+  grid-template-columns: minmax(250px, 1fr) minmax(190px, 0.8fr);
+  gap: 20px;
+  align-items: center;
+  margin: 18px 0;
+}
+.alarm-field-title {
+  display: block;
+  margin-bottom: 10px;
+  color: #3c5545;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.alarm-field-hint {
+  display: block;
+  margin-top: 7px;
+  color: #637369;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.alarm-clock-picker {
+  max-width: 300px;
+  margin: auto;
+  padding: 15px;
+  border: 1px solid #e3e9df;
+  border-radius: 20px;
+  background: #f8faf6;
+}
+.alarm-clock-digital {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin-bottom: 12px;
+  color: #274d37;
+  font-variant-numeric: tabular-nums;
+}
+.alarm-clock-digital > button {
+  border: 0;
+  border-radius: 10px;
+  padding: 2px 6px;
+  background: transparent;
+  color: #345540;
+  font-size: 34px;
+  font-weight: 750;
+}
+.alarm-clock-digital > button.selected {
+  background: #e3eddf;
+  color: #244b34;
+}
+.alarm-period {
+  display: grid;
+  gap: 2px;
+  margin-left: 8px;
+}
+.alarm-period button {
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #7b887d;
+  padding: 3px 5px;
+  font-size: 10px;
+}
+.alarm-period button.selected {
+  color: #234a34;
+  background: #e3eddf;
+  font-weight: 800;
+}
+.alarm-clock-face {
+  position: relative;
+  width: min(100%, 250px);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  border-radius: 50%;
+  background: radial-gradient(circle at center, #fff 0 51%, #e9f0e6 52% 100%);
+}
+.alarm-clock-face::before {
+  content: "";
+  position: absolute;
+  inset: 8%;
+  border: 1px solid #dfe8dc;
+  border-radius: 50%;
+}
+.alarm-clock-face button {
+  position: absolute;
+  z-index: 1;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #40584a;
+  font-size: 12px;
+  font-weight: 700;
+}
+.alarm-clock-face button.selected {
+  background: #547a5e;
+  color: #fff;
+  box-shadow: 0 4px 12px #547a5e55;
+}
+.alarm-clock-hand {
+  position: absolute;
+  z-index: 0;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 39%;
+  transform: translate(-50%, -100%);
+  transition: transform 0.25s ease;
+  transform-origin: bottom;
+  border-radius: 3px;
+  background: #6f9273;
+}
+.alarm-clock-center {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #547a5e;
+}
+.alarm-precise-minute {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: #526457;
+  font-size: 11px;
+  font-weight: 700;
+}
+.alarm-precise-minute select {
+  min-height: 36px;
+  border: 1px solid #d8e1d5;
+  border-radius: 9px;
+  background: #fff;
+  color: #263a2f;
+  padding: 5px 9px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.alarm-clock-hint {
+  margin: 9px 0 0;
+  color: #758278;
+  text-align: center;
+  font-size: 10px;
+}
+.alarm-time-grid > .settings-control {
+  display: flex;
+  flex-direction: column;
+  color: #263a2f;
+  font-weight: 700;
+}
+.alarm-time-grid input {
+  min-height: 48px !important;
+  padding: 10px 13px !important;
+  border-radius: 12px !important;
+  font-size: 18px !important;
+}
+.alarm-repeat {
+  margin: 18px 0;
+}
+.alarm-day-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.alarm-day-picker button {
+  width: 42px;
+  height: 42px;
+  border: 1px solid #cdd9cb;
+  border-radius: 50%;
+  background: #fff;
+  color: #465b4c;
+  font-weight: 700;
+}
+.alarm-day-picker button.selected {
+  border-color: #4f7959;
+  background: #4f7959;
+  color: #fff;
+  box-shadow: 0 5px 12px #4f795933;
+}
+.alarm-extra-schedules {
+  margin: 20px 0;
+  padding-top: 18px;
+  border-top: 1px solid #e3e9df;
+}
+.alarm-extra-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.alarm-extra-heading .alarm-field-title {
+  margin: 0;
+}
+.alarm-extra-heading .alarm-field-hint {
+  margin: 4px 0 0;
+}
+.alarm-extra-card {
+  margin: 10px 0;
+  padding: 14px;
+  border: 1px solid #dce5d9;
+  border-radius: 14px;
+  background: #f9fbf7;
+}
+.alarm-extra-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.alarm-extra-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #4c6252;
+  font-size: 11px;
+  font-weight: 700;
+}
+.alarm-extra-toggle input {
+  accent-color: #4f7959;
+}
+.alarm-extra-name {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px !important;
+  border: 1px solid #c9d5c8 !important;
+  border-radius: 8px !important;
+  background: #fff !important;
+  color: #20372a !important;
+}
+.alarm-remove {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #e7d8d4;
+  border-radius: 50%;
+  background: #fff8f6;
+  color: #915c50;
+}
+.alarm-extra-times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.alarm-extra-times .settings-control {
+  max-width: none;
+}
+.alarm-extra-card .alarm-day-picker {
+  margin-top: 8px;
+}
+.alarm-extra-card .alarm-day-picker button {
+  width: 36px;
+  height: 36px;
+}
+.alarm-options-grid {
+  gap: 14px;
+}
+.alarm-file-picker {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+  padding: 13px;
+  border: 1px dashed #9dae9d;
+  border-radius: 12px;
+  color: #344b3a;
+  font-weight: 700;
+}
+.alarm-file-picker input {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px !important;
+  border: 1px solid #c9d4c9 !important;
+  border-radius: 8px !important;
+  background: #fff !important;
+  color: #20372a !important;
+}
+.alarm-file-picker small {
+  color: #526757;
+  overflow-wrap: anywhere;
+}
+.alarm-stop-recording {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 15px 0;
+  padding: 12px;
+  border: 1px solid #dce7d8;
+  border-radius: 12px;
+  background: #f6f9f3;
+  color: #344d3c;
+}
+.alarm-stop-recording input {
+  margin-top: 3px;
+  accent-color: #4f7959;
+}
+.alarm-stop-recording span {
+  display: grid;
+  gap: 4px;
+}
+.alarm-stop-recording small {
+  color: #65756a;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.alarm-panel .sleep-safety-note {
+  color: #455a4c;
+  background: #edf2e9;
+}
+.alarm-panel .alarm-actions {
+  margin-top: 18px;
+}
+.alarm-panel .alarm-status {
+  color: #315e40;
+  font-weight: 700;
+}
+.alarm-start-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 15px;
+  padding-top: 15px;
+  border-top: 1px solid #e4e9e0;
+}
+.alarm-start-actions > button {
+  justify-content: center;
+  min-height: 44px;
+}
+
+.overview-alarm-card,
+.record-alarm-shortcut {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 13px;
+  border: 1px solid #dce5d9;
+  border-radius: 14px;
+  background: linear-gradient(110deg, #f5f8f1, #fff);
+  color: #264331;
+  text-align: left;
+  transition:
+    transform 0.2s,
+    box-shadow 0.2s,
+    border-color 0.2s;
+}
+.overview-alarm-card {
+  margin: 14px 0;
+  padding: 16px;
+}
+.overview-alarm-card:hover,
+.record-alarm-shortcut:hover {
+  transform: translateY(-1px);
+  border-color: #98b298;
+  box-shadow: 0 9px 24px #243b2d12;
+}
+.overview-alarm-icon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: #e2eddf;
+  color: #416c4c;
+}
+.overview-alarm-copy,
+.record-alarm-shortcut span {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+}
+.overview-alarm-copy b,
+.record-alarm-shortcut b {
+  font-size: 13px;
+}
+.overview-alarm-copy small,
+.record-alarm-shortcut small {
+  color: #66776a;
+  font-size: 11px;
+}
+.record-alarm-shortcut {
+  margin: 14px auto 0;
+  max-width: 390px;
+  padding: 11px 13px;
+}
+.record-alarm-shortcut > svg:first-child {
+  color: #527a59;
+}
+
+@media (max-width: 700px) {
+  .alarm-modal-backdrop {
+    padding: 10px;
+    align-items: end;
+  }
+  .alarm-modal-card {
+    max-height: 94dvh;
+    border-radius: 22px 22px 12px 12px;
+    padding: 20px 16px;
+  }
+  .alarm-time-grid {
+    grid-template-columns: 1fr;
+    gap: 13px;
+  }
+  .alarm-clock-picker {
+    max-width: 280px;
+  }
+}

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="480" viewBox="0 0 1280 480" role="img" aria-labelledby="title desc">
+  <title id="title">ХрапаНет — ваш ночной дневник</title>
+  <desc id="desc">Тёмное ночное небо, луна и локальная звуковая волна. Приватный дневник сна для веба и настольных систем.</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101c35"/>
+      <stop offset=".55" stop-color="#172a46"/>
+      <stop offset="1" stop-color="#263452"/>
+    </linearGradient>
+    <linearGradient id="moon" x1=".15" y1="0" x2=".9" y2="1">
+      <stop offset="0" stop-color="#fff3d9"/>
+      <stop offset="1" stop-color="#e6b982"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7dd8cd" stop-opacity=".2"/>
+      <stop offset=".48" stop-color="#a8ece0"/>
+      <stop offset="1" stop-color="#d8b786" stop-opacity=".88"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#c7d8ed" stop-opacity=".19"/>
+      <stop offset="1" stop-color="#c7d8ed" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="480" rx="34" fill="url(#sky)"/>
+  <circle cx="1010" cy="224" r="260" fill="url(#glow)"/>
+  <g fill="#f4ead8" opacity=".62">
+    <circle cx="765" cy="91" r="2"/><circle cx="826" cy="158" r="1.5"/>
+    <circle cx="1160" cy="82" r="2"/><circle cx="1200" cy="304" r="1.5"/>
+    <circle cx="915" cy="61" r="1.5"/><circle cx="1093" cy="376" r="2"/>
+    <circle cx="687" cy="318" r="1.5"/><circle cx="876" cy="376" r="1.2"/>
+  </g>
+  <circle cx="1010" cy="221" r="116" fill="url(#moon)"/>
+  <circle cx="1058" cy="183" r="105" fill="#1a2a45"/>
+  <g fill="none" stroke="#9dded5" stroke-opacity=".23">
+    <circle cx="1010" cy="221" r="150" stroke-width="1"/>
+    <circle cx="1010" cy="221" r="183" stroke-width="1"/>
+  </g>
+  <path d="M730 356h35l12-22 13 46 14-76 16 96 14-62 13 31 15-16h21l13-33 14 65 14-91 15 104 15-66 13 39 15-18h24l14-29 14 57 14-73 15 85 14-43 13 18 15-16h23l14-28 15 51 15-70 14 86 14-54 14 30 15-14h40" fill="none" stroke="url(#wave)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="Inter, Manrope, Arial, sans-serif">
+    <text x="88" y="114" fill="#a9e7de" font-size="16" font-weight="700" letter-spacing="4">ЛИЧНЫЙ ДНЕВНИК СНА</text>
+    <text x="84" y="222" fill="#fff8ed" font-size="68" font-weight="700" letter-spacing="-2">ХрапаНет</text>
+    <text x="88" y="273" fill="#e9e4dc" font-size="23" font-weight="400">Понимайте свои ночи — без облака и лишнего шума.</text>
+    <rect x="88" y="322" width="207" height="42" rx="21" fill="#a7e2d8" fill-opacity=".13" stroke="#a7e2d8" stroke-opacity=".38"/>
+    <circle cx="111" cy="343" r="5" fill="#9de2d7"/>
+    <text x="128" y="349" fill="#d8f3ed" font-size="13" font-weight="700" letter-spacing="1.2">ОБРАБОТКА ЛОКАЛЬНО</text>
+    <text x="89" y="421" fill="#b7c2ce" font-size="14" letter-spacing="1.4">WEB · macOS · WINDOWS · LINUX</text>
+  </g>
+</svg>

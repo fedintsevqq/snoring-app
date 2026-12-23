@@ -11,6 +11,7 @@ permissions:
 jobs:
   quality:
     name: Release quality gate
+    needs: [model]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -23,6 +24,11 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Download verified AST model
+        uses: actions/download-artifact@v4
+        with:
+          name: ast-v6-model
+          path: public/models
       - name: Check formatting, lint, and types
         run: |
           npm run format:check
@@ -32,12 +38,21 @@ jobs:
         run: npm test
       - name: Build static app
         run: npm run build
+      - name: Share the verified static frontend with platform builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-static-frontend
+          path: |
+            out/
+            src-tauri/security.generated.conf.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - name: Check dependency advisories
         run: npm audit --audit-level=moderate
 
   model:
     name: Verify and stage AST v6.2 model
-    needs: [quality]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -66,7 +81,7 @@ jobs:
 
   macos:
     name: macOS ${{ matrix.arch }}
-    needs: [model]
+    needs: [quality]
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -87,11 +102,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Download verified AST model
+      - name: Download prebuilt static frontend and verified model
         uses: actions/download-artifact@v4
         with:
-          name: ast-v6-model
-          path: public/models
+          name: release-static-frontend
+          path: .
       - name: Install dependencies
         run: npm ci
       - name: Set up Rust toolchain and target
@@ -99,7 +114,7 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
       - name: Build unsigned macOS DMG
-        run: npm run desktop:build -- --target ${{ matrix.rust_target }} --bundles dmg
+        run: npx tauri build --config src-tauri/security.generated.conf.json --target ${{ matrix.rust_target }} --bundles dmg
       - name: Prepare release assets and checksums
         shell: bash
         run: |
@@ -123,7 +138,7 @@ jobs:
 
   windows:
     name: Windows x64
-    needs: [model]
+    needs: [quality]
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -138,17 +153,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Install NSIS
         run: choco install nsis --yes --no-progress
-      - name: Download verified AST model
+      - name: Download prebuilt static frontend and verified model
         uses: actions/download-artifact@v4
         with:
-          name: ast-v6-model
-          path: public/models
+          name: release-static-frontend
+          path: .
       - name: Install dependencies
         run: npm ci
       - name: Build MSI and NSIS installers
         shell: pwsh
         run: |
-          $output = & npm run desktop:build -- --bundles "msi,nsis" 2>&1
+          $output = & npx tauri build --config src-tauri/security.generated.conf.json --bundles "msi,nsis" 2>&1
           $exitCode = $LASTEXITCODE
           $output | Out-File -FilePath windows-bundle.log -Encoding utf8
           if ($exitCode -ne 0) {
@@ -186,7 +201,7 @@ jobs:
 
   linux:
     name: Linux x64
-    needs: [model]
+    needs: [quality]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -203,15 +218,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Download verified AST model
+      - name: Download prebuilt static frontend and verified model
         uses: actions/download-artifact@v4
         with:
-          name: ast-v6-model
-          path: public/models
+          name: release-static-frontend
+          path: .
       - name: Install dependencies
         run: npm ci
       - name: Build AppImage and deb packages
-        run: npm run desktop:build -- --bundles appimage,deb
+        run: npx tauri build --config src-tauri/security.generated.conf.json --bundles appimage,deb
       - name: Prepare release assets and checksums
         shell: bash
         run: |

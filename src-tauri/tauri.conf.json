@@ -27,8 +27,7 @@
   },
   "bundle": {
     "active": true,
-    "icon": ["icons/icon.png", "icons/icon.icns"],
-    "targets": ["app", "dmg"],
+    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
     "category": "Lifestyle",
     "shortDescription": "Личный дневник ночных записей",
     "longDescription": "Личный дневник ночных записей. Аудио сохраняется только на этом устройстве.",

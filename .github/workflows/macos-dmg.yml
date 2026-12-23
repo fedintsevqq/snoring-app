@@ -32,8 +32,14 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Install Rust target
-        run: rustup target add ${{ matrix.rust_target }}
+      - name: Download and verify AST v6.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run model:fetch
+      - name: Set up Rust toolchain and target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
       - name: Build unsigned DMG
         run: npm run desktop:build -- --target ${{ matrix.rust_target }}
       - name: Verify DMG image

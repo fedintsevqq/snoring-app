@@ -2,6 +2,7 @@
   "name": "xrapa-net",
   "version": "0.1.0",
   "private": true,
+  "description": "Локальный приватный дневник сна и ночных аудиозаписей",
   "scripts": {
     "dev": "next dev --hostname 0.0.0.0",
     "build": "next build && npm run security:headers",
@@ -12,9 +13,12 @@
     "tauri": "tauri",
     "desktop:dev": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "desktop:build": "npm run build && tauri build --config src-tauri/security.generated.conf.json",
-    "test": "tsx --test tests/*.test.ts tests/*.test.tsx",
+    "train:snore": "node --max-old-space-size=4096 node_modules/tsx/dist/cli.mjs scripts/snore-training/train.ts",
+    "model:fetch": "node scripts/fetch-snore-model.mjs",
+    "model:eval:v6": "node --max-old-space-size=4096 node_modules/tsx/dist/cli.mjs scripts/snore-training/evaluate-v6-esc50.ts",
+    "test": "node scripts/run-ui-tests.mjs && node --max-old-space-size=512 node_modules/tsx/dist/cli.mjs --test --test-concurrency=1 tests/alarm-panel.test.tsx && node --max-old-space-size=512 node_modules/tsx/dist/cli.mjs --test --test-concurrency=1 tests/*.test.ts",
     "qa:mcp": "node scripts/qa-mcp-server.mjs",
-    "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"src-tauri/**/*.json\" \"scripts/*.mjs\" \"tests/*.test.{ts,tsx}\" \".github/workflows/*.yml\" .github/dependabot.yml eslint.config.mjs package.json next.config.ts tsconfig.json README.md"
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"src-tauri/**/*.json\" \"scripts/**/*.{mjs,ts}\" \"tests/*.test.{ts,tsx}\" \".github/workflows/*.yml\" .github/dependabot.yml \".github/ISSUE_TEMPLATE/*.yml\" .github/PULL_REQUEST_TEMPLATE.md eslint.config.mjs package.json next.config.ts tsconfig.json README.md CONTRIBUTING.md SECURITY.md CHANGELOG.md \"docs/**/*.md\" scripts/snore-training/README-v6.md"
   },
   "dependencies": {
     "@fontsource-variable/cormorant-garamond": "^5.3.1",
@@ -23,6 +27,7 @@
     "@tensorflow/tfjs": "^4.22.0",
     "lucide-react": "^0.468.0",
     "next": "^16.5.3",
+    "onnxruntime-web": "^1.31.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -32,6 +37,7 @@
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@tauri-apps/cli": "^2.8.0",
+    "@tensorflow/tfjs-backend-wasm": "4.22.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
     "@types/jsdom": "^30.0.0",

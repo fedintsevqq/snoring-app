@@ -1,0 +1,64 @@
+name: Сообщить об ошибке
+description: Опишите воспроизводимую проблему без личных записей и медицинских данных.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Не прикладывайте ночные аудиозаписи, профиль, заметки дневника, email, дату рождения или идентификаторы устройств.** Для уязвимостей используйте `SECURITY.md`, не открытый issue.
+  - type: input
+    id: version
+    attributes:
+      label: Версия приложения или commit
+      placeholder: Например, v0.1.0 или SHA commit
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Платформа
+      options:
+        - Веб — Chrome/Chromium
+        - Веб — Safari
+        - macOS Tauri
+        - Windows Tauri
+        - Linux Tauri
+        - Другое
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      description: Используйте синтетические данные. Не вставляйте личную информацию.
+      placeholder: "1. Открыть…\n2. Нажать…\n3. Ошибка появляется…"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидалось
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Сообщение ошибки / консоль (после удаления личных данных)
+      description: Удалите токены, локальные пути с именами пользователей и содержимое личных записей.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Проверка приватности
+      options:
+        - label: Я не приложил аудио, профиль, дневник или другие личные данные.
+          required: true

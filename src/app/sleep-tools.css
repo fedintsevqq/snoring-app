@@ -20,7 +20,22 @@
   border: 1px solid var(--line);
   border-radius: 9px;
   background: #fff;
-  color: var(--ink);
+  color: #263a2f;
+}
+
+.profile-settings .settings-control input,
+.profile-settings .settings-control select,
+.profile-settings .settings-control textarea,
+.profile-onboarding input,
+.profile-onboarding select,
+.profile-onboarding textarea {
+  color: #263a2f;
+}
+
+.alarm-panel .settings-control input,
+.alarm-panel .settings-control select,
+.bedtime-controls select {
+  color: #263a2f;
 }
 
 .profile-metric,
@@ -73,7 +88,7 @@
   align-items: center;
   gap: 9px;
   margin: 12px 0 16px;
-  color: var(--ink);
+  color: #263a2f;
   font-weight: 700;
 }
 
@@ -485,11 +500,24 @@
   resize: vertical;
 }
 .profile-settings .settings-control,
-.profile-onboarding label,
+.profile-onboarding label {
+  color: #dce5fa;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
 .alarm-panel .settings-control {
   color: #263a2f;
   font-weight: 700;
   line-height: 1.5;
+}
+
+.alarm-panel-fieldset {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .alarm-modal-backdrop {
@@ -502,6 +530,9 @@
   padding: 24px;
   background: #101c18a8;
   backdrop-filter: blur(12px);
+}
+.alarm-modal-backdrop.is-ringing {
+  z-index: 300;
 }
 .alarm-modal-card {
   position: relative;
@@ -531,6 +562,10 @@
   border-radius: 50%;
   background: #f4f7f1;
   color: #304c3b;
+}
+.alarm-modal-close[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 .alarm-modal-card .settings-heading h2 {
   color: #183526;
@@ -669,6 +704,26 @@
   transform: translate(-50%, -50%);
   border-radius: 50%;
   background: #547a5e;
+}
+.alarm-precise-minute {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: #526457;
+  font-size: 11px;
+  font-weight: 700;
+}
+.alarm-precise-minute select {
+  min-height: 36px;
+  border: 1px solid #d8e1d5;
+  border-radius: 9px;
+  background: #fff;
+  color: #263a2f;
+  padding: 5px 9px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
 }
 .alarm-clock-hint {
   margin: 9px 0 0;

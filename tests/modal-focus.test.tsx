@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import React from "react";
+import { JSDOM } from "jsdom";
+
+const dom = new JSDOM(
+  "<!doctype html><html><head></head><body></body></html>",
+  { pretendToBeVisual: true, url: "https://modal.test/" },
+);
+Object.assign(globalThis, {
+  window: dom.window,
+  document: dom.window.document,
+  HTMLElement: dom.window.HTMLElement,
+  Node: dom.window.Node,
+  Event: dom.window.Event,
+  getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+  IS_REACT_ACT_ENVIRONMENT: true,
+});
+
+test("Escape closes only the topmost modal when dialogs are nested", async () => {
+  const { render, screen } = await import("@testing-library/react");
+  const { isTopmostModalEscape, useModalFocus } =
+    await import("../src/app/modal-focus");
+  function NestedDialogs() {
+    const outerRef = useModalFocus<HTMLElement>();
+    const innerRef = useModalFocus<HTMLElement>();
+    return (
+      <section
+        ref={outerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="outer"
+      >
+        <button>Outer action</button>
+        <section
+          ref={innerRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="inner"
+        >
+          <button>Inner action</button>
+        </section>
+      </section>
+    );
+  }
+  const view = render(<NestedDialogs />);
+  try {
+    const outer = screen.getByRole("dialog", { name: "outer" });
+    const inner = screen.getByRole("dialog", { name: "inner" });
+    screen.getByRole("button", { name: "Inner action" }).focus();
+    const event = new dom.window.KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+    });
+    assert.equal(
+      isTopmostModalEscape(event, outer),
+      false,
+      "an outer dialog must not handle Escape while a nested dialog is active",
+    );
+    assert.equal(
+      isTopmostModalEscape(event, inner),
+      true,
+      "the topmost nested dialog should handle Escape",
+    );
+  } finally {
+    view.unmount();
+    dom.window.close();
+  }
+});
+
+test("Escape follows the focused modal even if a background modal comes later in the DOM", async () => {
+  const { render, screen } = await import("@testing-library/react");
+  const { isTopmostModalEscape } = await import("../src/app/modal-focus");
+  const view = render(
+    <>
+      <section role="dialog" aria-modal="true" aria-label="front modal">
+        <button>Front action</button>
+      </section>
+      <section role="dialog" aria-modal="true" aria-label="background modal">
+        <button>Background action</button>
+      </section>
+    </>,
+  );
+  try {
+    const front = screen.getByRole("dialog", { name: "front modal" });
+    const background = screen.getByRole("dialog", {
+      name: "background modal",
+    });
+    screen.getByRole("button", { name: "Front action" }).focus();
+    const event = new dom.window.KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+    });
+    assert.equal(
+      isTopmostModalEscape(event, front),
+      true,
+      "the modal owning focus should handle Escape even when a higher z-index overlay appears earlier in the DOM",
+    );
+    assert.equal(isTopmostModalEscape(event, background), false);
+  } finally {
+    view.unmount();
+    dom.window.close();
+  }
+});
+
+test("Tab navigation in stacked modals is trapped only by the topmost modal", async () => {
+  const { render, screen, fireEvent, within } =
+    await import("@testing-library/react");
+  const { useModalFocus } = await import("../src/app/modal-focus");
+  function Modal({ name }: { name: string }) {
+    const dialogRef = useModalFocus<HTMLElement>();
+    return (
+      <section
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={name}
+      >
+        <button>{name} close</button>
+        <button>{name} next</button>
+      </section>
+    );
+  }
+  const view = render(
+    <>
+      <Modal name="outer" />
+      <Modal name="inner" />
+    </>,
+  );
+  try {
+    const inner = screen.getByRole("dialog", { name: "inner" });
+    assert.equal(
+      inner.contains(document.activeElement),
+      true,
+      "the latest dialog should own initial focus",
+    );
+    within(inner).getByRole("button", { name: "inner close" }).focus();
+    assert.equal(
+      fireEvent.keyDown(document, { key: "Tab" }),
+      true,
+      "an outer modal must not cancel Tab while focus is inside the top modal",
+    );
+  } finally {
+    view.unmount();
+    dom.window.close();
+  }
+});

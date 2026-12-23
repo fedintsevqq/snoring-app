@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Local v6 audio training manifest row",
+  "type": "object",
+  "required": ["audio", "source", "subjectId", "label"],
+  "properties": {
+    "audio": { "type": "string", "minLength": 1, "description": "Path relative to the JSONL manifest directory; mono/resampling/cropping is handled by the trainer." },
+    "source": { "type": "string", "minLength": 1, "description": "Dataset/source identifier included in the subject group key." },
+    "subjectId": { "type": "string", "minLength": 1, "description": "Stable participant or source-group identifier; never use a row-unique value for participant recordings." },
+    "label": { "type": "string", "enum": ["snore", "other", "uncertain"] },
+    "rightsCleared": { "type": "boolean" },
+    "license": { "type": "string" },
+    "annotation": { "type": "string" }
+  },
+  "additionalProperties": true
+}

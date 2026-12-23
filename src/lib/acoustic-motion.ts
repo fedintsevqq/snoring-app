@@ -37,6 +37,15 @@ export function hasRecentMotionWakeSignal(
   lookbackMs = 60_000,
   requiredBursts = 2,
 ): boolean {
+  if (
+    !Number.isFinite(now) ||
+    !Number.isFinite(windowStart) ||
+    !Number.isFinite(lookbackMs) ||
+    lookbackMs < 0 ||
+    !Number.isInteger(requiredBursts) ||
+    requiredBursts < 1
+  )
+    return false;
   const recent = eventTimes.filter(
     (time) =>
       Number.isFinite(time) &&
@@ -84,19 +93,39 @@ export async function attachAcousticMotionSensor(
     outputChannelCount: [1],
   });
   const silent = context.createGain();
-  silent.gain.value = 0;
-  source.connect(capture);
-  capture.connect(silent);
-  silent.connect(context.destination);
-
   const oscillator = context.createOscillator();
   const carrierGain = context.createGain();
-  oscillator.type = "sine";
-  oscillator.frequency.value = 18_000;
-  carrierGain.gain.setValueAtTime(0, context.currentTime);
-  oscillator.connect(carrierGain);
-  carrierGain.connect(context.destination);
-  oscillator.start();
+  try {
+    silent.gain.value = 0;
+    oscillator.type = "sine";
+    oscillator.frequency.value = 18_000;
+    carrierGain.gain.setValueAtTime(0, context.currentTime);
+    source.connect(capture);
+    capture.connect(silent);
+    silent.connect(context.destination);
+    oscillator.connect(carrierGain);
+    carrierGain.connect(context.destination);
+    oscillator.start();
+  } catch (error) {
+    try {
+      capture.port.close();
+    } catch {
+      // The worklet may not have started.
+    }
+    for (const node of [source, capture, silent, oscillator, carrierGain]) {
+      try {
+        node.disconnect();
+      } catch {
+        // The graph may be only partially connected.
+      }
+    }
+    try {
+      oscillator.stop();
+    } catch {
+      // The oscillator may not have started.
+    }
+    throw error;
+  }
   onStatus("calibrating");
 
   let previous: EchoFrame | null = null;
@@ -105,8 +134,41 @@ export async function attachAcousticMotionSensor(
   const toneAmplitudes: number[] = [];
   let toneEnabled = false;
   let calibrationComplete = false;
+  let calibrationSucceeded = false;
   let lastMotionAt = 0;
   let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    try {
+      capture.port.removeEventListener("message", onFrame);
+    } catch {
+      // The worklet may already be closed.
+    }
+    try {
+      capture.port.close();
+    } catch {
+      // The worklet may already be closed.
+    }
+    for (const node of [source, capture, silent, oscillator, carrierGain]) {
+      try {
+        node.disconnect();
+      } catch {
+        // The shared recording context may already be closing.
+      }
+    }
+    try {
+      carrierGain.gain.cancelScheduledValues(context.currentTime);
+      carrierGain.gain.setTargetAtTime(0, context.currentTime, 0.08);
+    } catch {
+      // The shared recording context may already be closing.
+    }
+    try {
+      oscillator.stop(context.currentTime + 0.4);
+    } catch {
+      // The oscillator may already have stopped.
+    }
+  };
 
   const onFrame = (event: MessageEvent<EchoFrame>) => {
     if (stopped) return;
@@ -128,15 +190,17 @@ export async function attachAcousticMotionSensor(
       const withTone = mean(toneAmplitudes);
       calibrationComplete = true;
       if (withTone > baseline + Math.max(0.000005, baseline * 0.2)) {
+        calibrationSucceeded = true;
         onStatus("ready");
       } else {
         onStatus("unavailable");
-        carrierGain.gain.setTargetAtTime(0, context.currentTime, 0.2);
+        stop();
+        return;
       }
       previous = frame;
       return;
     }
-    if (frame.amplitude <= 0.000005) return;
+    if (!calibrationSucceeded || frame.amplitude <= 0.000005) return;
 
     if (previous) {
       scores.push(acousticMotionScore(previous, frame));
@@ -150,27 +214,13 @@ export async function attachAcousticMotionSensor(
     }
     previous = frame;
   };
-  capture.port.addEventListener("message", onFrame);
-  capture.port.start();
+  try {
+    capture.port.addEventListener("message", onFrame);
+    capture.port.start();
+  } catch (error) {
+    stop();
+    throw error;
+  }
 
-  return {
-    stop: () => {
-      if (stopped) return;
-      stopped = true;
-      capture.port.removeEventListener("message", onFrame);
-      capture.port.close();
-      source.disconnect();
-      capture.disconnect();
-      silent.disconnect();
-      carrierGain.gain.cancelScheduledValues(context.currentTime);
-      carrierGain.gain.setTargetAtTime(0, context.currentTime, 0.08);
-      try {
-        oscillator.stop(context.currentTime + 0.4);
-      } catch {
-        // The shared recording context may already be closing.
-      }
-      oscillator.disconnect();
-      carrierGain.disconnect();
-    },
-  };
+  return { stop };
 }

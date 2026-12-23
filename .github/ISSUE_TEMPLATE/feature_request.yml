@@ -1,0 +1,31 @@
+name: Предложить улучшение
+description: Опишите пользовательскую проблему и желаемый результат.
+title: "feature: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую проблему нужно решить?
+      description: Опишите сценарий, а не только желаемую кнопку или технологию.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Какой результат был бы полезен?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Рассмотренные альтернативы
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Приватность и безопасность
+      options:
+        - label: Я указал, затрагивает ли предложение аудио, дневник, профиль или сетевые запросы.
+          required: true

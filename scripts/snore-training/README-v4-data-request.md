@@ -82,7 +82,7 @@ Common Voice RU Spontaneous v6 содержит только около 4.44 h �
 - Точные поля и archive naming для Common Voice: [cv-dataset documentation](https://github.com/common-voice/cv-dataset/tree/main/datasets/spontaneous-speech).
 - Common Voice release metadata: `sps-corpus-6.0-2026-12-04.json` и `cv-corpus-28.0-2026-12-04.json` в [common-voice/cv-dataset](https://github.com/common-voice/cv-dataset).
 
-После того как файлы окажутся по указанным путям (или будут загружены в workspace), продолжу с проверкой метаданных и обучением `approved-snore-head-v4.json`. Сейчас v4 модель не обучалась: нужных аудиоданных в workspace нет.
+После того как файлы окажутся по указанным путям (или будут загружены в workspace), продолжу с проверкой метаданных и обучением `approved-snore-head-v4.json`. Историческое описание выше фиксирует исходный запрос; текущий результат и обнаруженные ограничения ниже.
 
 ## Готовый потоковый загрузчик
 

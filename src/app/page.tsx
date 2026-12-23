@@ -46,6 +46,29 @@ import {
   X,
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { createAsyncLock } from "@/lib/async-lock";
+import { usesMacNativeServices } from "@/lib/desktop-platform";
+import { createSingleFlight } from "@/lib/single-flight";
+import {
+  getClockSnapshot,
+  refreshClockSnapshot,
+  subscribeClock,
+} from "@/lib/clock-store";
+import {
+  reconcileSettingsAfterSave,
+  reconcileStartupSnapshot,
+  settingsPatchBetween,
+} from "@/lib/settings-sync";
+import {
+  elapsedAtStop,
+  elapsedSegmentSeconds,
+  hasLiveAudioTrack,
+  requestMicrophoneStream,
+  sampleSecondForBucket,
+  signalBucketStart,
+  shouldRefreshRecordingLease,
+  shouldRetryWakeLockRequest,
+} from "@/lib/recording-lifecycle";
 import {
   appendSamples,
   clearAllData,
@@ -53,6 +76,9 @@ import {
   exportRecording,
   finishRecording,
   getJournal,
+  getLocalBackupSnapshot,
+  getPersistentStorageStatus,
+  getRecording,
   getSettings,
   getStorageEstimate,
   DEFAULT_SETTINGS,
@@ -64,13 +90,22 @@ import {
   savePart,
   saveSettings,
   saveSnoreEvent,
+  saveSnoreEventReview,
+  saveRespiratoryAcousticEvent,
+  saveRecordingBiometrics,
+  touchRecording,
   updateSnoreAnalysisStatus,
   type AppSettings,
   type NightJournal,
+  SLEEP_DEVICE_OPTIONS,
   type Recording,
   type RecordingStatus,
+  type RespiratoryAcousticEvent,
+  type SleepDeviceId,
   type SnoreAnalysisStatus,
   type SnoreEvent,
+  type SnoreEventReview,
+  type SnoreReviewCandidate,
   type SoundSample,
   type UserProfile,
 } from "@/lib/recordings";
@@ -85,11 +120,33 @@ import {
 } from "@/lib/acoustic-motion";
 import { buildNightReportCsv } from "@/lib/reports";
 import {
+  getPersonalExamples,
+  getPersonalLayer,
+  resetPersonalExamples,
+  savePersonalExample,
+  PERSONAL_EMBEDDING_DIMENSIONS,
+} from "@/lib/personalization";
+import {
+  buildMorningSleepReport,
+  importBiometricsIntoSession,
+} from "@/lib/chronosense";
+import {
   ageInYears,
   calculateBmi,
   getNightAudioMetrics,
+  getValidSnoreEvents,
+  getValidRespiratoryAcousticEvents,
+  getValidSoundSamples,
 } from "@/lib/sleep-insights";
+import {
+  journalBackupFileName,
+  nightReportFileName,
+  recordingAudioFileName,
+} from "@/lib/export-names";
 import { AlarmPanel, BedtimeScene } from "./sleep-tools";
+import { CandidateSoundTrend, SleepDiaryAnalyticsPanel } from "./trend-tools";
+import { FeedbackDialog } from "./feedback-tools";
+import { isTopmostModalEscape, useModalFocus } from "./modal-focus";
 
 type HistoryStatus = RecordingStatus | "all";
 type Page =
@@ -99,22 +156,44 @@ type MicDevice = { deviceId: string; label: string };
 const pad = (value: number) => String(value).padStart(2, "0");
 const elapsedLabel = (value: number) =>
   `${pad(Math.floor(Math.max(0, value) / 3600))}:${pad(Math.floor((Math.max(0, value) % 3600) / 60))}:${pad(Math.floor(Math.max(0, value) % 60))}`;
-const dateLong = (time: number) =>
-  new Intl.DateTimeFormat("ru-RU", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(new Date(time));
-const dateShort = (time: number) =>
-  new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short" }).format(
-    new Date(time),
-  );
-const clock = (time: number) =>
-  new Intl.DateTimeFormat("ru-RU", {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(time));
+const validDate = (time: number) => {
+  const date = new Date(time);
+  return Number.isFinite(time) && !Number.isNaN(date.getTime()) ? date : null;
+};
+const dateLong = (time: number) => {
+  const date = validDate(time);
+  return date
+    ? new Intl.DateTimeFormat("ru-RU", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      }).format(date)
+    : "Дата неизвестна";
+};
+const dateShort = (time: number) => {
+  const date = validDate(time);
+  return date
+    ? new Intl.DateTimeFormat("ru-RU", {
+        day: "numeric",
+        month: "short",
+      }).format(date)
+    : "—";
+};
+const localDateKey = (time: number) => {
+  const date = validDate(time);
+  if (!date) return "undated";
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+};
+const clock = (time: number) => {
+  const date = validDate(time);
+  return date
+    ? new Intl.DateTimeFormat("ru-RU", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(date)
+    : "—";
+};
 const audioSize = (bytes: number) =>
   bytes <= 0
     ? "0 КБ"
@@ -133,29 +212,6 @@ const subscribeSecureContext = () => () => undefined;
 const getSecureContext = () => window.isSecureContext;
 const subscribeEmbeddedPreview = () => () => undefined;
 const getIsEmbeddedPreview = () => window.self !== window.top;
-let clockSnapshot = 0;
-let clockTimer: number | undefined;
-const clockListeners = new Set<() => void>();
-const getClockSnapshot = () => clockSnapshot;
-const subscribeClock = (listener: () => void) => {
-  clockListeners.add(listener);
-  if (clockTimer === undefined) {
-    clockSnapshot = Date.now();
-    listener();
-    clockTimer = window.setInterval(() => {
-      clockSnapshot = Date.now();
-      clockListeners.forEach((notify) => notify());
-    }, 60_000);
-  }
-  return () => {
-    clockListeners.delete(listener);
-    if (clockListeners.size === 0 && clockTimer !== undefined) {
-      window.clearInterval(clockTimer);
-      clockTimer = undefined;
-    }
-  };
-};
-
 const blankJournal = (recordingId: string): NightJournal => ({
   recordingId,
   alcohol: false,
@@ -165,9 +221,11 @@ const blankJournal = (recordingId: string): NightJournal => ({
   nicotine: false,
   eveningExercise: false,
   witnessedBreathingPause: false,
+  gaspingOrChoking: false,
   daytimeSleepiness: false,
   morningHeadache: false,
   position: "unknown",
+  devicesUsed: [],
   rested: 3,
   note: "",
   updatedAt: Date.now(),
@@ -187,12 +245,33 @@ const navItems: {
   { id: "settings", label: "Настройки", icon: Settings2, group: "ПРИЛОЖЕНИЕ" },
 ];
 
+function profileHasInvalidValues(profile: UserProfile) {
+  return (
+    (!!profile.birthDate && ageInYears(profile.birthDate) === null) ||
+    (profile.weightKg !== null &&
+      (!Number.isFinite(profile.weightKg) ||
+        profile.weightKg < 1 ||
+        profile.weightKg > 500)) ||
+    (profile.heightCm !== null &&
+      (!Number.isFinite(profile.heightCm) ||
+        profile.heightCm < 50 ||
+        profile.heightCm > 250))
+  );
+}
+
 export default function Home() {
+  const macNativeServices = usesMacNativeServices(
+    isTauri(),
+    typeof navigator === "undefined" ? undefined : navigator.platform,
+  );
   const [page, setPage] = useState<Page>("overview");
   const [mobileMenu, setMobileMenu] = useState(false);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileSidebarRef = useRef<HTMLElement>(null);
   const [historySearch, setHistorySearch] = useState("");
   const [historyRange, setHistoryRange] = useState("all");
   const [historyStatus, setHistoryStatus] = useState<HistoryStatus>("all");
+  const [trendRangeDays, setTrendRangeDays] = useState<7 | 14 | 30 | 90>(14);
   const [mode, setMode] = useState<RecordMode>("idle");
   const [paused, setPaused] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -212,6 +291,7 @@ export default function Home() {
     "idle" | "saving" | "saved" | "error"
   >("idle");
   const [persistentRequesting, setPersistentRequesting] = useState(false);
+  const [eveningDevices, setEveningDevices] = useState<SleepDeviceId[]>([]);
   const [eveningContext, setEveningContext] = useState({
     alcohol: false,
     caffeine: false,
@@ -222,9 +302,17 @@ export default function Home() {
   });
   const [showBedtimeScene, setShowBedtimeScene] = useState(false);
   const [showAlarmPanel, setShowAlarmPanel] = useState(false);
+  const [showMacSecurityHelp, setShowMacSecurityHelp] = useState(false);
+  const [showFeedback, setShowFeedback] = useState(false);
+  const [securitySettingsError, setSecuritySettingsError] = useState("");
   const [alarmStartIntent, setAlarmStartIntent] = useState(false);
   const [devices, setDevices] = useState<MicDevice[]>([]);
-  const [storage, setStorage] = useState({ used: 0, quota: 0 });
+  const deviceRefreshRequestRef = useRef(0);
+  const [microphoneTestActive, setMicrophoneTestActive] = useState(false);
+  const [storage, setStorage] = useState<{
+    used: number | null;
+    quota: number | null;
+  }>({ used: null, quota: null });
   const [persistent, setPersistent] = useState<boolean | null>(null);
   const [notice, setNotice] = useState<{
     text: string;
@@ -237,6 +325,14 @@ export default function Home() {
   const firstEnabledExtraAlarm = settings.alarm.extraSchedules?.find(
     (schedule) => schedule.enabled,
   );
+  const enabledAlarmSchedules = [
+    ...(settings.alarm.enabled
+      ? [{ label: "Будильник", time: settings.alarm.time }]
+      : []),
+    ...(settings.alarm.extraSchedules ?? [])
+      .filter((schedule) => schedule.enabled)
+      .map((schedule) => ({ label: schedule.label, time: schedule.time })),
+  ];
   const secureContext = useSyncExternalStore(
     subscribeSecureContext,
     getSecureContext,
@@ -247,9 +343,23 @@ export default function Home() {
     getIsEmbeddedPreview,
     () => false,
   );
-
   const settingsRef = useRef(settings);
+  const pausedRef = useRef(paused);
+  const persistedSettingsRef = useRef(settings);
+  const settingsSyncRequestRef = useRef(0);
+  const settingsSaveTimerRef = useRef<number | undefined>(undefined);
+  const macSecurityDialogRef = useModalFocus<HTMLElement>(showMacSecurityHelp);
+  const sleepAssertionLock = useMemo(
+    () =>
+      createAsyncLock(
+        () => invoke("prevent_system_sleep"),
+        () => invoke("allow_system_sleep"),
+      ),
+    [],
+  );
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const activeRecordingIdRef = useRef<string | null>(null);
+  const startRecordingGateRef = useRef(createSingleFlight(false));
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const snoreDetectorRef = useRef<SnoreDetectionSession | null>(null);
@@ -257,16 +367,20 @@ export default function Home() {
   const keepMotionSensorRef = useRef(false);
   const snoreStopRef = useRef<Promise<void> | null>(null);
   const snoreEventsRef = useRef<SnoreEvent[]>([]);
+  const snoreReviewCandidatesRef = useRef<SnoreReviewCandidate[]>([]);
+  const respiratoryAcousticEventsRef = useRef<RespiratoryAcousticEvent[]>([]);
   const snoreAnalysisStatusRef = useRef<SnoreAnalysisStatus>("unavailable");
   const snoreAnalysisCoverageRef = useRef<number | undefined>(undefined);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
-  const sleepLockRef = useRef(false);
+  const wakeLockRequestVersionRef = useRef(0);
+  const wakeLockPendingRef = useRef<Promise<void> | null>(null);
   const liveLevelRef = useRef(0);
   const rafRef = useRef(0);
   const startAtRef = useRef(0);
   const elapsedRef = useRef(0);
   const chunkNoRef = useRef(0);
   const savedBytesRef = useRef(0);
+  const savedDurationRef = useRef(0);
   const writeChainRef = useRef<Promise<void>>(Promise.resolve());
   const stopRecordingRef = useRef<() => void>(() => undefined);
   const samplerRef = useRef<() => void>(() => undefined);
@@ -282,19 +396,93 @@ export default function Home() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const previousUrlRef = useRef<string | null>(null);
   const selectedNightRef = useRef<Recording | null>(null);
+  const openNightRequestRef = useRef(0);
+  const refreshRequestRef = useRef(0);
 
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
 
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
+
+  useEffect(() => {
+    if (!showMacSecurityHelp) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isTopmostModalEscape(event, macSecurityDialogRef.current))
+        setShowMacSecurityHelp(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [macSecurityDialogRef, showMacSecurityHelp]);
+
+  const closeMobileMenu = useCallback(() => {
+    if (mobileMenu) mobileMenuButtonRef.current?.focus();
+    setMobileMenu(false);
+  }, [mobileMenu]);
+
+  useEffect(() => {
+    if (!mobileMenu) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeMobileMenu();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [closeMobileMenu, mobileMenu]);
+
+  useEffect(() => {
+    if (!mobileMenu) return;
+    const sidebar = mobileSidebarRef.current;
+    if (!sidebar) return;
+    const focusables = () =>
+      Array.from(
+        sidebar.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter(
+        (element) =>
+          !element.matches(":disabled") &&
+          !element.closest('[hidden], [inert], [aria-hidden="true"]'),
+      );
+    const elements = focusables();
+    (elements[0] ?? sidebar).focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const current = focusables();
+      if (!current.length) {
+        event.preventDefault();
+        sidebar.focus();
+        return;
+      }
+      const first = current[0];
+      const last = current[current.length - 1];
+      const focusIsOutside = !sidebar.contains(document.activeElement);
+      if (
+        event.shiftKey &&
+        (focusIsOutside || document.activeElement === first)
+      ) {
+        event.preventDefault();
+        last.focus();
+      } else if (
+        !event.shiftKey &&
+        (focusIsOutside || document.activeElement === last)
+      ) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [mobileMenu]);
+
   const refresh = useCallback(async () => {
+    const requestId = ++refreshRequestRef.current;
     try {
       const [rows, estimate] = await Promise.all([
         listRecordings(),
-        getStorageEstimate(),
+        getStorageEstimate().catch(() => ({ used: null, quota: null })),
       ]);
-      setRecordings(rows);
-      setStorage(estimate);
       const nextJournals: Record<string, NightJournal> = {};
       await Promise.all(
         rows.map(async (row) => {
@@ -302,8 +490,30 @@ export default function Home() {
           if (journal) nextJournals[row.id] = journal;
         }),
       );
+      if (requestId !== refreshRequestRef.current) return;
+      const openNight = selectedNightRef.current;
+      if (openNight && !rows.some((row) => row.id === openNight.id)) {
+        openNightRequestRef.current += 1;
+        selectedNightRef.current = null;
+        if (audioRef.current) {
+          audioRef.current.pause();
+          audioRef.current.removeAttribute("src");
+          audioRef.current.load();
+        }
+        if (previousUrlRef.current) URL.revokeObjectURL(previousUrlRef.current);
+        previousUrlRef.current = null;
+        setPlayerUrl(null);
+        setSelectedNight(null);
+        setNotice({
+          text: "Эта запись была удалена в другой вкладке. Окно прослушивания закрыто.",
+          tone: "info",
+        });
+      }
+      setRecordings(rows);
+      setStorage(estimate);
       setJournals(nextJournals);
     } catch (error) {
+      if (requestId !== refreshRequestRef.current) return;
       setNotice({
         text:
           error instanceof Error
@@ -314,25 +524,96 @@ export default function Home() {
     }
   }, []);
 
+  const refreshSettingsWhenForegrounded = useCallback(async () => {
+    if (document.visibilityState !== "visible") return;
+    const hasLocalChanges = () =>
+      Object.keys(
+        settingsPatchBetween(persistedSettingsRef.current, settingsRef.current),
+      ).length > 0;
+    if (hasLocalChanges()) return;
+    const requestId = ++settingsSyncRequestRef.current;
+    try {
+      const latest = await getSettings();
+      if (requestId !== settingsSyncRequestRef.current || hasLocalChanges())
+        return;
+      persistedSettingsRef.current = latest;
+      settingsRef.current = latest;
+      setSettings(latest);
+      setSetupRequired(!latest.profile.setupComplete);
+    } catch {
+      // Keep the last valid local settings if another tab is temporarily writing.
+    }
+  }, []);
+
+  useEffect(() => {
+    const refreshWhenForegrounded = () => {
+      if (document.visibilityState === "visible") {
+        refreshClockSnapshot();
+        void refresh();
+        void refreshSettingsWhenForegrounded();
+      }
+    };
+    window.addEventListener("focus", refreshWhenForegrounded);
+    document.addEventListener("visibilitychange", refreshWhenForegrounded);
+    return () => {
+      window.removeEventListener("focus", refreshWhenForegrounded);
+      document.removeEventListener("visibilitychange", refreshWhenForegrounded);
+    };
+  }, [refresh, refreshSettingsWhenForegrounded]);
+
+  const refreshDevices = useCallback(async () => {
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.enumerateDevices) return;
+    const requestId = ++deviceRefreshRequestRef.current;
+    const found = (await mediaDevices.enumerateDevices())
+      .filter((device) => device.kind === "audioinput")
+      .map((device, index) => ({
+        deviceId: device.deviceId,
+        label: device.label || `Микрофон ${index + 1}`,
+      }));
+    if (requestId !== deviceRefreshRequestRef.current) return;
+    setDevices(found);
+  }, []);
+
+  useEffect(() => {
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.addEventListener) return;
+    const onDeviceChange = () => {
+      void refreshDevices().catch(() => undefined);
+    };
+    mediaDevices.addEventListener("devicechange", onDeviceChange);
+    return () =>
+      mediaDevices.removeEventListener("devicechange", onDeviceChange);
+  }, [refreshDevices]);
+
   useEffect(() => {
     let live = true;
     void (async () => {
+      const startupSettingsRevision = settingsSyncRequestRef.current;
       const [storedSettings, interrupted] = await Promise.all([
         getSettings(),
         recoverInterruptedRecordings(),
       ]);
+      const currentSettings = await reconcileStartupSnapshot(
+        storedSettings,
+        startupSettingsRevision,
+        () => settingsSyncRequestRef.current,
+        getSettings,
+      );
       if (!live) return;
-      setSettings(storedSettings);
+      settingsRef.current = currentSettings;
+      persistedSettingsRef.current = currentSettings;
+      setSettings(currentSettings);
       setSettingsLoaded(true);
-      setSetupRequired(!storedSettings.profile.setupComplete);
+      setSetupRequired(!currentSettings.profile.setupComplete);
+      void refreshDevices().catch(() => undefined);
       await refresh();
       if (interrupted.length)
         setNotice({
           text: `После перезапуска найден${interrupted.length === 1 ? "а незавершённая запись" : "ы незавершённые записи"}. Сохранённые фрагменты восстановлены — их можно прослушать или скачать.`,
           tone: "warning",
         });
-      if (navigator.storage?.persisted)
-        setPersistent(await navigator.storage.persisted());
+      setPersistent(isTauri() ? null : await getPersistentStorageStatus());
     })().catch((error) =>
       setNotice({
         text:
@@ -345,7 +626,39 @@ export default function Home() {
     return () => {
       live = false;
     };
-  }, [refresh]);
+  }, [refresh, refreshDevices]);
+
+  useEffect(() => {
+    let live = true;
+    let recoveryRunning = false;
+    const timer = window.setInterval(() => {
+      const activeId = activeRecordingIdRef.current;
+      const recorderState = recorderRef.current?.state;
+      if (activeId && shouldRefreshRecordingLease(mode, recorderState)) {
+        void touchRecording(activeId).catch(() => undefined);
+        return;
+      }
+      if (recoveryRunning) return;
+      recoveryRunning = true;
+      void recoverInterruptedRecordings()
+        .then((recovered) => {
+          if (!live || !recovered.length) return;
+          void refresh();
+          setNotice({
+            text: `После перезапуска найден${recovered.length === 1 ? "а незавершённая запись" : "ы незавершённые записи"}. Сохранённые фрагменты восстановлены — их можно прослушать или скачать.`,
+            tone: "warning",
+          });
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          recoveryRunning = false;
+        });
+    }, 15_000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [mode, refresh]);
 
   useEffect(() => {
     selectedNightRef.current = selectedNight;
@@ -354,7 +667,7 @@ export default function Home() {
   const totalRecordedHours = useMemo(
     () =>
       recordings
-        .filter((row) => row.status === "ready" && row.duration > 0)
+        .filter((row) => row.status !== "recording" && row.duration > 0)
         .reduce((sum, row) => sum + row.duration, 0) / 3600,
     [recordings],
   );
@@ -387,12 +700,13 @@ export default function Home() {
     });
   }, [historyRange, historySearch, historyStatus, journals, now, recordings]);
   const filteredRecordedSeconds = filteredRecordings.reduce(
-    (sum, item) => sum + (item.status === "ready" ? item.duration : 0),
+    (sum, item) => sum + (item.status !== "recording" ? item.duration : 0),
     0,
   );
 
   const currentHour = new Date(now).getHours();
   const profileAge = ageInYears(settings.profile.birthDate, new Date(now));
+  const invalidSettingsProfile = profileHasInvalidValues(settings.profile);
   const profileBmi =
     profileAge !== null && profileAge >= 18
       ? calculateBmi(settings.profile.weightKg, settings.profile.heightCm)
@@ -405,42 +719,94 @@ export default function Home() {
         : "Добрый вечер";
 
   const ensureWakeLock = useCallback(async () => {
-    if (!settings.keepAwake || document.visibilityState !== "visible") return;
-    if (isTauri()) {
-      if (!sleepLockRef.current) {
-        try {
-          await invoke("prevent_system_sleep");
-          sleepLockRef.current = true;
-        } catch {
-          setNotice({
-            text: "Не удалось запретить сон Mac. Подключите питание и проверьте настройки энергосбережения.",
-            tone: "warning",
-          });
-        }
-      }
+    if (
+      !settings.keepAwake ||
+      pausedRef.current ||
+      document.visibilityState !== "visible" ||
+      !activeRecordingIdRef.current ||
+      recorderRef.current?.state === "inactive"
+    )
       return;
-    }
-    if ("wakeLock" in navigator && !wakeLockRef.current) {
+    if (macNativeServices) {
       try {
-        wakeLockRef.current = await navigator.wakeLock.request("screen");
-        wakeLockRef.current.addEventListener("release", () => {
-          wakeLockRef.current = null;
-        });
+        await sleepAssertionLock.setWanted(true);
+        return;
       } catch {
         setNotice({
-          text: "Браузер не смог удержать экран включённым. Во время записи не закрывайте вкладку и подключите устройство к питанию.",
+          text: "Не удалось удержать компьютер бодрствующим. Подключите питание и проверьте настройки энергосбережения.",
           tone: "warning",
         });
       }
     }
-  }, [settings.keepAwake]);
+    if (
+      !("wakeLock" in navigator) ||
+      wakeLockRef.current ||
+      wakeLockPendingRef.current
+    )
+      return;
+
+    const requestVersion = ++wakeLockRequestVersionRef.current;
+    const pending = (async () => {
+      try {
+        const sentinel = await navigator.wakeLock.request("screen");
+        const stillNeeded =
+          requestVersion === wakeLockRequestVersionRef.current &&
+          settingsRef.current.keepAwake &&
+          !pausedRef.current &&
+          document.visibilityState === "visible" &&
+          Boolean(activeRecordingIdRef.current) &&
+          recorderRef.current?.state !== "inactive";
+        if (!stillNeeded) {
+          await sentinel.release().catch(() => undefined);
+          return;
+        }
+        wakeLockRef.current = sentinel;
+        sentinel.addEventListener("release", () => {
+          if (wakeLockRef.current === sentinel) wakeLockRef.current = null;
+        });
+      } catch {
+        if (
+          requestVersion === wakeLockRequestVersionRef.current &&
+          settingsRef.current.keepAwake
+        )
+          setNotice({
+            text: "Браузер не смог удержать экран включённым. Во время записи не закрывайте вкладку и подключите устройство к питанию.",
+            tone: "warning",
+          });
+      }
+    })();
+    wakeLockPendingRef.current = pending;
+    try {
+      await pending;
+    } finally {
+      if (wakeLockPendingRef.current === pending)
+        wakeLockPendingRef.current = null;
+      if (
+        shouldRetryWakeLockRequest(
+          requestVersion,
+          wakeLockRequestVersionRef.current,
+          settingsRef.current.keepAwake,
+          pausedRef.current,
+          document.visibilityState === "visible",
+          Boolean(activeRecordingIdRef.current),
+          recorderRef.current?.state,
+        )
+      )
+        window.setTimeout(() => void ensureWakeLock(), 0);
+    }
+  }, [macNativeServices, settings.keepAwake, sleepAssertionLock]);
+
+  useEffect(() => {
+    if (mode === "recording" && !paused && settings.keepAwake)
+      void ensureWakeLock();
+  }, [ensureWakeLock, mode, paused, settings.keepAwake]);
 
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState !== "visible" || mode !== "recording")
         return;
       if (settings.keepAwake) void ensureWakeLock();
-      if (audioContextRef.current?.state === "suspended")
+      if (!paused && audioContextRef.current?.state === "suspended")
         void audioContextRef.current.resume().catch(() => undefined);
       if (!paused && recorderRef.current?.state === "recording") {
         cancelAnimationFrame(rafRef.current);
@@ -451,31 +817,58 @@ export default function Home() {
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [ensureWakeLock, mode, paused, settings.keepAwake]);
 
-  const refreshDevices = async () => {
-    if (!navigator.mediaDevices?.enumerateDevices) return;
-    const found = (await navigator.mediaDevices.enumerateDevices())
-      .filter((device) => device.kind === "audioinput")
-      .map((device, index) => ({
-        deviceId: device.deviceId,
-        label: device.label || `Микрофон ${index + 1}`,
-      }));
-    setDevices(found);
-  };
-
-  const persistSettings = async (next: AppSettings) => {
-    settingsRef.current = next;
-    setSettings(next);
-    setSettingsSaveState("saving");
-    if (!next.keepAwake) releaseAwake();
-    else if (mode === "recording" && !paused) void ensureWakeLock();
-    try {
-      await saveSettings(next);
-      setSettingsSaveState("saved");
+  const persistSettings = async (next: AppSettings, includeProfile = false) => {
+    if (!settingsLoaded) {
       setNotice({
-        text: "Настройки сохранены на этом устройстве.",
-        tone: "success",
+        text: "Подождите, пока загрузятся настройки перед сохранением.",
+        tone: "info",
       });
-      window.setTimeout(() => setSettingsSaveState("idle"), 2_500);
+      return false;
+    }
+    if (includeProfile && profileHasInvalidValues(next.profile)) {
+      setNotice({
+        text: "Исправьте ошибки профиля перед сохранением.",
+        tone: "error",
+      });
+      return false;
+    }
+    if (settingsSaveTimerRef.current !== undefined) {
+      window.clearTimeout(settingsSaveTimerRef.current);
+      settingsSaveTimerRef.current = undefined;
+    }
+    setSettingsSaveState("saving");
+    const persistedBeforeSave = persistedSettingsRef.current;
+    try {
+      const patch = settingsPatchBetween(persistedBeforeSave, next);
+      if (!includeProfile) delete patch.profile;
+      const savedSettings = await saveSettings(patch);
+      persistedSettingsRef.current = savedSettings;
+      const visibleSettings = reconcileSettingsAfterSave(
+        savedSettings,
+        next,
+        settingsRef.current,
+        includeProfile,
+        persistedBeforeSave,
+      );
+      settingsRef.current = visibleSettings;
+      setSettings(visibleSettings);
+      if (savedSettings.keepAwake && mode === "recording" && !paused)
+        void ensureWakeLock();
+      const hasUnsavedDraft =
+        Object.keys(settingsPatchBetween(savedSettings, visibleSettings))
+          .length > 0;
+      setSettingsSaveState(hasUnsavedDraft ? "idle" : "saved");
+      setNotice({
+        text: hasUnsavedDraft
+          ? "Сохранённые настройки записаны. Новые изменения остались в черновике — сохраните их отдельно."
+          : "Настройки сохранены на этом устройстве.",
+        tone: hasUnsavedDraft ? "info" : "success",
+      });
+      if (!hasUnsavedDraft)
+        settingsSaveTimerRef.current = window.setTimeout(() => {
+          settingsSaveTimerRef.current = undefined;
+          setSettingsSaveState("idle");
+        }, 2_500);
       return true;
     } catch (error) {
       setSettingsSaveState("error");
@@ -490,29 +883,64 @@ export default function Home() {
     }
   };
 
+  const updateSettingsDraft = (
+    update: (current: AppSettings) => AppSettings,
+  ) => {
+    const next = update(settingsRef.current);
+    settingsRef.current = next;
+    setSettings(next);
+    setSettingsSaveState("idle");
+  };
+
   const saveProfile = async (profile: UserProfile) => {
-    const saved = await persistSettings({
-      ...settings,
-      profile: { ...profile, setupComplete: true },
-    });
+    const saved = await persistSettings(
+      {
+        ...settings,
+        profile: { ...profile, setupComplete: true },
+      },
+      true,
+    );
     if (saved) setSetupRequired(false);
   };
 
   const skipProfileSetup = async () => {
-    const saved = await persistSettings({
-      ...settings,
-      profile: { ...settings.profile, setupComplete: true },
-    });
+    const profile = { ...settings.profile, setupComplete: true };
+    if (profile.birthDate && ageInYears(profile.birthDate) === null)
+      profile.birthDate = "";
+    if (
+      profile.weightKg !== null &&
+      (!Number.isFinite(profile.weightKg) ||
+        profile.weightKg < 1 ||
+        profile.weightKg > 500)
+    )
+      profile.weightKg = null;
+    if (
+      profile.heightCm !== null &&
+      (!Number.isFinite(profile.heightCm) ||
+        profile.heightCm < 50 ||
+        profile.heightCm > 250)
+    )
+      profile.heightCm = null;
+    const saved = await persistSettings({ ...settings, profile }, true);
     if (saved) setSetupRequired(false);
   };
 
-  const startRecording = async () => {
-    if (mode !== "idle") return;
+  const startRecordingImpl = async (): Promise<boolean> => {
+    if (!settingsLoaded) {
+      setNotice({
+        text: "Подождите, пока загрузятся настройки и локальные записи.",
+        tone: "info",
+      });
+      return false;
+    }
+    if (mode !== "idle" || activeRecordingIdRef.current !== null) return false;
     keepMotionSensorRef.current = true;
     setAudioMeterAvailable(false);
     setMotionSensorStatus("unavailable");
     setMotionEvents([]);
     let pendingMeta: Recording | null = null;
+    let usedDefaultMicrophone = false;
+    let audioTrackEnded = false;
     setNotice(null);
     if (
       !navigator.mediaDevices?.getUserMedia ||
@@ -524,7 +952,8 @@ export default function Home() {
           : "Запись через микрофон недоступна. Откройте сайт по HTTPS или используйте актуальный Safari/Chrome.",
         tone: "error",
       });
-      return;
+      keepMotionSensorRef.current = false;
+      return false;
     }
     setMode("preparing");
     setNotice({
@@ -548,7 +977,8 @@ export default function Home() {
       }
       if (
         estimate &&
-        estimate.quota &&
+        estimate.quota !== null &&
+        estimate.used !== null &&
         estimate.quota - estimate.used < 80 * 1024 * 1024
       ) {
         setMode("idle");
@@ -556,7 +986,8 @@ export default function Home() {
           text: "На устройстве мало свободного места для ночной записи. Освободите место или удалите старые записи.",
           tone: "error",
         });
-        return;
+        keepMotionSensorRef.current = false;
+        return false;
       }
       const audioConstraints: MediaTrackConstraints = {
         channelCount: 1,
@@ -566,14 +997,32 @@ export default function Home() {
       };
       if (settings.deviceId)
         audioConstraints.deviceId = { exact: settings.deviceId };
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: audioConstraints,
-      });
+      const microphone = await requestMicrophoneStream(
+        navigator.mediaDevices,
+        settings.deviceId,
+        audioConstraints,
+      );
+      const stream = microphone.stream;
+      usedDefaultMicrophone = microphone.usedDefaultMicrophone;
+      if (usedDefaultMicrophone) {
+        settingsRef.current = { ...settingsRef.current, deviceId: "" };
+        setSettings((current) => ({ ...current, deviceId: "" }));
+        void saveSettings({ deviceId: "" })
+          .then((savedSettings) => {
+            if (settingsRef.current.deviceId === "")
+              persistedSettingsRef.current = {
+                ...persistedSettingsRef.current,
+                deviceId: savedSettings.deviceId,
+              };
+          })
+          .catch(() => undefined);
+      }
       streamRef.current = stream;
       stream.getAudioTracks().forEach((track) =>
         track.addEventListener(
           "ended",
           () => {
+            audioTrackEnded = true;
             if (
               recorderRef.current?.state === "recording" ||
               recorderRef.current?.state === "paused"
@@ -583,7 +1032,7 @@ export default function Home() {
                 text: "Микрофон отключился. Сохраняем уже записанную часть ночи.",
                 tone: "warning",
               });
-              stopRecordingRef.current();
+              window.setTimeout(() => stopRecordingRef.current(), 0);
             }
           },
           { once: true },
@@ -616,12 +1065,15 @@ export default function Home() {
         status: "recording",
         samples: [],
         snoreEvents: [],
-        snoreAnalysisStatus: "incomplete",
+        snoreReviewCandidates: [],
+        respiratoryAcousticEvents: [],
       };
       await createRecording(meta);
+      activeRecordingIdRef.current = id;
       await saveJournal({
         ...blankJournal(id),
         ...eveningContext,
+        devicesUsed: [...eveningDevices],
         updatedAt: startedAt,
       }).catch(() =>
         setNotice({
@@ -630,14 +1082,17 @@ export default function Home() {
         }),
       );
       pendingMeta = meta;
-      startAtRef.current = Date.now();
+      startAtRef.current = performance.now();
       elapsedRef.current = 0;
       savedBytesRef.current = 0;
+      savedDurationRef.current = 0;
       chunkNoRef.current = 0;
       writeChainRef.current = Promise.resolve();
       writeFailedRef.current = false;
       finalSamplesRef.current = [];
       snoreEventsRef.current = [];
+      snoreReviewCandidatesRef.current = [];
+      respiratoryAcousticEventsRef.current = [];
       setSnoreEventCount(0);
       snoreAnalysisStatusRef.current = "unavailable";
       snoreAnalysisCoverageRef.current = undefined;
@@ -645,12 +1100,23 @@ export default function Home() {
       snoreStopRef.current = null;
       sampleBucketRef.current = { at: 0, sum: 0, peak: 0, count: 0 };
       recorder.ondataavailable = (event) => {
-        if (!event.data.size) return;
+        if (!event.data.size || writeFailedRef.current) return;
         const index = chunkNoRef.current++;
+        const chunkEndSecond = Math.floor(
+          elapsedRef.current +
+            (recorder.state === "recording"
+              ? elapsedSegmentSeconds(startAtRef.current, performance.now())
+              : 0),
+        );
         writeChainRef.current = writeChainRef.current
           .then(async () => {
-            await savePart(id, index, event.data);
+            if (writeFailedRef.current) return;
+            await savePart(id, index, event.data, chunkEndSecond);
             savedBytesRef.current += event.data.size;
+            savedDurationRef.current = Math.max(
+              savedDurationRef.current,
+              chunkEndSecond,
+            );
           })
           .catch((error) => {
             const firstFailure = !writeFailedRef.current;
@@ -692,21 +1158,51 @@ export default function Home() {
           snoreDetectorRef.current = null;
           await writeChainRef.current;
           const bucket = sampleBucketRef.current;
-          if (bucket.count)
+          const bucketSecond = sampleSecondForBucket(
+            bucket.at,
+            elapsedRef.current,
+          );
+          if (bucket.count && bucketSecond !== null)
             finalSamplesRef.current.push({
-              second: Math.floor(elapsedRef.current),
+              second: bucketSecond,
               rms: bucket.sum / bucket.count,
               peak: bucket.peak,
             });
-          await appendSamples(id, finalSamplesRef.current);
+          const finalDuration = writeFailedRef.current
+            ? Math.min(Math.floor(elapsedRef.current), savedDurationRef.current)
+            : Math.floor(elapsedRef.current);
+          const persistedSamples = finalSamplesRef.current.filter(
+            (sample) => sample.second < finalDuration,
+          );
+          const persistedEvents = snoreEventsRef.current
+            .filter((event) => event.startSecond < finalDuration)
+            .map((event) => ({
+              ...event,
+              endSecond: Math.min(event.endSecond, finalDuration),
+            }));
+          if (writeFailedRef.current)
+            snoreAnalysisStatusRef.current = "incomplete";
+          await appendSamples(id, persistedSamples);
           const finalRecord: Recording = {
             ...meta,
             endedAt: Date.now(),
-            duration: Math.floor(elapsedRef.current),
+            duration: finalDuration,
             size: savedBytesRef.current,
-            status: "ready",
-            samples: finalSamplesRef.current,
-            snoreEvents: snoreEventsRef.current,
+            status: writeFailedRef.current ? "interrupted" : "ready",
+            samples: persistedSamples,
+            snoreEvents: persistedEvents,
+            respiratoryAcousticEvents: respiratoryAcousticEventsRef.current
+              .filter((event) => event.startSecond < finalDuration)
+              .map((event) => ({
+                ...event,
+                endSecond: Math.min(event.endSecond, finalDuration),
+              })),
+            snoreReviewCandidates: snoreReviewCandidatesRef.current
+              .filter((item) => item.startSecond < finalDuration)
+              .map((item) => ({
+                ...item,
+                endSecond: Math.min(item.endSecond, finalDuration),
+              })),
             snoreAnalysisStatus: snoreAnalysisStatusRef.current,
             snoreAnalysisCoverage: snoreAnalysisCoverageRef.current,
           };
@@ -731,14 +1227,26 @@ export default function Home() {
                 : "success",
           });
         } catch {
+          const fallbackDuration = writeFailedRef.current
+            ? Math.min(Math.floor(elapsedRef.current), savedDurationRef.current)
+            : Math.floor(elapsedRef.current);
+          const fallbackSamples = finalSamplesRef.current.filter(
+            (sample) => sample.second < fallbackDuration,
+          );
+          const fallbackEvents = snoreEventsRef.current
+            .filter((event) => event.startSecond < fallbackDuration)
+            .map((event) => ({
+              ...event,
+              endSecond: Math.min(event.endSecond, fallbackDuration),
+            }));
           await finishRecording({
             ...meta,
             endedAt: Date.now(),
-            duration: Math.floor(elapsedRef.current),
+            duration: fallbackDuration,
             size: savedBytesRef.current,
             status: "interrupted",
-            samples: finalSamplesRef.current,
-            snoreEvents: snoreEventsRef.current,
+            samples: fallbackSamples,
+            snoreEvents: fallbackEvents,
             snoreAnalysisStatus: "incomplete",
             snoreAnalysisCoverage: snoreAnalysisCoverageRef.current,
           }).catch(() => undefined);
@@ -748,7 +1256,9 @@ export default function Home() {
             tone: "error",
           });
         }
+        activeRecordingIdRef.current = null;
         setMode("idle");
+        pausedRef.current = false;
         setPaused(false);
         setLevel(0);
         setAudioMeterAvailable(false);
@@ -841,6 +1351,44 @@ export default function Home() {
                 () => undefined,
               );
             },
+            settings.snoreThreshold,
+            {
+              onReviewCandidate: (candidate) => {
+                const candidates = snoreReviewCandidatesRef.current;
+                const spaced = candidates.filter(
+                  (item) =>
+                    Math.abs(item.startSecond - candidate.startSecond) >= 5,
+                );
+                spaced.push(candidate);
+                spaced.sort(
+                  (a, b) =>
+                    Math.abs(a.score - 0.625) - Math.abs(b.score - 0.625),
+                );
+                snoreReviewCandidatesRef.current = spaced
+                  .slice(0, 5)
+                  .sort((a, b) => a.startSecond - b.startSecond);
+              },
+              onRespiratoryPattern: (event) => {
+                const existing = respiratoryAcousticEventsRef.current.findIndex(
+                  (item) => item.id === event.id,
+                );
+                if (existing < 0)
+                  respiratoryAcousticEventsRef.current.push(event);
+                else respiratoryAcousticEventsRef.current[existing] = event;
+                respiratoryAcousticEventsRef.current.sort(
+                  (a, b) => a.startSecond - b.startSecond,
+                );
+                writeChainRef.current = writeChainRef.current
+                  .then(() => saveRespiratoryAcousticEvent(id, event))
+                  .catch(() => {
+                    snoreAnalysisStatusRef.current = "incomplete";
+                    setNotice({
+                      text: "Не удалось сохранить некоторые акустические паттерны; анализ может быть неполным.",
+                      tone: "warning",
+                    });
+                  });
+              },
+            },
           );
           snoreAnalysisStatusRef.current = "ready";
           meta.snoreAnalysisStatus = "ready";
@@ -867,19 +1415,36 @@ export default function Home() {
           () => undefined,
         );
       }
-      startAtRef.current = Date.now();
+      if (
+        audioTrackEnded ||
+        !hasLiveAudioTrack(
+          stream.getAudioTracks().map((track) => track.readyState),
+        )
+      )
+        throw new DOMException(
+          "Микрофон отключился во время подготовки.",
+          "NotReadableError",
+        );
+      startAtRef.current = performance.now();
       recorder.start(10_000);
       setMode("recording");
+      if (usedDefaultMicrophone)
+        setNotice({
+          text: "Выбранный микрофон недоступен. Запись продолжится через микрофон по умолчанию.",
+          tone: "warning",
+        });
       setElapsed(0);
+      pausedRef.current = false;
       setPaused(false);
-      await ensureWakeLock();
-      void requestPersistentStorage()
-        .then(setPersistent)
-        .catch(() => undefined);
+      void ensureWakeLock();
+      if (!isTauri())
+        void requestPersistentStorage()
+          .then(setPersistent)
+          .catch(() => undefined);
       void refreshDevices().catch(() => undefined);
       if (!analyser) {
         samplerRef.current = () => undefined;
-        return;
+        return true;
       }
       const values = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
@@ -902,18 +1467,21 @@ export default function Home() {
           lastMeterAtRef.current = meterNow;
         }
         const activeSeconds =
-          elapsedRef.current + (Date.now() - startAtRef.current) / 1000;
+          elapsedRef.current +
+          elapsedSegmentSeconds(startAtRef.current, performance.now());
         const bucket = sampleBucketRef.current;
+        bucket.at = signalBucketStart(bucket.at, bucket.count, activeSeconds);
         bucket.sum += rms;
         bucket.count += 1;
         bucket.peak = Math.max(bucket.peak, Math.sqrt(peak));
-        if (!bucket.at) bucket.at = Math.floor(activeSeconds / 10) * 10;
         if (activeSeconds - bucket.at >= 10) {
-          finalSamplesRef.current.push({
-            second: Math.floor(activeSeconds),
-            rms: bucket.sum / Math.max(1, bucket.count),
-            peak: bucket.peak,
-          });
+          const bucketSecond = sampleSecondForBucket(bucket.at, activeSeconds);
+          if (bucketSecond !== null)
+            finalSamplesRef.current.push({
+              second: bucketSecond,
+              rms: bucket.sum / Math.max(1, bucket.count),
+              peak: bucket.peak,
+            });
           sampleBucketRef.current = {
             at: Math.floor(activeSeconds / 10) * 10,
             sum: 0,
@@ -933,6 +1501,7 @@ export default function Home() {
       };
       samplerRef.current = tick;
       tick();
+      return true;
     } catch (error) {
       keepMotionSensorRef.current = false;
       acousticMotionRef.current?.stop();
@@ -951,15 +1520,15 @@ export default function Home() {
           endedAt: Date.now(),
           duration: Math.floor(elapsedRef.current),
           snoreEvents: snoreEventsRef.current,
+          respiratoryAcousticEvents: respiratoryAcousticEventsRef.current,
+          snoreReviewCandidates: snoreReviewCandidatesRef.current,
           snoreAnalysisStatus: "incomplete",
         })
           .then(refresh)
           .catch(() => undefined);
+      activeRecordingIdRef.current = null;
       setMode("idle");
-      if (sleepLockRef.current) {
-        sleepLockRef.current = false;
-        void invoke("allow_system_sleep").catch(() => undefined);
-      }
+      void sleepAssertionLock.setWanted(false).catch(() => undefined);
       const errorName = error instanceof DOMException ? error.name : "";
       const messages: Record<string, string> = {
         NotAllowedError: isEmbeddedPreview
@@ -980,27 +1549,43 @@ export default function Home() {
             : "Не удалось начать запись. Проверьте микрофон."),
         tone: "error",
       });
+      return false;
     }
   };
 
+  const startRecording = (): Promise<boolean> =>
+    startRecordingGateRef.current(startRecordingImpl);
+
   const releaseAwake = useCallback(() => {
+    wakeLockRequestVersionRef.current += 1;
     if (wakeLockRef.current) {
       void wakeLockRef.current.release().catch(() => undefined);
       wakeLockRef.current = null;
     }
-    if (sleepLockRef.current) {
-      sleepLockRef.current = false;
-      void invoke("allow_system_sleep").catch(() => undefined);
-    }
-  }, []);
+    void sleepAssertionLock.setWanted(false).catch(() => undefined);
+  }, [sleepAssertionLock]);
+
+  const releaseAwakeRef = useRef(releaseAwake);
+  useEffect(() => {
+    releaseAwakeRef.current = releaseAwake;
+  }, [releaseAwake]);
+
+  useEffect(() => {
+    if (settingsLoaded && !settings.keepAwake) releaseAwake();
+  }, [releaseAwake, settings.keepAwake, settingsLoaded]);
 
   const stopRecording = useCallback(() => {
     const recorder = recorderRef.current;
     if (!recorder || recorder.state === "inactive") return;
-    if (!paused)
-      elapsedRef.current += Math.max(0, Date.now() - startAtRef.current) / 1000;
+    elapsedRef.current = elapsedAtStop(
+      elapsedRef.current,
+      startAtRef.current,
+      performance.now(),
+      pausedRef.current,
+    );
     setElapsed(elapsedRef.current);
     setMode("saving");
+    pausedRef.current = false;
     setPaused(false);
     setLevel(0);
     cancelAnimationFrame(rafRef.current);
@@ -1012,8 +1597,8 @@ export default function Home() {
     recorder.stop();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     void audioContextRef.current?.close().catch(() => undefined);
-    releaseAwake();
-  }, [paused, releaseAwake]);
+    releaseAwakeRef.current();
+  }, []);
   useEffect(() => {
     stopRecordingRef.current = stopRecording;
   }, [stopRecording]);
@@ -1022,8 +1607,12 @@ export default function Home() {
     const recorder = recorderRef.current;
     if (!recorder) return;
     if (!paused && recorder.state === "recording") {
-      elapsedRef.current += (Date.now() - startAtRef.current) / 1000;
+      elapsedRef.current += elapsedSegmentSeconds(
+        startAtRef.current,
+        performance.now(),
+      );
       recorder.pause();
+      pausedRef.current = true;
       setPaused(true);
       setElapsed(elapsedRef.current);
       setLevel(0);
@@ -1031,8 +1620,9 @@ export default function Home() {
       void audioContextRef.current?.suspend().catch(() => undefined);
       releaseAwake();
     } else if (paused && recorder.state === "paused") {
-      startAtRef.current = Date.now();
+      startAtRef.current = performance.now();
       recorder.resume();
+      pausedRef.current = false;
       setPaused(false);
       void ensureWakeLock();
       void audioContextRef.current?.resume().catch(() => undefined);
@@ -1044,8 +1634,8 @@ export default function Home() {
   useEffect(() => {
     if (mode !== "recording" || paused) return;
     const timer = window.setInterval(() => {
-      const now = Date.now();
-      elapsedRef.current += Math.max(0, now - startAtRef.current) / 1000;
+      const now = performance.now();
+      elapsedRef.current += elapsedSegmentSeconds(startAtRef.current, now);
       startAtRef.current = now;
       setElapsed(elapsedRef.current);
     }, 500);
@@ -1054,6 +1644,10 @@ export default function Home() {
 
   useEffect(
     () => () => {
+      if (settingsSaveTimerRef.current !== undefined)
+        window.clearTimeout(settingsSaveTimerRef.current);
+      refreshRequestRef.current += 1;
+      openNightRequestRef.current += 1;
       cancelAnimationFrame(rafRef.current);
       void snoreDetectorRef.current?.stop().catch(() => undefined);
       snoreDetectorRef.current = null;
@@ -1061,16 +1655,19 @@ export default function Home() {
       if (recorderRef.current && recorderRef.current.state !== "inactive")
         recorderRef.current.stop();
       void audioContextRef.current?.close().catch(() => undefined);
+      wakeLockRequestVersionRef.current += 1;
       if (wakeLockRef.current)
         void wakeLockRef.current.release().catch(() => undefined);
-      if (sleepLockRef.current && isTauri())
-        void invoke("allow_system_sleep").catch(() => undefined);
+      wakeLockRef.current = null;
+      void sleepAssertionLock.setWanted(false).catch(() => undefined);
       if (previousUrlRef.current) URL.revokeObjectURL(previousUrlRef.current);
     },
-    [],
+    [sleepAssertionLock],
   );
 
   const pauseAudioPlayback = () => {
+    openNightRequestRef.current += 1;
+    selectedNightRef.current = null;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.removeAttribute("src");
@@ -1084,18 +1681,86 @@ export default function Home() {
 
   const openNight = async (night: Recording) => {
     if (selectedNightRef.current) pauseAudioPlayback();
+    const requestId = ++openNightRequestRef.current;
+    selectedNightRef.current = night;
     setSelectedNight(night);
     try {
       const result = await exportRecording(night.id);
+      if (requestId !== openNightRequestRef.current) return;
       const url = URL.createObjectURL(result.blob);
       previousUrlRef.current = url;
       setPlayerUrl(url);
     } catch {
+      if (requestId !== openNightRequestRef.current) return;
       setNotice({
         text: "Аудиозапись не удалось открыть. Возможно, она была удалена из хранилища браузера.",
         tone: "error",
       });
     }
+  };
+
+  const saveBlob = async (
+    blob: Blob,
+    fileName: string,
+    nativeSuccessText: string,
+    browserSuccessText: string,
+  ) => {
+    if (macNativeServices) {
+      setNotice({
+        text: "Выберите папку для сохранения файла…",
+        tone: "info",
+      });
+      const sessionId = await invoke<string | null>("begin_export_file", {
+        defaultName: fileName,
+      });
+      if (!sessionId) {
+        setNotice({ text: "Сохранение отменено.", tone: "info" });
+        return false;
+      }
+      try {
+        const chunkSize = 256 * 1024;
+        let lastProgress = -10;
+        for (let offset = 0; offset < blob.size; offset += chunkSize) {
+          const data = new Uint8Array(
+            await blob.slice(offset, offset + chunkSize).arrayBuffer(),
+          );
+          await invoke("write_export_chunk", {
+            sessionId,
+            bytes: Array.from(data),
+          });
+          const progress = Math.floor(
+            ((offset + data.length) / Math.max(1, blob.size)) * 100,
+          );
+          if (progress >= lastProgress + 10 || progress === 100) {
+            lastProgress = progress;
+            setNotice({
+              text: `Сохраняем файл… ${progress}%`,
+              tone: "info",
+            });
+          }
+        }
+        await invoke("finish_export_file", { sessionId });
+        setNotice({ text: nativeSuccessText, tone: "success" });
+        return true;
+      } catch (error) {
+        await invoke("cancel_export_file", { sessionId }).catch(
+          () => undefined,
+        );
+        throw error;
+      }
+    }
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    setNotice({ text: browserSuccessText, tone: "success" });
+    return true;
   };
 
   const downloadNight = async (night: Recording) => {
@@ -1108,101 +1773,144 @@ export default function Home() {
         });
         return;
       }
-      const ext = result.blob.type.includes("ogg")
-        ? "ogg"
-        : result.blob.type.includes("mp4")
-          ? "m4a"
-          : "webm";
-      const url = URL.createObjectURL(result.blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `xrapa-net-${new Date(night.startedAt).toISOString().slice(0, 10)}.${ext}`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      const fileName = recordingAudioFileName(night, result.blob.type);
+      await saveBlob(
+        result.blob,
+        fileName,
+        "Аудиофайл сохранён в выбранную папку.",
+        "Скачивание аудиофайла начато; папку сохранения определяет браузер.",
+      );
+    } catch (error) {
       setNotice({
-        text: "Аудиофайл скачан в папку загрузок.",
-        tone: "success",
+        text:
+          error instanceof Error
+            ? `Не получилось скачать запись: ${error.message}`
+            : "Не получилось скачать запись.",
+        tone: "error",
       });
-    } catch {
-      setNotice({ text: "Не получилось скачать запись.", tone: "error" });
     }
   };
 
-  const exportJournalBackup = () => {
-    const backup = {
-      format: "xrapa.net-local-backup",
-      version: 2,
-      exportedAt: new Date().toISOString(),
-      profile: settings.profile,
-      alarm: settings.alarm,
-      recordings: recordings.map((recording) => ({
-        recording,
-        journal: journals[recording.id] ?? null,
-      })),
-      audioFiles:
-        "Audio files are separate; download them individually from the night history.",
-    };
-    const blob = new Blob([JSON.stringify(backup, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `xrapa-net-diary-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    setNotice({
-      text: "Файл профиля и дневника скачан. Он может содержать личные и медицинские сведения; храните его безопасно. Аудиозаписи скачиваются отдельно из истории ночей.",
-      tone: "success",
-    });
+  const exportJournalBackup = async () => {
+    try {
+      const snapshot = await getLocalBackupSnapshot();
+      const backup = {
+        format: "xrapa.net-local-backup",
+        version: 2,
+        exportedAt: new Date().toISOString(),
+        profile: snapshot.settings.profile,
+        alarm: snapshot.settings.alarm,
+        recordings: snapshot.recordings,
+        audioFiles:
+          "Audio files are separate; download them individually from the night history.",
+      };
+      const blob = new Blob([JSON.stringify(backup, null, 2)], {
+        type: "application/json",
+      });
+      const fileName = journalBackupFileName();
+      await saveBlob(
+        blob,
+        fileName,
+        "Резервная копия сохранена. Она может содержать личные и медицинские сведения — храните её безопасно.",
+        "Скачивание резервной копии начато. Файл может содержать личные и медицинские сведения — храните его безопасно.",
+      );
+    } catch (error) {
+      setNotice({
+        text:
+          error instanceof Error
+            ? `Не удалось сохранить резервную копию: ${error.message}`
+            : "Не удалось сохранить резервную копию.",
+        tone: "error",
+      });
+    }
   };
 
-  const exportNightReport = () => {
+  const exportNightReport = async () => {
     if (!filteredRecordings.length) return;
     const csv = buildNightReportCsv(filteredRecordings, journals);
-    const url = URL.createObjectURL(
-      new Blob([csv], { type: "text/csv;charset=utf-8" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `xrapa-net-night-report-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    setNotice({
-      text: `CSV-отчёт скачан (${filteredRecordings.length} записей). В нём нет аудио и текста личных заметок.`,
-      tone: "success",
-    });
+    const fileName = nightReportFileName();
+    try {
+      await saveBlob(
+        new Blob([csv], { type: "text/csv;charset=utf-8" }),
+        fileName,
+        `CSV-отчёт сохранён (${filteredRecordings.length} записей). В нём нет аудио и текста личных заметок.`,
+        `Скачивание CSV-отчёта начато (${filteredRecordings.length} записей). В нём нет аудио и текста личных заметок.`,
+      );
+    } catch (error) {
+      setNotice({
+        text:
+          error instanceof Error
+            ? `Не удалось сохранить CSV-отчёт: ${error.message}`
+            : "Не удалось сохранить CSV-отчёт.",
+        tone: "error",
+      });
+    }
   };
 
   const deleteNight = async (night: Recording) => {
+    if (
+      night.status === "recording" ||
+      activeRecordingIdRef.current === night.id
+    ) {
+      setNotice({
+        text: "Сначала завершите активную запись. Удаление незавершённой записи отключено, чтобы не потерять её аудио.",
+        tone: "warning",
+      });
+      return;
+    }
     if (
       !window.confirm(
         `Безвозвратно удалить запись за ${dateLong(night.startedAt)} и заметку к ней?`,
       )
     )
       return;
-    await removeRecording(night.id);
-    await refresh();
-    if (selectedNight?.id === night.id) pauseAudioPlayback();
-    setNotice({
-      text: "Запись и заметка удалены с этого устройства.",
-      tone: "success",
-    });
+    try {
+      await removeRecording(night.id);
+      await refresh();
+      if (selectedNight?.id === night.id) pauseAudioPlayback();
+      setNotice({
+        text: "Запись и заметка удалены с этого устройства.",
+        tone: "success",
+      });
+    } catch (error) {
+      setNotice({
+        text:
+          error instanceof Error
+            ? `Не удалось удалить запись: ${error.message}`
+            : "Не удалось удалить запись. Попробуйте ещё раз.",
+        tone: "error",
+      });
+    }
   };
 
   const saveNightJournal = async (journal: NightJournal) => {
-    await saveJournal({ ...journal, updatedAt: Date.now() });
-    await refresh();
-    setJournalNight(null);
-    setNotice({
-      text: "Заметка сохранена только на этом устройстве.",
-      tone: "success",
-    });
+    try {
+      await saveJournal(
+        { ...journal, updatedAt: Math.max(Date.now(), journal.updatedAt + 1) },
+        journal.updatedAt,
+      );
+      await refresh();
+      setJournalNight(null);
+      setNotice({
+        text: "Заметка сохранена только на этом устройстве.",
+        tone: "success",
+      });
+    } catch (error) {
+      setNotice({
+        text:
+          error instanceof Error
+            ? `Не удалось сохранить заметку: ${error.message}`
+            : "Не удалось сохранить заметку. Попробуйте ещё раз.",
+        tone: "error",
+      });
+      throw error;
+    }
   };
 
-  const storagePercent = storage.quota
-    ? Math.min(100, (storage.used / storage.quota) * 100)
-    : 0;
+  const storagePercent =
+    storage.quota !== null && storage.used !== null
+      ? Math.min(100, (storage.used / storage.quota) * 100)
+      : 0;
   const todayLabel = new Intl.DateTimeFormat("ru-RU", {
     weekday: "long",
     day: "numeric",
@@ -1217,6 +1925,7 @@ export default function Home() {
         onClick={(event) => {
           event.preventDefault();
           setPage("overview");
+          closeMobileMenu();
         }}
       >
         <span className="brand-mark">
@@ -1234,7 +1943,11 @@ export default function Home() {
           <ChevronDown size={13} />
         </span>
       </div>
-      <nav className="side-nav" aria-label="Основная навигация">
+      <nav
+        id="primary-navigation"
+        className="side-nav"
+        aria-label="Основная навигация"
+      >
         {navItems.map((item, index) => {
           const previous = navItems[index - 1];
           const Icon = item.icon;
@@ -1245,9 +1958,10 @@ export default function Home() {
               )}
               <button
                 className={`nav-link ${page === item.id ? "active" : ""} ${item.id === "record" ? "record-nav" : ""}`}
+                aria-current={page === item.id ? "page" : undefined}
                 onClick={() => {
                   setPage(item.id);
-                  setMobileMenu(false);
+                  closeMobileMenu();
                 }}
               >
                 <Icon size={17} strokeWidth={1.8} />
@@ -1273,7 +1987,13 @@ export default function Home() {
             <p>Аудио хранится локально. Без аккаунта и облака.</p>
           </div>
         </div>
-        <button className="profile-row" onClick={() => setPage("settings")}>
+        <button
+          className="profile-row"
+          onClick={() => {
+            setPage("settings");
+            closeMobileMenu();
+          }}
+        >
           <div className="avatar">Я</div>
           <span>
             <b>Личный профиль</b>
@@ -1312,15 +2032,13 @@ export default function Home() {
         </div>
       </div>
       <div className="record-main">
-        <div
-          className={`record-visual ${mode === "recording" ? "active" : ""}`}
-        >
-          <div className="visual-orbit orbit-one" />
-          <div className="visual-orbit orbit-two" />
-          <div className="visual-core">
-            <Moon size={34} fill="currentColor" strokeWidth={1.4} />
-          </div>
-          {mode === "recording" && (
+        {mode === "recording" ? (
+          <div className="record-visual active">
+            <div className="visual-orbit orbit-one" />
+            <div className="visual-orbit orbit-two" />
+            <div className="visual-core">
+              <Moon size={34} fill="currentColor" strokeWidth={1.4} />
+            </div>
             <div
               className="sound-ripple"
               style={{
@@ -1328,8 +2046,42 @@ export default function Home() {
                 opacity: 0.25 + level * 0.65,
               }}
             />
-          )}
-        </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="record-visual record-moon-cta"
+            aria-label={
+              mode === "saving"
+                ? "Сохраняем запись"
+                : mode === "preparing"
+                  ? "Подготовка…"
+                  : settingsLoaded
+                    ? "Начать запись"
+                    : "Загружаем настройки…"
+            }
+            onClick={() => {
+              setAlarmStartIntent(true);
+              setShowAlarmPanel(true);
+            }}
+            disabled={
+              !settingsLoaded || mode === "saving" || mode === "preparing"
+            }
+          >
+            <span className="visual-orbit orbit-one" />
+            <span className="visual-orbit orbit-two" />
+            <span className="visual-core">
+              <Moon size={34} fill="currentColor" strokeWidth={1.4} />
+            </span>
+            <span className="record-moon-prompt" aria-hidden="true">
+              {mode === "saving" || mode === "preparing"
+                ? "Подождите…"
+                : settingsLoaded
+                  ? "Начать запись"
+                  : "Загружаем…"}
+            </span>
+          </button>
+        )}
         <div className="record-state">
           {mode === "saving"
             ? "Бережно сохраняем фрагменты"
@@ -1372,7 +2124,7 @@ export default function Home() {
           </>
         )}
         <div className="record-buttons">
-          {mode === "recording" ? (
+          {mode === "recording" && (
             <>
               <button className="button-pause" onClick={togglePause}>
                 {paused ? (
@@ -1386,23 +2138,6 @@ export default function Home() {
                 <Square size={14} fill="currentColor" /> Завершить ночь
               </button>
             </>
-          ) : (
-            <button
-              className="button-primary"
-              onClick={() => {
-                setAlarmStartIntent(true);
-                setShowAlarmPanel(true);
-              }}
-              disabled={mode === "saving" || mode === "preparing"}
-            >
-              <AudioLines size={18} />
-              {mode === "saving"
-                ? "Сохраняем…"
-                : mode === "preparing"
-                  ? "Подготовка…"
-                  : "Начать запись"}
-              <span>↗</span>
-            </button>
           )}
         </div>
         <button
@@ -1483,18 +2218,22 @@ export default function Home() {
             </span>
             <span className="overview-alarm-copy">
               <b>
-                {settings.alarm.enabled
-                  ? `Подъём в ${settings.alarm.time}`
-                  : firstEnabledExtraAlarm
-                    ? `${firstEnabledExtraAlarm.label}: ${firstEnabledExtraAlarm.time}`
-                    : "Настроить будильник"}
+                {enabledAlarmSchedules.length > 1
+                  ? `Расписания: ${enabledAlarmSchedules.map((schedule) => schedule.time).join(" · ")}`
+                  : settings.alarm.enabled
+                    ? `Подъём в ${settings.alarm.time}`
+                    : firstEnabledExtraAlarm
+                      ? `${firstEnabledExtraAlarm.label}: ${firstEnabledExtraAlarm.time}`
+                      : "Настроить будильник"}
               </b>
               <small>
-                {settings.alarm.enabled
-                  ? `Отбой в ${settings.alarm.bedtime || "23:00"} · дни повтора настроены`
-                  : firstEnabledExtraAlarm
-                    ? `Отбой в ${firstEnabledExtraAlarm.bedtime} · ${settings.alarm.extraSchedules?.filter((schedule) => schedule.enabled).length ?? 0} расписаний активно`
-                    : "Время, дни повтора, звук и режим засыпания"}
+                {enabledAlarmSchedules.length > 1
+                  ? `${enabledAlarmSchedules.length} активных расписания · ближайший запуск зависит от выбранного дня`
+                  : settings.alarm.enabled
+                    ? `Отбой в ${settings.alarm.bedtime || "23:00"} · дни повтора настроены`
+                    : firstEnabledExtraAlarm
+                      ? `Отбой в ${firstEnabledExtraAlarm.bedtime} · расписание активно`
+                      : "Время, дни повтора, звук и режим засыпания"}
               </small>
             </span>
             <ChevronRight size={18} />
@@ -1680,9 +2419,41 @@ export default function Home() {
             </button>
           ))}
         </div>
+        <div className="journal-flag-group bedtime-devices">
+          <span className="journal-flag-group-title">
+            Средства и устройства этой ночью
+          </span>
+          <p className="device-use-hint">
+            Отметьте всё, что планируете использовать во время сна. Ничего не
+            выбрано — приложение запишет «без отмеченного устройства».
+          </p>
+          <div className="journal-flags">
+            {SLEEP_DEVICE_OPTIONS.map(({ id, label }) => {
+              const selected = eveningDevices.includes(id);
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`journal-flag ${selected ? "checked" : ""}`}
+                  aria-pressed={selected}
+                  onClick={() =>
+                    setEveningDevices((current) =>
+                      current.includes(id)
+                        ? current.filter((device) => device !== id)
+                        : [...current, id],
+                    )
+                  }
+                >
+                  {selected ? <Check size={14} /> : <Plus size={14} />}
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <p className="journal-privacy">
-          Это личные отметки, не медицинские рекомендации. Не меняйте
-          назначенные лекарства по подсказкам приложения.
+          Отметки нужны для личной аналитики, а не для выбора лечения. Не
+          начинайте и не прекращайте назначенное лечение по данным приложения.
         </p>
         <button
           className="outline-button"
@@ -1864,9 +2635,9 @@ export default function Home() {
           <div className="analysis-note">
             <Info size={15} />
             <span>
-              <b>Храп не распознаётся.</b> Приложение показывает только
-              длительность записи и акустический уровень микрофона. Эти данные
-              не подтверждают храп или апноэ.
+              Экспериментальная модель может отмечать звуки, похожие на храп, но
+              может ошибаться. Ни модельные метки, ни акустический уровень не
+              подтверждают храп или апноэ и не заменяют медицинскую оценку.
             </span>
           </div>
         </>
@@ -1922,6 +2693,24 @@ export default function Home() {
             </div>
             <WeekBars recordings={recordings} now={now} days={14} />
           </div>
+          <CandidateSoundTrend
+            recordings={recordings}
+            now={now}
+            rangeDays={trendRangeDays}
+            onRangeChange={setTrendRangeDays}
+            onOpenNight={(recordingId) => {
+              const night = recordings.find(
+                (recording) => recording.id === recordingId,
+              );
+              if (night) void openNight(night);
+            }}
+          />
+          <SleepDiaryAnalyticsPanel
+            recordings={recordings}
+            journals={journals}
+            now={now}
+            rangeDays={trendRangeDays}
+          />
           <div className="trend-card sound-trend">
             <div className="card-heading">
               <div>
@@ -1944,7 +2733,15 @@ export default function Home() {
           </div>
         </>
       ) : (
-        <EmptyNights onStart={() => setPage("record")} />
+        <>
+          <EmptyNights onStart={() => setPage("record")} />
+          <SleepDiaryAnalyticsPanel
+            recordings={recordings}
+            journals={journals}
+            now={now}
+            rangeDays={trendRangeDays}
+          />
+        </>
       )}
       <AppFooter persistent={persistent} />
     </>
@@ -2018,7 +2815,16 @@ export default function Home() {
         title="Настройки"
         subtitle="Управляйте микрофоном, хранением и своими данными."
       />
-      <div className="settings-layout">
+      {!settingsLoaded && (
+        <p className="settings-loading" role="status" aria-live="polite">
+          Загружаем сохранённые настройки с этого устройства…
+        </p>
+      )}
+      <div
+        className="settings-layout"
+        aria-busy={!settingsLoaded || settingsSaveState === "saving"}
+        inert={!settingsLoaded || settingsSaveState === "saving"}
+      >
         <div className="settings-main">
           <section className="settings-card profile-settings">
             <div className="settings-heading">
@@ -2042,10 +2848,13 @@ export default function Home() {
                 maxLength={80}
                 autoComplete="name"
                 onChange={(event) =>
-                  setSettings({
-                    ...settings,
-                    profile: { ...settings.profile, name: event.target.value },
-                  })
+                  updateSettingsDraft((current) => ({
+                    ...current,
+                    profile: {
+                      ...current.profile,
+                      name: event.target.value,
+                    },
+                  }))
                 }
               />
             </div>
@@ -2055,15 +2864,19 @@ export default function Home() {
                 <input
                   id="profile-birth"
                   type="date"
+                  max={localDateKey(now)}
+                  aria-invalid={
+                    !!settings.profile.birthDate && profileAge === null
+                  }
                   value={settings.profile.birthDate}
                   onChange={(event) =>
-                    setSettings({
-                      ...settings,
+                    updateSettingsDraft((current) => ({
+                      ...current,
                       profile: {
-                        ...settings.profile,
+                        ...current.profile,
                         birthDate: event.target.value,
                       },
-                    })
+                    }))
                   }
                 />
               </label>
@@ -2073,13 +2886,13 @@ export default function Home() {
                   id="profile-sex"
                   value={settings.profile.sex}
                   onChange={(event) =>
-                    setSettings({
-                      ...settings,
+                    updateSettingsDraft((current) => ({
+                      ...current,
                       profile: {
-                        ...settings.profile,
+                        ...current.profile,
                         sex: event.target.value as UserProfile["sex"],
                       },
-                    })
+                    }))
                   }
                 >
                   <option value="unspecified">Не указывать</option>
@@ -2095,18 +2908,24 @@ export default function Home() {
                   min="1"
                   max="500"
                   step="0.1"
+                  aria-invalid={
+                    settings.profile.weightKg !== null &&
+                    (!Number.isFinite(settings.profile.weightKg) ||
+                      settings.profile.weightKg < 1 ||
+                      settings.profile.weightKg > 500)
+                  }
                   placeholder="Например, 70"
                   value={settings.profile.weightKg ?? ""}
                   onChange={(event) =>
-                    setSettings({
-                      ...settings,
+                    updateSettingsDraft((current) => ({
+                      ...current,
                       profile: {
-                        ...settings.profile,
+                        ...current.profile,
                         weightKg: event.target.value
                           ? Number(event.target.value)
                           : null,
                       },
-                    })
+                    }))
                   }
                 />
               </label>
@@ -2118,18 +2937,24 @@ export default function Home() {
                   min="50"
                   max="250"
                   step="0.5"
+                  aria-invalid={
+                    settings.profile.heightCm !== null &&
+                    (!Number.isFinite(settings.profile.heightCm) ||
+                      settings.profile.heightCm < 50 ||
+                      settings.profile.heightCm > 250)
+                  }
                   placeholder="Например, 175"
                   value={settings.profile.heightCm ?? ""}
                   onChange={(event) =>
-                    setSettings({
-                      ...settings,
+                    updateSettingsDraft((current) => ({
+                      ...current,
                       profile: {
-                        ...settings.profile,
+                        ...current.profile,
                         heightCm: event.target.value
                           ? Number(event.target.value)
                           : null,
                       },
-                    })
+                    }))
                   }
                 />
               </label>
@@ -2145,16 +2970,22 @@ export default function Home() {
                 value={settings.profile.knownConditions}
                 placeholder="Только то, чем вы хотите поделиться для личной справки. Приложение не определяет заболевания и не подбирает лечение."
                 onChange={(event) =>
-                  setSettings({
-                    ...settings,
+                  updateSettingsDraft((current) => ({
+                    ...current,
                     profile: {
-                      ...settings.profile,
+                      ...current.profile,
                       knownConditions: event.target.value,
                     },
-                  })
+                  }))
                 }
               />
             </div>
+            {invalidSettingsProfile && (
+              <p className="feedback-status" role="alert">
+                Проверьте дату рождения и диапазоны веса (1–500 кг) и роста
+                (50–250 см).
+              </p>
+            )}
             <p className="profile-metric">
               {profileAge === null
                 ? "Для расчёта взрослого ИМТ укажите дату рождения. Расчёт не является диагнозом и не оценивает риск апноэ."
@@ -2166,7 +2997,9 @@ export default function Home() {
             </p>
             <button
               className={`button-primary small save-settings ${settingsSaveState === "saved" ? "is-saved" : ""}`}
-              disabled={settingsSaveState === "saving"}
+              disabled={
+                settingsSaveState === "saving" || invalidSettingsProfile
+              }
               onClick={() => void saveProfile(settings.profile)}
             >
               <Check size={15} />
@@ -2190,9 +3023,13 @@ export default function Home() {
               <div className="select-wrap">
                 <select
                   id="mic-choice"
+                  disabled={mode !== "idle" || microphoneTestActive}
                   value={settings.deviceId}
                   onChange={(event) =>
-                    setSettings({ ...settings, deviceId: event.target.value })
+                    updateSettingsDraft((current) => ({
+                      ...current,
+                      deviceId: event.target.value,
+                    }))
                   }
                 >
                   <option value="">Микрофон по умолчанию</option>
@@ -2208,6 +3045,10 @@ export default function Home() {
             <MicrophoneTest
               deviceId={settings.deviceId}
               disabled={mode !== "idle"}
+              onDevicesChange={() =>
+                void refreshDevices().catch(() => undefined)
+              }
+              onTestingChange={setMicrophoneTestActive}
               onNotice={setNotice}
             />
             <div className="settings-control quality-control">
@@ -2217,10 +3058,10 @@ export default function Home() {
                   id="bitrate"
                   value={settings.bitrate}
                   onChange={(event) =>
-                    setSettings({
-                      ...settings,
+                    updateSettingsDraft((current) => ({
+                      ...current,
                       bitrate: Number(event.target.value),
-                    })
+                    }))
                   }
                 >
                   <option value={16000}>Экономное · 16 кбит/с</option>
@@ -2235,6 +3076,33 @@ export default function Home() {
                 час. Реальный размер зависит от браузера и кодека.
               </small>
             </div>
+            <div className="settings-control quality-control">
+              <label htmlFor="snore-threshold">
+                Чувствительность детектора храпа
+              </label>
+              <input
+                id="snore-threshold"
+                type="range"
+                min="0.5"
+                max="0.95"
+                step="0.01"
+                value={settings.snoreThreshold}
+                aria-valuetext={settings.snoreThreshold.toFixed(2)}
+                onChange={(event) =>
+                  updateSettingsDraft((current) => ({
+                    ...current,
+                    snoreThreshold: Number(event.target.value),
+                  }))
+                }
+              />
+              <small>
+                Порог {settings.snoreThreshold.toFixed(2)}. Ниже —
+                чувствительнее, но возможны лишние отметки. Начальное значение
+                0.84; при настройке по умолчанию применяется калиброванный порог
+                из файла модели.
+              </small>
+            </div>
+            <PersonalizationSettings />
             <button
               className={`button-primary small save-settings ${settingsSaveState === "saved" ? "is-saved" : ""}`}
               disabled={settingsSaveState === "saving"}
@@ -2270,14 +3138,17 @@ export default function Home() {
             <ToggleRow
               title="Не давать устройству уснуть"
               detail={
-                isTauri()
+                macNativeServices
                   ? "Приложение Mac предотвращает системный сон"
-                  : "Браузер использует Screen Wake Lock, если он доступен"
+                  : "Используется Screen Wake Lock, если он доступен в этой среде"
               }
               checked={settings.keepAwake}
-              onChange={(value) =>
-                void persistSettings({ ...settings, keepAwake: value })
-              }
+              onChange={(value) => {
+                const next = { ...settingsRef.current, keepAwake: value };
+                settingsRef.current = next;
+                setSettings(next);
+                void persistSettings(next);
+              }}
             />
           </section>
           <section className="settings-card storage-settings">
@@ -2292,11 +3163,13 @@ export default function Home() {
             </div>
             <div className="storage-meter">
               <div>
-                <b>{audioSize(storage.used)}</b>
+                <b>{storage.used === null ? "—" : audioSize(storage.used)}</b>
                 <span>
-                  {storage.quota
+                  {storage.quota !== null
                     ? `из ${audioSize(storage.quota)}`
-                    : "использовано браузером"}
+                    : storage.used === null
+                      ? "оценка хранилища недоступна"
+                      : "использовано браузером"}
                 </span>
               </div>
               <i>
@@ -2317,11 +3190,8 @@ export default function Home() {
               onClick={async () => {
                 setPersistentRequesting(true);
                 try {
-                  if (isTauri()) {
-                    setNotice({
-                      text: "Записи хранятся в локальном профиле приложения Mac, но само приложение их не шифрует. Для защиты включите FileVault в настройках macOS и храните резервную копию отдельно.",
-                      tone: "info",
-                    });
+                  if (macNativeServices) {
+                    setShowMacSecurityHelp(true);
                     return;
                   }
                   const value = await requestPersistentStorage();
@@ -2347,7 +3217,7 @@ export default function Home() {
                 ? "Проверяем…"
                 : persistent === true
                   ? "Постоянное хранение включено"
-                  : isTauri()
+                  : macNativeServices
                     ? "Как защитить данные на Mac"
                     : "Защитить локальные данные"}
             </button>
@@ -2365,24 +3235,46 @@ export default function Home() {
             <div className="data-actions">
               <button
                 className="outline-button"
-                onClick={() => setPage("nights")}
+                onClick={() => {
+                  setPage("nights");
+                  setNotice({
+                    text: "Выберите ночь, откройте запись и нажмите «Скачать аудио», чтобы выбрать папку сохранения.",
+                    tone: "info",
+                  });
+                }}
               >
-                <Download size={14} /> Скачать аудиозапись
+                <Download size={14} /> Выбрать аудиозапись для скачивания
               </button>
               <button className="outline-button" onClick={exportJournalBackup}>
                 <FileText size={14} /> Скачать дневник (.json)
               </button>
               <button
                 className="danger-button"
-                disabled={mode !== "idle"}
+                disabled={
+                  !settingsLoaded ||
+                  mode !== "idle" ||
+                  recordings.some(
+                    (recording) => recording.status === "recording",
+                  )
+                }
                 title={
-                  mode !== "idle"
-                    ? "Сначала завершите текущую запись"
-                    : undefined
+                  !settingsLoaded
+                    ? "Дождитесь загрузки локальных данных"
+                    : mode !== "idle"
+                      ? "Сначала завершите текущую запись"
+                      : recordings.some(
+                            (recording) => recording.status === "recording",
+                          )
+                        ? "Завершите запись, которая выполняется в другой вкладке"
+                        : undefined
                 }
                 onClick={async () => {
                   if (
+                    !settingsLoaded ||
                     mode !== "idle" ||
+                    recordings.some(
+                      (recording) => recording.status === "recording",
+                    ) ||
                     !window.confirm(
                       "Удалить все аудиозаписи, дневник и настройки микрофона с этого устройства без возможности восстановления? Сначала скачайте нужные данные.",
                     )
@@ -2391,20 +3283,27 @@ export default function Home() {
                   try {
                     pauseAudioPlayback();
                     await clearAllData();
+                    await resetPersonalExamples();
+                    settingsRef.current = DEFAULT_SETTINGS;
+                    persistedSettingsRef.current = DEFAULT_SETTINGS;
                     setSettings(DEFAULT_SETTINGS);
                     setSetupRequired(true);
                     setPage("overview");
                     setHistorySearch("");
                     setHistoryRange("all");
                     setHistoryStatus("all");
+                    // eslint-disable-next-line react-hooks/refs -- refresh runs only after this click.
                     await refresh();
                     setNotice({
                       text: "Все записи, заметки и настройки удалены с этого устройства.",
                       tone: "success",
                     });
-                  } catch {
+                  } catch (error) {
                     setNotice({
-                      text: "Не удалось полностью очистить хранилище. Попробуйте ещё раз.",
+                      text:
+                        error instanceof Error
+                          ? error.message
+                          : "Не удалось полностью очистить хранилище. Попробуйте ещё раз.",
                       tone: "error",
                     });
                   }
@@ -2447,6 +3346,87 @@ export default function Home() {
           </div>
         </aside>
       </div>
+      {showMacSecurityHelp && (
+        <div
+          className="mac-security-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget)
+              setShowMacSecurityHelp(false);
+          }}
+        >
+          <section
+            ref={macSecurityDialogRef}
+            className="mac-security-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mac-security-title"
+          >
+            <button
+              className="mac-security-close"
+              aria-label="Закрыть инструкцию по защите данных"
+              onClick={() => setShowMacSecurityHelp(false)}
+            >
+              <X size={18} />
+            </button>
+            <span className="modal-kicker">ЗАЩИТА ДАННЫХ НА MAC</span>
+            <h2 id="mac-security-title">Включите FileVault</h2>
+            <p>
+              Приложение хранит записи локально и не шифрует их отдельно.
+              FileVault шифрует диск Mac, когда компьютер выключен или
+              заблокирован.
+            </p>
+            <ol>
+              <li>
+                Включите FileVault в «Системные настройки → Конфиденциальность и
+                безопасность → FileVault».
+              </li>
+              <li>
+                Сохраните ключ восстановления отдельно от Mac. Без пароля и
+                ключа восстановить доступ к диску может быть невозможно.
+              </li>
+              <li>
+                Экспортированные файлы и резервные копии храните в защищённом
+                месте; FileVault сам по себе не защищает копию после переноса на
+                другой диск.
+              </li>
+            </ol>
+            {securitySettingsError && (
+              <p className="mac-security-error" role="alert">
+                {securitySettingsError}
+              </p>
+            )}
+            <div className="mac-security-actions">
+              <button
+                className="button-primary small"
+                onClick={async () => {
+                  setSecuritySettingsError("");
+                  try {
+                    await invoke("open_filevault_settings");
+                    setShowMacSecurityHelp(false);
+                    setNotice({
+                      text: "Открыли панель FileVault. Следуйте инструкциям macOS и сохраните способ восстановления.",
+                      tone: "info",
+                    });
+                  } catch {
+                    setSecuritySettingsError(
+                      "Не удалось открыть панель автоматически. Откройте  → Системные настройки → Конфиденциальность и безопасность → FileVault.",
+                    );
+                  }
+                }}
+              >
+                <ShieldCheck size={15} /> Открыть FileVault
+              </button>
+              <button
+                className="outline-button"
+                onClick={() => setShowMacSecurityHelp(false)}
+              >
+                Понятно
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </>
   );
 
@@ -2460,15 +3440,25 @@ export default function Home() {
   };
   return (
     <main className="app-shell" id="home">
-      <aside className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}>
+      <aside
+        ref={mobileSidebarRef}
+        tabIndex={-1}
+        className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}
+        aria-label="Боковая панель"
+      >
         {renderSidebar()}
       </aside>
       <div className="main-area">
         <header className="topbar">
           <button
+            ref={mobileMenuButtonRef}
             className="mobile-menu"
-            onClick={() => setMobileMenu(!mobileMenu)}
-            aria-label="Открыть меню"
+            onClick={() =>
+              mobileMenu ? closeMobileMenu() : setMobileMenu(true)
+            }
+            aria-label={mobileMenu ? "Закрыть меню" : "Открыть меню"}
+            aria-expanded={mobileMenu}
+            aria-controls="primary-navigation"
           >
             <Menu size={19} />
           </button>
@@ -2485,13 +3475,8 @@ export default function Home() {
             </span>
             <button
               className="icon-button"
-              aria-label="О справке"
-              onClick={() =>
-                setNotice({
-                  text: "ХрапаНет записывает звук и запускает экспериментальный локальный детектор похожих на храп событий. Он может ошибаться, не определяет апноэ и не заменяет консультацию врача.",
-                  tone: "info",
-                })
-              }
+              aria-label="Справка и обратная связь"
+              onClick={() => setShowFeedback(true)}
             >
               <CircleHelp size={17} />
             </button>
@@ -2526,9 +3511,9 @@ export default function Home() {
           {page === "settings" && renderSettings()}
           {settingsLoaded && (
             <AlarmPanel
-              key={JSON.stringify(settings.alarm)}
               settings={settings.alarm}
               recordingActive={mode === "recording" && !paused}
+              recordingInProgress={mode === "recording"}
               currentLevel={level}
               audioMeterAvailable={audioMeterAvailable}
               motionSensorStatus={motionSensorStatus}
@@ -2547,6 +3532,7 @@ export default function Home() {
               onAlarmStart={() => {
                 if (mode === "recording") void stopRecording();
               }}
+              onRinging={() => setShowAlarmPanel(true)}
               onSave={(alarm) => persistSettings({ ...settings, alarm })}
             />
           )}
@@ -2556,6 +3542,8 @@ export default function Home() {
       {setupRequired && (
         <ProfileSetupDialog
           initial={settings.profile}
+          today={localDateKey(now)}
+          ready={settingsLoaded}
           onSave={saveProfile}
           onSkip={skipProfileSetup}
         />
@@ -2570,12 +3558,16 @@ export default function Home() {
         <button
           aria-label="Закрыть меню"
           className="mobile-backdrop"
-          onClick={() => setMobileMenu(false)}
+          onClick={closeMobileMenu}
         />
+      )}
+      {showFeedback && (
+        <FeedbackDialog onClose={() => setShowFeedback(false)} />
       )}
       {selectedNight && (
         <NightDetail
           night={selectedNight}
+          journal={journals[selectedNight.id]}
           url={playerUrl}
           audioRef={audioRef}
           onClose={pauseAudioPlayback}
@@ -2583,6 +3575,61 @@ export default function Home() {
           onJournal={() => {
             setJournalNight(selectedNight);
             pauseAudioPlayback();
+          }}
+          onImportBiometrics={async (json) => {
+            const currentNight = selectedNightRef.current;
+            if (!currentNight)
+              throw new Error("Ночная запись больше не открыта.");
+            const imported = importBiometricsIntoSession(currentNight, json);
+            const samples = imported.biometrics ?? [];
+            if (!samples.length)
+              throw new Error(
+                "В файле нет измерений, попадающих по времени в эту ночную запись.",
+              );
+            await saveRecordingBiometrics(currentNight.id, samples);
+            const updated = await getRecording(currentNight.id);
+            if (updated && selectedNightRef.current?.id === currentNight.id)
+              setSelectedNight(updated);
+            await refresh();
+            return samples.length;
+          }}
+          onClearBiometrics={async () => {
+            const currentNight = selectedNightRef.current;
+            if (!currentNight)
+              throw new Error("Ночная запись больше не открыта.");
+            await saveRecordingBiometrics(currentNight.id, []);
+            const updated = await getRecording(currentNight.id);
+            if (updated && selectedNightRef.current?.id === currentNight.id)
+              setSelectedNight(updated);
+            await refresh();
+          }}
+          onSaveReview={async (event, review, note) => {
+            const recordingId = selectedNight.id;
+            await saveSnoreEventReview(recordingId, event.id, review, note, {
+              userReview: event.userReview,
+              userNote: event.userNote,
+            });
+            if (
+              review &&
+              event.personalizationEmbedding &&
+              event.personalizationEmbedding.length ===
+                PERSONAL_EMBEDDING_DIMENSIONS &&
+              event.score >= 0.45 &&
+              event.score <= 0.8
+            ) {
+              await savePersonalExample({
+                id: `${recordingId}:${event.id}`,
+                recordingId,
+                createdAt: Date.now(),
+                label: review,
+                score: event.score,
+                embedding: event.personalizationEmbedding,
+              });
+            }
+            const updated = await getRecording(recordingId);
+            if (updated && selectedNightRef.current?.id === recordingId)
+              setSelectedNight(updated);
+            await refresh();
           }}
         />
       )}
@@ -2598,21 +3645,38 @@ export default function Home() {
   );
 }
 
-function ProfileSetupDialog({
+export function ProfileSetupDialog({
   initial,
+  today,
+  ready = true,
   onSave,
   onSkip,
 }: {
   initial: UserProfile;
-  onSave: (profile: UserProfile) => void;
+  today: string;
+  ready?: boolean;
+  onSave: (profile: UserProfile) => void | Promise<void>;
   onSkip: () => void;
 }) {
+  const dialogRef = useModalFocus<HTMLElement>();
   const [profile, setProfile] = useState(initial);
+  const [saving, setSaving] = useState(false);
+  const invalidProfile = profileHasInvalidValues(profile);
   const update = <K extends keyof UserProfile>(key: K, value: UserProfile[K]) =>
     setProfile((current) => ({ ...current, [key]: value }));
+  const save = async () => {
+    if (!ready || saving || invalidProfile) return;
+    setSaving(true);
+    try {
+      await onSave(profile);
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
     <div className="modal-backdrop profile-onboarding-backdrop">
       <section
+        ref={dialogRef}
         className="journal-modal profile-onboarding"
         role="dialog"
         aria-modal="true"
@@ -2628,10 +3692,11 @@ function ProfileSetupDialog({
             </p>
           </div>
         </div>
-        <div className="journal-fields">
+        <div className="journal-fields" aria-busy={!ready || saving}>
           <label>
             Имя или обращение
             <input
+              disabled={saving}
               autoComplete="name"
               maxLength={80}
               placeholder="Например, Алексей"
@@ -2642,7 +3707,9 @@ function ProfileSetupDialog({
           <label>
             Дата рождения
             <input
+              disabled={saving}
               type="date"
+              max={today}
               value={profile.birthDate}
               onChange={(event) => update("birthDate", event.target.value)}
             />
@@ -2650,6 +3717,7 @@ function ProfileSetupDialog({
           <label>
             Пол (необязательно)
             <select
+              disabled={saving}
               value={profile.sex}
               onChange={(event) =>
                 update("sex", event.target.value as UserProfile["sex"])
@@ -2664,6 +3732,7 @@ function ProfileSetupDialog({
             <label>
               Вес, кг
               <input
+                disabled={saving}
                 type="number"
                 min="1"
                 max="500"
@@ -2681,6 +3750,7 @@ function ProfileSetupDialog({
             <label>
               Рост, см
               <input
+                disabled={saving}
                 type="number"
                 min="50"
                 max="250"
@@ -2699,6 +3769,7 @@ function ProfileSetupDialog({
           <label>
             Диагнозы, уже поставленные врачом (необязательно)
             <textarea
+              disabled={saving}
               rows={2}
               maxLength={1000}
               value={profile.knownConditions}
@@ -2709,20 +3780,37 @@ function ProfileSetupDialog({
             />
           </label>
         </div>
+        {!ready && (
+          <p className="feedback-status" role="status">
+            Загружаем сохранённые настройки этого устройства…
+          </p>
+        )}
+        {invalidProfile && (
+          <p className="feedback-status" role="alert">
+            Проверьте дату рождения и диапазоны веса (1–500 кг) и роста (50–250
+            см).
+          </p>
+        )}
         <p className="journal-privacy">
           ХрапаНет не определяет заболевания и не назначает лечение. Вес, рост и
           дата рождения остаются в локальном профиле; профиль можно пропустить
           или удалить.
         </p>
         <div className="modal-actions">
-          <button className="outline-button" onClick={onSkip}>
+          <button
+            className="outline-button"
+            onClick={onSkip}
+            disabled={!ready || saving}
+          >
             Пропустить
           </button>
           <button
             className="button-primary small"
-            onClick={() => onSave(profile)}
+            disabled={!ready || invalidProfile || saving}
+            onClick={() => void save()}
           >
-            <Check size={14} /> Сохранить профиль
+            <Check size={14} />{" "}
+            {saving ? "Сохраняем профиль…" : "Сохранить профиль"}
           </button>
         </div>
       </section>
@@ -2762,14 +3850,19 @@ function AppFooter({ persistent }: { persistent: boolean | null }) {
   return (
     <footer className="page-footer">
       <span>
-        <b>храпанет</b> <i>·</i> xrapa.net <i>·</i> Забота о сне без лишнего
-        шума
+        <b>храпанет</b> <i>·</i>{" "}
+        <a href="https://xrapa.net" target="_blank" rel="noopener noreferrer">
+          xrapa.net
+        </a>{" "}
+        <i>·</i> Забота о сне без лишнего шума
       </span>
       <span>
         <ShieldCheck size={13} />
-        {persistent
-          ? "Локальное хранилище защищено"
-          : "Приватность — прежде всего"}
+        {persistent === true
+          ? "Браузер пометил хранилище как постоянное"
+          : persistent === false
+            ? "Браузер может очистить хранилище автоматически"
+            : "Статус хранилища неизвестен"}
       </span>
     </footer>
   );
@@ -2813,6 +3906,7 @@ function ToggleRow({
       </div>
       <button
         role="switch"
+        aria-label={title}
         aria-checked={checked}
         className={`toggle ${checked ? "on" : ""}`}
         onClick={() => onChange(!checked)}
@@ -2825,10 +3919,14 @@ function ToggleRow({
 function MicrophoneTest({
   deviceId,
   disabled,
+  onDevicesChange,
+  onTestingChange,
   onNotice,
 }: {
   deviceId: string;
   disabled: boolean;
+  onDevicesChange: () => void;
+  onTestingChange: (active: boolean) => void;
   onNotice: (notice: {
     text: string;
     tone: "info" | "success" | "warning" | "error";
@@ -2861,6 +3959,7 @@ function MicrophoneTest({
     (result?: string) => {
       generationRef.current += 1;
       activeRef.current = false;
+      onTestingChange(false);
       cleanup();
       setLevel(0);
       if (result) {
@@ -2875,21 +3974,23 @@ function MicrophoneTest({
         setMessage("Тест остановлен. Аудио не сохранялось.");
       }
     },
-    [cleanup, onNotice],
+    [cleanup, onNotice, onTestingChange],
   );
 
   useEffect(
     () => () => {
       generationRef.current += 1;
       activeRef.current = false;
+      onTestingChange(false);
       cleanup();
     },
-    [cleanup],
+    [cleanup, onTestingChange],
   );
 
   const startTest = async () => {
     if (disabled || activeRef.current) return;
     activeRef.current = true;
+    onTestingChange(true);
     const generation = ++generationRef.current;
     peakRef.current = 0;
     setLevel(0);
@@ -2912,6 +4013,7 @@ function MicrophoneTest({
         return;
       }
       streamRef.current = stream;
+      onDevicesChange();
       const context = new AudioContext();
       contextRef.current = context;
       const analyser = context.createAnalyser();
@@ -2952,6 +4054,7 @@ function MicrophoneTest({
     } catch (error) {
       if (generationRef.current !== generation) return;
       activeRef.current = false;
+      onTestingChange(false);
       cleanup();
       setPhase("done");
       const text =
@@ -3093,7 +4196,13 @@ function NightList({
           </button>
           <button
             className="delete-button"
-            title="Удалить запись"
+            title={
+              night.status === "recording"
+                ? "Сначала завершите запись"
+                : "Удалить запись"
+            }
+            aria-label={`Удалить запись ${dateLong(night.startedAt)}`}
+            disabled={night.status === "recording"}
             onClick={() => onDelete(night)}
           >
             <Trash2 size={15} />
@@ -3135,6 +4244,7 @@ function WeekBars({
     };
   });
   const max = Math.max(8, ...items.map((item) => item.duration));
+  const scaleMax = Math.ceil(max / 4) * 4;
   return (
     <div
       className={`week-bars ${days > 7 ? "fortnight-bars" : ""}`}
@@ -3142,8 +4252,8 @@ function WeekBars({
       aria-label={`Записи за последние ${days} дней`}
     >
       <div className="bar-guides">
-        <span>8 ч</span>
-        <span>4 ч</span>
+        <span>{scaleMax} ч</span>
+        <span>{scaleMax / 2} ч</span>
         <span>0 ч</span>
       </div>
       <div className="bar-columns">
@@ -3158,7 +4268,7 @@ function WeekBars({
                 className={item.count ? "has-recording" : ""}
                 style={{
                   height: item.duration
-                    ? `${Math.max(4, (item.duration / max) * 100)}%`
+                    ? `${Math.max(4, (item.duration / scaleMax) * 100)}%`
                     : "3px",
                 }}
               />
@@ -3177,8 +4287,10 @@ function WeekBars({
   );
 }
 function SoundTrend({ recordings }: { recordings: Recording[] }) {
-  const data = [...recordings].reverse();
-  if (!data.some((row) => row.samples.length))
+  const data = [...recordings]
+    .reverse()
+    .map((night) => ({ night, samples: getValidSoundSamples(night) }));
+  if (!data.some(({ samples }) => samples.length))
     return (
       <div className="sound-empty">
         <Activity size={18} /> Уровень сигнала начнёт отображаться после первых
@@ -3187,14 +4299,15 @@ function SoundTrend({ recordings }: { recordings: Recording[] }) {
     );
   return (
     <div className="sound-bars">
-      {data.map((night) => {
-        const avg = night.samples.length
-          ? night.samples.reduce((sum, sample) => sum + sample.rms, 0) /
-            night.samples.length
+      {data.map(({ night, samples }) => {
+        const avg = samples.length
+          ? samples.reduce((sum, sample) => sum + sample.rms, 0) /
+            samples.length
           : 0;
-        const peak = night.samples.length
-          ? Math.max(...night.samples.map((sample) => sample.peak))
-          : 0;
+        const peak = samples.reduce(
+          (value, sample) => Math.max(value, sample.peak),
+          0,
+        );
         return (
           <div
             key={night.id}
@@ -3219,16 +4332,28 @@ function JournalTags({ journal }: { journal: NightJournal }) {
     [journal.congestion, "Насморк"],
     [journal.nicotine, "Никотин"],
     [journal.eveningExercise, "Спорт вечером"],
+    [journal.witnessedBreathingPause, "Паузы дыхания"],
+    [journal.gaspingOrChoking, "Удушье во сне"],
+    [journal.daytimeSleepiness, "Дневная сонливость"],
+    [journal.morningHeadache, "Головная боль утром"],
   ]
     .filter(([active]) => active)
     .map(([, label]) => label);
+  const devices = SLEEP_DEVICE_OPTIONS.filter((device) =>
+    (journal.devicesUsed ?? []).includes(device.id),
+  );
   return (
     <div className="journal-tags">
-      {tags.length ? (
-        tags.slice(0, 3).map((tag) => <span key={String(tag)}>{tag}</span>)
+      {tags.length || devices.length ? (
+        tags.map((tag) => <span key={String(tag)}>{tag}</span>)
       ) : (
         <span className="neutral-tag">Без отметок</span>
       )}
+      {devices.map((device) => (
+        <span className="device-tag" key={device.id}>
+          {device.label}
+        </span>
+      ))}
       {journal.note && (
         <span className="note-indicator">
           <FileText size={11} /> Заметка
@@ -3238,35 +4363,320 @@ function JournalTags({ journal }: { journal: NightJournal }) {
   );
 }
 
+function PersonalizationSettings() {
+  const [count, setCount] = useState<number | null>(null);
+  const [calibratedThreshold, setCalibratedThreshold] = useState<number | null>(
+    null,
+  );
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    let active = true;
+    void getPersonalExamples().then(
+      (examples) => {
+        if (active) setCount(examples.length);
+      },
+      () => {
+        if (active) setCount(null);
+      },
+    );
+    void getPersonalLayer().then((layer) => {
+      if (active) setCalibratedThreshold(layer?.threshold ?? null);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const reset = async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      await resetPersonalExamples();
+      setCount(0);
+      setCalibratedThreshold(null);
+      setMessage(
+        "Личные примеры и адаптер удалены. Используется заводская модель.",
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Не удалось сбросить личные данные.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="settings-control personal-layer-settings">
+      <b>Локальная персонализация</b>
+      <small>
+        {count === null
+          ? "Данные доступны только в локальном хранилище браузера."
+          : `${count} из максимум 100 явно размеченных пограничных окон.`}{" "}
+        Для обучения нужно не менее двух примеров каждого класса. После явных
+        оценок минимум из двух ночных записей персонально калибруется и порог
+        {calibratedThreshold === null
+          ? " (пока используется общий порог)."
+          : ` (сейчас ${calibratedThreshold.toFixed(2)}).`}{" "}
+        Заводские веса не меняются.
+      </small>
+      <button
+        type="button"
+        disabled={busy || count === 0}
+        onClick={() => void reset()}
+      >
+        {busy ? "Сбрасываем…" : "Сбросить персональный слой"}
+      </button>
+      {message && (
+        <span role="status" aria-live="polite">
+          {message}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function BorderlineReviewButtons({
+  event,
+  onSave,
+}: {
+  event: SnoreEvent;
+  onSave: (
+    event: SnoreEvent,
+    review: SnoreEventReview | undefined,
+    note: string,
+  ) => Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState("");
+  const choose = async (review: SnoreEventReview) => {
+    setSaving(true);
+    setStatus("");
+    try {
+      await onSave(event, review, "");
+      setStatus(
+        review === "sounds_like_snore"
+          ? "Отмечено: мой храп. Адаптер включится после минимум двух примеров каждого класса."
+          : "Отмечено: не храп (шум/речь). Адаптер включится после минимум двух примеров каждого класса.",
+      );
+    } catch (error) {
+      setStatus(
+        error instanceof Error
+          ? `Не удалось сохранить: ${error.message}`
+          : "Не удалось сохранить оценку.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="snore-review-form">
+      <div className="review-actions">
+        <button
+          type="button"
+          disabled={saving || event.userReview === "sounds_like_snore"}
+          onClick={() => void choose("sounds_like_snore")}
+        >
+          Мой храп
+        </button>
+        <button
+          type="button"
+          disabled={saving || event.userReview === "other_sound"}
+          onClick={() => void choose("other_sound")}
+        >
+          Не храп (шум/речь)
+        </button>
+      </div>
+      {status && (
+        <span role="status" aria-live="polite">
+          {status}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function SnoreEventReviewForm({
+  event,
+  onSave,
+}: {
+  event: SnoreEvent;
+  onSave: (
+    event: SnoreEvent,
+    review: SnoreEventReview | undefined,
+    note: string,
+  ) => Promise<void>;
+}) {
+  const [review, setReview] = useState<SnoreEventReview | "">(
+    event.userReview ?? "",
+  );
+  const [note, setNote] = useState(event.userNote ?? "");
+  const [savedReview, setSavedReview] = useState<SnoreEventReview | "">(
+    event.userReview ?? "",
+  );
+  const [savedNote, setSavedNote] = useState(event.userNote ?? "");
+  const [status, setStatus] = useState("");
+  const [saving, setSaving] = useState(false);
+  const dirty = review !== savedReview || note.trim() !== savedNote;
+
+  const submit = async () => {
+    setSaving(true);
+    setStatus("");
+    try {
+      const normalizedNote = note.trim().slice(0, 500);
+      const normalizedReview = review || undefined;
+      await onSave(event, normalizedReview, normalizedNote);
+      setSavedReview(review);
+      setSavedNote(normalizedNote);
+      setNote(normalizedNote);
+      setStatus("Ваша оценка сохранена на этом устройстве.");
+    } catch (error) {
+      setStatus(
+        error instanceof Error
+          ? `Не удалось сохранить оценку: ${error.message}`
+          : "Не удалось сохранить оценку.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="snore-review-form">
+      <label>
+        Ваша оценка
+        <select
+          value={review}
+          disabled={saving}
+          onChange={(event) => {
+            setReview(event.target.value as typeof review);
+            setStatus("");
+          }}
+        >
+          <option value="">Не проверено</option>
+          <option value="sounds_like_snore">Похоже на храп</option>
+          <option value="other_sound">Другой звук</option>
+        </select>
+      </label>
+      <label>
+        Личная заметка к фрагменту
+        <textarea
+          value={note}
+          disabled={saving}
+          maxLength={500}
+          rows={2}
+          placeholder="Необязательно"
+          onChange={(event) => {
+            setNote(event.target.value);
+            setStatus("");
+          }}
+        />
+      </label>
+      <button type="button" disabled={!dirty || saving} onClick={submit}>
+        {saving ? "Сохраняем…" : "Сохранить оценку"}
+      </button>
+      {status && (
+        <span role="status" aria-live="polite">
+          {status}
+        </span>
+      )}
+    </div>
+  );
+}
+
 function NightDetail({
   night,
+  journal,
   url,
   audioRef,
   onClose,
   onDownload,
   onJournal,
+  onSaveReview,
+  onImportBiometrics,
+  onClearBiometrics,
 }: {
   night: Recording;
+  journal?: NightJournal;
   url: string | null;
   audioRef: React.RefObject<HTMLAudioElement | null>;
   onClose: () => void;
   onDownload: () => void;
   onJournal: () => void;
+  onSaveReview: (
+    event: SnoreEvent,
+    review: SnoreEventReview | undefined,
+    note: string,
+  ) => Promise<void>;
+  onImportBiometrics: (json: string) => Promise<number>;
+  onClearBiometrics: () => Promise<void>;
 }) {
+  const dialogRef = useModalFocus<HTMLElement>();
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [length, setLength] = useState(night.duration);
   const [clipEnd, setClipEnd] = useState<number | null>(null);
   const [playbackError, setPlaybackError] = useState("");
   const [playbackLoading, setPlaybackLoading] = useState(false);
+  const [biometricBusy, setBiometricBusy] = useState(false);
+  const [biometricStatus, setBiometricStatus] = useState("");
+  const biometricFileRef = useRef<HTMLInputElement>(null);
+  const playbackRequestRef = useRef(0);
+  const cancelMetadataWaitRef = useRef<(() => void) | null>(null);
   const metrics = getNightAudioMetrics(night);
+  const morningReport = buildMorningSleepReport(night, journal);
+  const visibleEvents = getValidSnoreEvents(night);
+  const reviewCandidates = (night.snoreReviewCandidates ?? []).slice(0, 5);
+  const respiratoryEvents = getValidRespiratoryAcousticEvents(night);
+  const waveformBuckets = Array.from({ length: 76 }, () => ({
+    sum: 0,
+    peak: 0,
+    count: 0,
+  }));
+  const waveformDuration = Math.max(1, night.duration);
+  for (const sample of getValidSoundSamples(night)) {
+    const index = Math.min(
+      waveformBuckets.length - 1,
+      Math.floor((sample.second / waveformDuration) * waveformBuckets.length),
+    );
+    const bucket = waveformBuckets[index];
+    bucket.sum += sample.rms;
+    bucket.peak = Math.max(bucket.peak, sample.peak);
+    bucket.count += 1;
+  }
+  useEffect(
+    () => () => {
+      playbackRequestRef.current += 1;
+      cancelMetadataWaitRef.current?.();
+      cancelMetadataWaitRef.current = null;
+    },
+    [],
+  );
   useEffect(() => {
+    playbackRequestRef.current += 1;
+    cancelMetadataWaitRef.current?.();
+    cancelMetadataWaitRef.current = null;
     const audio = audioRef.current;
-    if (!url || !audio) return;
+    if (!audio) return;
     audio.pause();
+    setPlaying(false);
+    setPlaybackLoading(false);
+    if (!url) {
+      audio.removeAttribute("src");
+      audio.load();
+      return;
+    }
     audio.src = url;
     audio.load();
   }, [url, audioRef]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isTopmostModalEscape(event, dialogRef.current)) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dialogRef, onClose]);
 
   const waitForAudioMetadata = (audio: HTMLAudioElement) => {
     if (audio.readyState >= 1) return Promise.resolve();
@@ -3281,6 +4691,8 @@ function NightDetail({
         window.clearTimeout(timeout);
         audio.removeEventListener("loadedmetadata", ready);
         audio.removeEventListener("error", failed);
+        if (cancelMetadataWaitRef.current === cancel)
+          cancelMetadataWaitRef.current = null;
       };
       const ready = () => {
         cleanup();
@@ -3290,30 +4702,44 @@ function NightDetail({
         cleanup();
         reject(new Error("Браузер не смог прочитать аудиофайл этой записи."));
       };
+      const cancel = () => {
+        cleanup();
+        reject(new Error("Воспроизведение отменено."));
+      };
+      cancelMetadataWaitRef.current = cancel;
       audio.addEventListener("loadedmetadata", ready, { once: true });
       audio.addEventListener("error", failed, { once: true });
       audio.load();
     });
   };
   const seek = (value: number) => {
+    setClipEnd(null);
     if (audioRef.current) audioRef.current.currentTime = value;
     setCurrent(value);
   };
   const toggle = async () => {
+    if (playbackLoading) return;
     const audio = audioRef.current;
     if (!audio || !url) return;
-    setClipEnd(null);
     setPlaybackError("");
     if (playing) {
       audio.pause();
       return;
     }
+    const requestId = ++playbackRequestRef.current;
+    cancelMetadataWaitRef.current?.();
     setPlaybackLoading(true);
     try {
       await waitForAudioMetadata(audio);
+      if (requestId !== playbackRequestRef.current) return;
       await audio.play();
+      if (requestId !== playbackRequestRef.current) {
+        audio.pause();
+        return;
+      }
       setPlaying(true);
     } catch (error) {
+      if (requestId !== playbackRequestRef.current) return;
       setPlaying(false);
       setPlaybackError(
         error instanceof Error
@@ -3321,24 +4747,33 @@ function NightDetail({
           : "Не удалось воспроизвести запись. Проверьте звук устройства.",
       );
     } finally {
-      setPlaybackLoading(false);
+      if (requestId === playbackRequestRef.current) setPlaybackLoading(false);
     }
   };
   const playEvent = async (event: SnoreEvent) => {
+    if (playbackLoading) return;
     const audio = audioRef.current;
     if (!audio || !url) return;
+    const requestId = ++playbackRequestRef.current;
+    cancelMetadataWaitRef.current?.();
     setPlaybackError("");
     setPlaybackLoading(true);
     try {
       await waitForAudioMetadata(audio);
+      if (requestId !== playbackRequestRef.current) return;
       const from = Math.max(0, event.startSecond - 2);
       const to = Math.min(audio.duration || length, event.endSecond + 2);
       audio.currentTime = from;
       setCurrent(from);
       setClipEnd(to);
       await audio.play();
+      if (requestId !== playbackRequestRef.current) {
+        audio.pause();
+        return;
+      }
       setPlaying(true);
     } catch (error) {
+      if (requestId !== playbackRequestRef.current) return;
       setPlaying(false);
       setPlaybackError(
         error instanceof Error
@@ -3346,11 +4781,50 @@ function NightDetail({
           : "Не удалось воспроизвести фрагмент.",
       );
     } finally {
-      setPlaybackLoading(false);
+      if (requestId === playbackRequestRef.current) setPlaybackLoading(false);
     }
   };
   const fmt = (sec: number) =>
     `${pad(Math.floor(sec / 60))}:${pad(Math.floor(sec % 60))}`;
+  const importBiometricFile = async (file: File) => {
+    setBiometricBusy(true);
+    setBiometricStatus("");
+    try {
+      if (!file.name.toLowerCase().endsWith(".json"))
+        throw new Error("Выберите файл с расширением .json.");
+      if (file.size > 50 * 1024 * 1024)
+        throw new Error("JSON-файл слишком большой (лимит 50 МБ).");
+      const count = await onImportBiometrics(await file.text());
+      setBiometricStatus(
+        `Импортировано измерений: ${count}. Они привязаны к этой ночи; некорректные и выходящие за время записи точки отброшены.`,
+      );
+    } catch (error) {
+      setBiometricStatus(
+        error instanceof Error
+          ? `Импорт не выполнен: ${error.message}`
+          : "Не удалось прочитать файл.",
+      );
+    } finally {
+      setBiometricBusy(false);
+      if (biometricFileRef.current) biometricFileRef.current.value = "";
+    }
+  };
+  const clearBiometrics = async () => {
+    setBiometricBusy(true);
+    setBiometricStatus("");
+    try {
+      await onClearBiometrics();
+      setBiometricStatus("Биометрия удалена из этой ночной сессии.");
+    } catch (error) {
+      setBiometricStatus(
+        error instanceof Error
+          ? `Не удалось удалить данные: ${error.message}`
+          : "Не удалось удалить биометрию.",
+      );
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
   return (
     <div
       className="modal-backdrop"
@@ -3360,9 +4834,11 @@ function NightDetail({
       }}
     >
       <section
+        ref={dialogRef}
         className="night-detail-modal"
         role="dialog"
         aria-modal="true"
+
         aria-labelledby="detail-title"
       >
         <div className="modal-top">
@@ -3389,6 +4865,63 @@ function NightDetail({
             <LockKeyhole size={13} /> Только локально
           </span>
         </div>
+        <section
+          className="wearable-correlation wearable-import"
+          aria-labelledby="wearable-import-title"
+        >
+          <h3 id="wearable-import-title">Биометрия с часов</h3>
+          <p>
+            {night.biometrics?.length
+              ? `К этой ночи привязано измерений: ${night.biometrics.length}.`
+              : "Данные с часов не загружены."}{" "}
+            Импорт остаётся локально в этой ночной сессии.
+          </p>
+          <div className="wearable-import-actions">
+            <input
+              ref={biometricFileRef}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              aria-label="Выбрать JSON-файл с данными часов"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (file) void importBiometricFile(file);
+              }}
+            />
+            <button
+              type="button"
+              disabled={biometricBusy}
+              onClick={() => biometricFileRef.current?.click()}
+            >
+              {biometricBusy
+                ? "Обрабатываем…"
+                : "Загрузить данные с часов (JSON)"}
+            </button>
+            <button
+              type="button"
+              disabled={biometricBusy || !night.biometrics?.length}
+              onClick={() => void clearBiometrics()}
+            >
+              Удалить данные часов
+            </button>
+          </div>
+          <small>
+            Поддерживаются Health Auto Export и массив BiometricSample.
+            Например:{" "}
+            <code>
+              {
+                '[{"timestamp":1767225600000,"heartRate":62,"spo2":97,"motion":0.1,"sleepStage":"REM"}]'
+              }
+            </code>
+            . timestamp — Unix-время в миллисекундах; измерения вне интервала
+            этой записи не импортируются.
+          </small>
+          {biometricStatus && (
+            <p role="status" aria-live="polite">
+              {biometricStatus}
+            </p>
+          )}
+        </section>
         <div
           className="night-metric-grid"
           aria-label="Акустические показатели ночи"
@@ -3454,27 +4987,91 @@ function NightDetail({
           автоматическая регулировка; эти данные не оценивают тяжесть
           заболевания.
         </p>
+        {morningReport.biometrics.alignedEventCount > 0 && (
+          <section
+            className="wearable-correlation"
+            aria-label="Сопоставление с данными часов"
+          >
+            <h3>Синхронизация с данными часов</h3>
+            <p>
+              Для {morningReport.biometrics.alignedEventCount} из{" "}
+              {morningReport.biometrics.eventCount} модельных звуковых меток
+              найдены близкие по времени измерения.
+              {morningReport.biometrics.heartRateChangeBpm !== null &&
+                ` Среднее изменение пульса: ${morningReport.biometrics.heartRateChangeBpm >= 0 ? "+" : ""}${morningReport.biometrics.heartRateChangeBpm.toFixed(1)} уд/мин.`}
+              {morningReport.biometrics.spo2ChangePercentagePoints !== null &&
+                ` Среднее изменение SpO₂: ${morningReport.biometrics.spo2ChangePercentagePoints >= 0 ? "+" : ""}${morningReport.biometrics.spo2ChangePercentagePoints.toFixed(1)} п.п.`}
+            </p>
+            <ol
+              className="wearable-event-timeline"
+              aria-label="Совпадения биометрии с акустическими эпизодами"
+            >
+              {morningReport.biometrics.eventAssociations
+                .filter(
+                  (association) =>
+                    association.heartRateChange !== null ||
+                    association.spo2Change !== null,
+                )
+                .slice(0, 20)
+                .map((association) => (
+                  <li key={association.eventId}>
+                    <b>
+                      {fmt((association.timestamp - night.startedAt) / 1_000)}
+                    </b>
+                    <span>
+                      {association.eventKind === "snore-marker"
+                        ? "Метка храпа"
+                        : "Акустический паттерн"}
+                    </span>
+                    {association.heartRateChange !== null && (
+                      <span>
+                        Пульс {association.baselineHeartRate!.toFixed(0)} →{" "}
+                        {association.nearbyHeartRate!.toFixed(0)} уд/мин (
+                        {association.heartRateChange >= 0 ? "+" : ""}
+                        {association.heartRateChange.toFixed(1)})
+                      </span>
+                    )}
+                    {association.spo2Change !== null && (
+                      <span>
+                        SpO₂ {association.baselineSpo2!.toFixed(1)} →{" "}
+                        {association.nearbySpo2!.toFixed(1)}% (
+                        {association.spo2Change >= 0 ? "+" : ""}
+                        {association.spo2Change.toFixed(1)} п.п.)
+                      </span>
+                    )}
+                  </li>
+                ))}
+            </ol>
+            <ul>
+              {morningReport.recommendations.map((recommendation, index) => (
+                <li key={index}>{recommendation}</li>
+              ))}
+            </ul>
+            <small>
+              Только временное совпадение измерений; не диагноз и не оценка
+              риска апноэ. Точность и периодичность датчика зависят от
+              устройства.
+            </small>
+          </section>
+        )}
         <div className="waveform-box">
           <div
             className="waveform"
             role="img"
             aria-label="График уровня сигнала микрофона"
           >
-            {Array.from({ length: 76 }, (_, index) => {
-              const sample =
-                night.samples[Math.floor((index / 76) * night.samples.length)];
-              const height = sample
-                ? Math.max(
-                    4,
-                    Math.min(100, sample.rms * 900 + sample.peak * 35),
-                  )
-                : index % 7 === 0
-                  ? 19
-                  : 7;
+            {waveformBuckets.map((bucket, index) => {
+              const rms = bucket.count ? bucket.sum / bucket.count : null;
+              const height =
+                rms === null
+                  ? index % 7 === 0
+                    ? 19
+                    : 7
+                  : Math.max(4, Math.min(100, rms * 900 + bucket.peak * 35));
               return (
                 <i
                   key={index}
-                  className={sample ? "wave-has-data" : "wave-no-data"}
+                  className={bucket.count ? "wave-has-data" : "wave-no-data"}
                   style={{ height: `${height}%` }}
                 />
               );
@@ -3495,9 +5092,7 @@ function NightDetail({
               <span className="modal-kicker">ЛОКАЛЬНАЯ МОДЕЛЬ · YAMNET</span>
               <h3>Предполагаемый храп</h3>
             </div>
-            <span className="snore-result-count">
-              {night.snoreEvents?.length ?? 0}
-            </span>
+            <span className="snore-result-count">{visibleEvents.length}</span>
           </div>
           {night.snoreAnalysisCoverage !== undefined && (
             <p className="snore-coverage">
@@ -3511,13 +5106,13 @@ function NightDetail({
               могла быть пропущена.
             </p>
           )}
-          {night.snoreEvents?.length ? (
+          {visibleEvents.length ? (
             <>
               <div
                 className="snore-timeline"
                 aria-label="Временная шкала предполагаемого храпа"
               >
-                {night.snoreEvents.map((event) => {
+                {visibleEvents.map((event) => {
                   const total = Math.max(length, night.duration, 1);
                   const left = (event.startSecond / total) * 100;
                   const width = Math.max(
@@ -3529,6 +5124,7 @@ function NightDetail({
                       type="button"
                       key={event.id}
                       className="snore-timeline-marker"
+                      disabled={!url || playbackLoading}
                       style={{ left: `${left}%`, width: `${width}%` }}
                       aria-label={`Прослушать предполагаемый эпизод около ${fmt(event.startSecond)}`}
                       title={`Оценка модели ${event.score.toFixed(2)} · ${fmt(event.startSecond)}`}
@@ -3538,21 +5134,24 @@ function NightDetail({
                 })}
               </div>
               <ol className="snore-event-list">
-                {night.snoreEvents.map((event) => (
+                {visibleEvents.map((event) => (
                   <li key={event.id}>
-                    <span>
-                      <b>{fmt(event.startSecond)}</b>
-                      <small>Оценка модели {event.score.toFixed(2)}</small>
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!url || playbackLoading}
-                      onClick={() => playEvent(event)}
-                      aria-label={`Прослушать фрагмент предполагаемого храпа около ${fmt(event.startSecond)}`}
-                    >
-                      <Play size={13} fill="currentColor" />
-                      {playbackLoading ? "Загрузка…" : "Фрагмент"}
-                    </button>
+                    <div className="snore-event-playback">
+                      <span>
+                        <b>{fmt(event.startSecond)}</b>
+                        <small>Оценка модели {event.score.toFixed(2)}</small>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!url || playbackLoading}
+                        onClick={() => playEvent(event)}
+                        aria-label={`Прослушать фрагмент предполагаемого храпа около ${fmt(event.startSecond)}`}
+                      >
+                        <Play size={13} fill="currentColor" />
+                        {playbackLoading ? "Загрузка…" : "Фрагмент"}
+                      </button>
+                    </div>
+                    <SnoreEventReviewForm event={event} onSave={onSaveReview} />
                   </li>
                 ))}
               </ol>
@@ -3566,6 +5165,98 @@ function NightDetail({
                   : night.snoreAnalysisStatus === "incomplete"
                     ? "Анализ был неполным. Метки могут отсутствовать или быть пропущены."
                     : "Для этой записи анализ звуков не выполнялся."}
+            </p>
+          )}
+          {reviewCandidates.length > 0 && (
+            <section
+              className="borderline-review"
+              aria-labelledby="borderline-review-title"
+            >
+              <h3 id="borderline-review-title">
+                Проверьте пограничные фрагменты
+              </h3>
+              <p>
+                Выберите до пяти окон с оценкой модели 0,45–0,80. Ваша явная
+                оценка сохранится только на этом устройстве и может уточнить
+                личный слой; заводская модель не изменяется.
+              </p>
+              <ol className="snore-event-list">
+                {reviewCandidates.map((candidate) => (
+                  <li key={candidate.id}>
+                    <div className="snore-event-playback">
+                      <span>
+                        <b>{fmt(candidate.startSecond)}</b>
+                        <small>
+                          Пограничная оценка {candidate.score.toFixed(2)}
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!url || playbackLoading}
+                        onClick={() => playEvent(candidate)}
+                      >
+                        <Play size={13} fill="currentColor" /> Фрагмент
+                      </button>
+                    </div>
+                    <BorderlineReviewButtons
+                      event={candidate}
+                      onSave={onSaveReview}
+                    />
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+          {respiratoryEvents.length > 0 && (
+            <section
+              className="respiratory-pattern-results"
+              aria-labelledby="respiratory-pattern-title"
+            >
+              <h3 id="respiratory-pattern-title">
+                Кандидатные респираторные акустические паттерны
+              </h3>
+              <p>
+                Экспериментальный дополнительный выход YAMNet. Это акустические
+                совпадения с обучающими аннотациями, а не распознавание апноэ,
+                гипопноэ или клинических пауз дыхания.
+              </p>
+              <ol className="snore-event-list">
+                {respiratoryEvents.map((event) => (
+                  <li key={event.id}>
+                    <div className="snore-event-playback">
+                      <span>
+                        <b>{fmt(event.startSecond)}</b>
+                        <small>
+                          Оценка акустического паттерна {event.score.toFixed(2)}
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!url || playbackLoading}
+                        onClick={() =>
+                          void playEvent({
+                            id: event.id,
+                            startSecond: event.startSecond,
+                            endSecond: event.endSecond,
+                            score: event.score,
+                            model: event.model,
+                          })
+                        }
+                      >
+                        <Play size={13} fill="currentColor" /> Фрагмент
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+          {morningReport.biometrics.pauseLikePatternCount >= 3 && (
+            <p className="sleep-safety-note">
+              Модель отметила повторяющиеся переходы, похожие на паузы, но звук
+              не подтверждает остановку дыхания. Обсудите эти наблюдения со
+              специалистом по сну, особенно если есть дневная сонливость, удушье
+              во сне или замечания близких.
             </p>
           )}
           <p className="snore-disclaimer">
@@ -3626,6 +5317,7 @@ function NightDetail({
             <button
               className="audio-toggle"
               onClick={toggle}
+              disabled={playbackLoading}
               aria-label={playing ? "Пауза" : "Воспроизвести"}
             >
               {playing ? (
@@ -3673,7 +5365,7 @@ function NightDetail({
   );
 }
 
-function JournalEditor({
+export function JournalEditor({
   night,
   initial,
   onClose,
@@ -3682,9 +5374,45 @@ function JournalEditor({
   night: Recording;
   initial: NightJournal;
   onClose: () => void;
-  onSave: (journal: NightJournal) => void;
+  onSave: (journal: NightJournal) => Promise<void>;
 }) {
+  const dialogRef = useModalFocus<HTMLElement>();
   const [journal, setJournal] = useState(initial);
+  const initialSnapshotRef = useRef(initial);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  useEffect(() => {
+    const draftIsUnchanged =
+      JSON.stringify(journal) === JSON.stringify(initialSnapshotRef.current);
+    initialSnapshotRef.current = initial;
+    if (draftIsUnchanged) setJournal(initial);
+  }, [initial, journal]);
+  const close = useCallback(() => {
+    if (!saving) onClose();
+  }, [onClose, saving]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isTopmostModalEscape(event, dialogRef.current)) close();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [close, dialogRef]);
+  const submit = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      await onSave(journal);
+    } catch (error) {
+      setSaveError(
+        error instanceof Error
+          ? `Не удалось сохранить заметку: ${error.message}`
+          : "Не удалось сохранить заметку. Попробуйте ещё раз.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
   const flag = (
     key:
       | "alcohol"
@@ -3694,14 +5422,20 @@ function JournalEditor({
       | "nicotine"
       | "eveningExercise"
       | "witnessedBreathingPause"
+      | "gaspingOrChoking"
       | "daytimeSleepiness"
       | "morningHeadache",
     label: string,
   ) => (
     <button
       key={key}
+      type="button"
       className={`journal-flag ${journal[key] ? "checked" : ""}`}
-      onClick={() => setJournal({ ...journal, [key]: !journal[key] })}
+      disabled={saving}
+      aria-pressed={Boolean(journal[key])}
+      onClick={() =>
+        setJournal((current) => ({ ...current, [key]: !current[key] }))
+      }
     >
       {journal[key] ? <Check size={14} /> : <Plus size={14} />}
       {label}
@@ -3712,10 +5446,11 @@ function JournalEditor({
       className="modal-backdrop"
       role="presentation"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (!saving && event.target === event.currentTarget) close();
       }}
     >
       <section
+        ref={dialogRef}
         className="journal-modal"
         role="dialog"
         aria-modal="true"
@@ -3729,15 +5464,25 @@ function JournalEditor({
           </div>
           <button
             className="modal-close"
-            onClick={onClose}
+            onClick={close}
+            aria-disabled={saving}
             aria-label="Закрыть"
           >
             <X size={18} />
           </button>
         </div>
-        <div className="journal-fields">
-          <label>
-            Что было вечером?
+        <div className="journal-fields" aria-busy={saving}>
+          <div
+            className="journal-flag-group"
+            role="group"
+            aria-labelledby="journal-evening-label"
+          >
+            <span
+              className="journal-flag-group-title"
+              id="journal-evening-label"
+            >
+              Что было вечером?
+            </span>
             <span className="journal-flags">
               {flag("alcohol", "Алкоголь")}
               {flag("caffeine", "Кофеин")}
@@ -3746,30 +5491,82 @@ function JournalEditor({
               {flag("nicotine", "Никотин / курение")}
               {flag("eveningExercise", "Интенсивный спорт вечером")}
             </span>
-          </label>
-          <label>
-            Наблюдения для личной заметки / обсуждения с врачом
+          </div>
+          <div
+            className="journal-flag-group"
+            role="group"
+            aria-labelledby="journal-observations-label"
+          >
+            <span
+              className="journal-flag-group-title"
+              id="journal-observations-label"
+            >
+              Наблюдения для личной заметки / обсуждения с врачом
+            </span>
             <span className="journal-flags">
               {flag("witnessedBreathingPause", "Кто-то замечал паузы дыхания")}
+              {flag(
+                "gaspingOrChoking",
+                "Пробуждение с удушьем / всхрапыванием",
+              )}
               {flag("daytimeSleepiness", "Сильная дневная сонливость")}
               {flag("morningHeadache", "Головная боль утром")}
             </span>
-          </label>
+          </div>
           <p className="sleep-safety-note">
             Эти отметки не подтверждают апноэ и не заменяют обследование. При
-            наблюдаемых остановках дыхания, удушье во сне или выраженной дневной
-            сонливости обсудите это со специалистом по сну.
+            повторных паузах дыхания, пробуждениях с удушьем или выраженной
+            дневной сонливости обратитесь к врачу или специалисту по сну.
           </p>
+          <div
+            className="journal-flag-group"
+            role="group"
+            aria-labelledby="journal-devices-label"
+          >
+            <span
+              className="journal-flag-group-title"
+              id="journal-devices-label"
+            >
+              Какие устройства использовали этой ночью?
+            </span>
+            <span className="journal-flags">
+              {SLEEP_DEVICE_OPTIONS.map(({ id, label }) => {
+                const selected = (journal.devicesUsed ?? []).includes(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`journal-flag ${selected ? "checked" : ""}`}
+                    disabled={saving}
+                    aria-pressed={selected}
+                    onClick={() =>
+                      setJournal((current) => {
+                        const devicesUsed = current.devicesUsed ?? [];
+                        return {
+                          ...current,
+                          devicesUsed: devicesUsed.includes(id)
+                            ? devicesUsed.filter((device) => device !== id)
+                            : [...devicesUsed, id],
+                        };
+                      })
+                    }
+                  >
+                    {selected ? <Check size={14} /> : <Plus size={14} />}
+                    {label}
+                  </button>
+                );
+              })}
+            </span>
+          </div>
           <label>
             В какой позе чаще спали?
             <select
+              disabled={saving}
               value={journal.position}
-              onChange={(event) =>
-                setJournal({
-                  ...journal,
-                  position: event.target.value as NightJournal["position"],
-                })
-              }
+              onChange={(event) => {
+                const position = event.target.value as NightJournal["position"];
+                setJournal((current) => ({ ...current, position }));
+              }}
             >
               <option value="unknown">Не знаю</option>
               <option value="side">На боку</option>
@@ -3780,10 +5577,14 @@ function JournalEditor({
           <label>
             Что пробовали в эту ночь? (необязательно)
             <textarea
+              disabled={saving}
               aria-label="Что пробовали в эту ночь"
               value={journal.remedies ?? ""}
               onChange={(event) =>
-                setJournal({ ...journal, remedies: event.target.value })
+                setJournal((current) => ({
+                  ...current,
+                  remedies: event.target.value,
+                }))
               }
               placeholder="Например: спал на боку, использовал увлажнитель или устройство, назначенное врачом. Это дневник, не рекомендация."
               maxLength={1000}
@@ -3800,22 +5601,30 @@ function JournalEditor({
               }
             </span>
             <input
+              disabled={saving}
               type="range"
               min="1"
               max="5"
               step="1"
               value={journal.rested}
               onChange={(event) =>
-                setJournal({ ...journal, rested: Number(event.target.value) })
+                setJournal((current) => ({
+                  ...current,
+                  rested: Number(event.target.value),
+                }))
               }
             />
           </label>
           <label>
             Заметка для себя
             <textarea
+              disabled={saving}
               value={journal.note}
               onChange={(event) =>
-                setJournal({ ...journal, note: event.target.value })
+                setJournal((current) => ({
+                  ...current,
+                  note: event.target.value,
+                }))
               }
               placeholder="Как прошёл день? Что хочется запомнить?"
               maxLength={1000}
@@ -3827,15 +5636,26 @@ function JournalEditor({
           <LockKeyhole size={13} /> Заметки хранятся локально и доступны только
           в этом профиле.
         </p>
+        {saveError && (
+          <p className="audio-playback-error" role="alert">
+            {saveError}
+          </p>
+        )}
         <div className="modal-actions">
-          <button className="outline-button" onClick={onClose}>
+          <button
+            className="outline-button"
+            onClick={onClose}
+            disabled={saving}
+          >
             Отмена
           </button>
           <button
             className="button-primary small"
-            onClick={() => onSave(journal)}
+            onClick={() => void submit()}
+            disabled={saving}
           >
-            <Check size={14} /> Сохранить заметку
+            <Check size={14} />
+            {saving ? "Сохраняем…" : "Сохранить заметку"}
           </button>
         </div>
       </section>

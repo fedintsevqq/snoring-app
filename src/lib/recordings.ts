@@ -1,7 +1,32 @@
 export type RecordingStatus = "recording" | "ready" | "interrupted";
 export type SoundSample = { second: number; rms: number; peak: number };
+/** Timestamp is Unix epoch milliseconds, matching Recording.startedAt. */
+export type BiometricSample = {
+  timestamp: number;
+  heartRate?: number;
+  spo2?: number;
+  motion?: number;
+  sleepStage?: string;
+};
+export type SnoreEventReview = "sounds_like_snore" | "other_sound";
 export type SnoreEvent = {
   id: string;
+  startSecond: number;
+  endSecond: number;
+  score: number;
+  model: string;
+  userReview?: SnoreEventReview;
+  userNote?: string;
+  /** Retained only for borderline review windows and local opt-in adaptation. */
+  personalizationEmbedding?: number[];
+};
+export type SnoreReviewCandidate = SnoreEvent & {
+  personalizationEmbedding: number[];
+};
+export type RespiratoryAcousticEvent = {
+  id: string;
+  kind:
+    "pause-like-transition" | "gasp-like-sound" | "other-respiratory-pattern";
   startSecond: number;
   endSecond: number;
   score: number;
@@ -11,17 +36,37 @@ export type SnoreAnalysisStatus = "ready" | "unavailable" | "incomplete";
 export type Recording = {
   id: string;
   startedAt: number;
+  lastActivityAt?: number;
   endedAt?: number;
+  recoveryPending?: boolean;
   duration: number;
   size: number;
   mimeType: string;
   status: RecordingStatus;
   samples: SoundSample[];
+  /** Optional wearable/HealthKit time series; kept local and aligned by epoch-ms timestamp. */
+  biometrics?: BiometricSample[];
   snoreEvents?: SnoreEvent[];
+  /** Optional outputs from future audio-pattern heads; never interpreted as a diagnosis. */
+  respiratoryAcousticEvents?: RespiratoryAcousticEvent[];
+  snoreReviewCandidates?: SnoreReviewCandidate[];
   snoreAnalysisStatus?: SnoreAnalysisStatus;
   snoreAnalysisCoverage?: number;
   note?: string;
 };
+export const SLEEP_DEVICE_OPTIONS = [
+  { id: "nasal_aid", label: "Назальная полоска / расширитель" },
+  {
+    id: "dental_appliance",
+    label: "Капа, подобранная стоматологом / врачом",
+  },
+  { id: "chin_strap", label: "Подбородочный ремешок / бандаж" },
+  { id: "pap_device", label: "CPAP/PAP или другое назначенное устройство" },
+  { id: "positional_aid", label: "Позиционное устройство / подушка" },
+  { id: "other", label: "Другое" },
+] as const;
+export type SleepDeviceId = (typeof SLEEP_DEVICE_OPTIONS)[number]["id"];
+
 export type NightJournal = {
   recordingId: string;
   alcohol: boolean;
@@ -31,9 +76,11 @@ export type NightJournal = {
   nicotine?: boolean;
   eveningExercise?: boolean;
   witnessedBreathingPause?: boolean;
+  gaspingOrChoking?: boolean;
   daytimeSleepiness?: boolean;
   morningHeadache?: boolean;
   position: "side" | "back" | "stomach" | "unknown";
+  devicesUsed?: SleepDeviceId[];
   rested: number;
   note: string;
   remedies?: string;
@@ -83,6 +130,7 @@ export type AppSettings = {
   deviceId: string;
   bitrate: number;
   keepAwake: boolean;
+  snoreThreshold: number;
   profile: UserProfile;
   alarm: AlarmSettings;
 };
@@ -95,10 +143,12 @@ type AudioPart = {
 
 const DB_NAME = "hrapnet-local";
 const DB_VERSION = 2;
+const RECORDING_STALE_AFTER_MS = 30_000;
 export const DEFAULT_SETTINGS: AppSettings = {
   deviceId: "",
   bitrate: 20_000,
   keepAwake: true,
+  snoreThreshold: 0.84,
   profile: {
     name: "",
     birthDate: "",
@@ -171,11 +221,12 @@ function openDb(): Promise<IDBDatabase> {
 function run<T>(
   stores: string | string[],
   work: (tx: IDBTransaction) => IDBRequest<T>,
+  mode: IDBTransactionMode = "readwrite",
 ): Promise<T> {
   return openDb().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
-        const tx = db.transaction(stores, "readwrite");
+        const tx = db.transaction(stores, mode);
         let result: T;
         try {
           const request = work(tx);
@@ -214,19 +265,123 @@ export async function requestPersistentStorage(): Promise<boolean> {
   return false;
 }
 
-export async function getStorageEstimate() {
-  if (!navigator.storage?.estimate) return { used: 0, quota: 0 };
-  const estimate = await navigator.storage.estimate();
-  return { used: estimate.usage ?? 0, quota: estimate.quota ?? 0 };
+export async function getPersistentStorageStatus(): Promise<boolean | null> {
+  try {
+    if (navigator.storage?.persisted)
+      return await navigator.storage.persisted();
+  } catch {
+    return null;
+  }
+  return null;
 }
 
-export const createRecording = (recording: Recording) =>
-  run("recordings", (tx) => tx.objectStore("recordings").add(recording));
+export async function getStorageEstimate(): Promise<{
+  used: number | null;
+  quota: number | null;
+}> {
+  try {
+    if (!navigator.storage?.estimate) return { used: null, quota: null };
+    const estimate = await navigator.storage.estimate();
+    const used =
+      Number.isFinite(estimate.usage) && (estimate.usage ?? 0) >= 0
+        ? estimate.usage!
+        : null;
+    const quota =
+      Number.isFinite(estimate.quota) && (estimate.quota ?? 0) > 0
+        ? estimate.quota!
+        : null;
+    return {
+      used: used !== null && quota !== null ? Math.min(used, quota) : used,
+      quota,
+    };
+  } catch {
+    return { used: null, quota: null };
+  }
+}
+
+function isStaleActivity(
+  lastActivityAt: number,
+  now: number,
+  staleAfterMs: number,
+) {
+  return (
+    !Number.isFinite(lastActivityAt) ||
+    !Number.isFinite(now) ||
+    !Number.isFinite(staleAfterMs) ||
+    staleAfterMs < 0 ||
+    Math.abs(now - lastActivityAt) > staleAfterMs
+  );
+}
+
+function hasLiveRecording(rows: Recording[], now = Date.now()) {
+  return rows.some((row) => {
+    if (
+      row.status === "interrupted" &&
+      row.recoveryPending &&
+      Number.isFinite(row.endedAt) &&
+      Math.abs(now - row.endedAt!) <= RECORDING_STALE_AFTER_MS
+    )
+      return true;
+    if (row.status !== "recording") return false;
+    const inferredActivityAt = row.startedAt + row.duration * 1_000;
+    const lastActivityAt = Number.isFinite(row.lastActivityAt)
+      ? row.lastActivityAt!
+      : inferredActivityAt;
+    return !isStaleActivity(lastActivityAt, now, RECORDING_STALE_AFTER_MS);
+  });
+}
+
+export async function createRecording(recording: Recording) {
+  if (recording.status !== "recording")
+    return run("recordings", (tx) =>
+      tx.objectStore("recordings").add(recording),
+    );
+  const db = await openDb();
+  return new Promise<IDBValidKey>((resolve, reject) => {
+    const tx = db.transaction("recordings", "readwrite");
+    const store = tx.objectStore("recordings");
+    let failure: Error | undefined;
+    let key: IDBValidKey;
+    const request = store.getAll();
+    request.onsuccess = () => {
+      const now = Date.now();
+      if (hasLiveRecording(request.result as Recording[], now)) {
+        failure = new Error(
+          "Запись уже выполняется в другой вкладке. Завершите её перед началом новой.",
+        );
+        tx.abort();
+        return;
+      }
+      const add = store.add({ ...recording, lastActivityAt: now });
+      add.onsuccess = () => {
+        key = add.result;
+      };
+    };
+    request.onerror = () => {
+      failure =
+        request.error ?? new Error("Не удалось проверить активную запись.");
+      tx.abort();
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(key);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(failure ?? tx.error ?? new Error("Не удалось создать запись."));
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(failure ?? tx.error ?? new Error("Создание записи прервано."));
+    };
+  });
+}
 
 export const savePart = async (
   recordingId: string,
   index: number,
   data: Blob,
+  endSecond = (index + 1) * 10,
 ) => {
   const db = await openDb();
   return new Promise<void>((resolve, reject) => {
@@ -238,22 +393,45 @@ export const savePart = async (
     } catch {
       tx = db.transaction(["parts", "recordings"], "readwrite");
     }
-    tx.objectStore("parts").put({
-      key: `${recordingId}:${index}`,
-      recordingId,
-      index,
-      data,
-    } satisfies AudioPart);
+    let failure: Error | undefined;
+    const partStore = tx.objectStore("parts");
     const store = tx.objectStore("recordings");
+    const key = `${recordingId}:${index}`;
+    let row: Recording | undefined;
+    let previousPart: AudioPart | undefined;
+    let rowLoaded = false;
+    let partLoaded = false;
+    const persist = () => {
+      if (!rowLoaded || !partLoaded) return;
+      if (!row) {
+        failure = new Error("Запись удалена до сохранения аудиофрагмента.");
+        tx.abort();
+        return;
+      }
+      partStore.put({ key, recordingId, index, data } satisfies AudioPart);
+      row.size = Math.max(
+        0,
+        (row.size ?? 0) + data.size - (previousPart?.data.size ?? 0),
+      );
+      row.duration = Math.max(
+        row.duration ?? 0,
+        Number.isFinite(endSecond) ? Math.max(0, endSecond) : 0,
+      );
+      row.lastActivityAt = Date.now();
+      row.samples ??= [];
+      store.put(row);
+    };
     const get = store.get(recordingId);
     get.onsuccess = () => {
-      const row = get.result as Recording | undefined;
-      if (row) {
-        row.size += data.size;
-        row.duration = Math.max(row.duration ?? 0, (index + 1) * 10);
-        row.samples ??= [];
-        store.put(row);
-      }
+      row = get.result as Recording | undefined;
+      rowLoaded = true;
+      persist();
+    };
+    const getPreviousPart = partStore.get(key);
+    getPreviousPart.onsuccess = () => {
+      previousPart = getPreviousPart.result as AudioPart | undefined;
+      partLoaded = true;
+      persist();
     };
     tx.oncomplete = () => {
       db.close();
@@ -261,11 +439,15 @@ export const savePart = async (
     };
     tx.onerror = () => {
       db.close();
-      reject(tx.error ?? new Error("Не удалось записать аудиофрагмент."));
+      reject(
+        failure ?? tx.error ?? new Error("Не удалось записать аудиофрагмент."),
+      );
     };
     tx.onabort = () => {
       db.close();
-      reject(tx.error ?? new Error("Запись аудиофрагмента прервана."));
+      reject(
+        failure ?? tx.error ?? new Error("Запись аудиофрагмента прервана."),
+      );
     };
   });
 };
@@ -279,13 +461,25 @@ export async function appendSamples(
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction("recordings", "readwrite");
     const store = tx.objectStore("recordings");
+    let failure: Error | undefined;
     const request = store.get(recordingId);
     request.onsuccess = () => {
       const row = request.result as Recording | undefined;
-      if (row) {
-        row.samples = [...(row.samples ?? []), ...samples];
-        store.put(row);
+      if (!row) {
+        failure = new Error(
+          "Запись не найдена при сохранении уровней сигнала.",
+        );
+        tx.abort();
+        return;
       }
+      const samplesBySecond = new Map(
+        (row.samples ?? []).map((sample) => [sample.second, sample]),
+      );
+      for (const sample of samples) samplesBySecond.set(sample.second, sample);
+      row.samples = [...samplesBySecond.values()].sort(
+        (left, right) => left.second - right.second,
+      );
+      store.put(row);
     };
     tx.oncomplete = () => {
       db.close();
@@ -293,17 +487,54 @@ export async function appendSamples(
     };
     tx.onerror = () => {
       db.close();
-      reject(tx.error);
+      reject(
+        failure ??
+          tx.error ??
+          new Error("Не удалось сохранить уровень сигнала."),
+      );
     };
     tx.onabort = () => {
       db.close();
-      reject(tx.error ?? new Error("Сохранение уровня сигнала прервано."));
+      reject(
+        failure ?? tx.error ?? new Error("Сохранение уровня сигнала прервано."),
+      );
     };
   });
 }
 
 export const finishRecording = (recording: Recording) =>
-  run("recordings", (tx) => tx.objectStore("recordings").put(recording));
+  updateRecording(recording.id, (stored) => {
+    const samplesBySecond = new Map<number, SoundSample>();
+    for (const sample of [...(stored.samples ?? []), ...recording.samples]) {
+      if (sample.second >= recording.duration) continue;
+      samplesBySecond.set(sample.second, sample);
+    }
+    const eventsById = new Map(
+      (stored.snoreEvents ?? []).map((event) => [event.id, event]),
+    );
+    for (const event of recording.snoreEvents ?? []) {
+      const storedEvent = eventsById.get(event.id);
+      eventsById.set(event.id, {
+        ...event,
+        userReview: event.userReview ?? storedEvent?.userReview,
+        userNote: event.userNote ?? storedEvent?.userNote,
+      });
+    }
+    const snoreEvents =
+      recording.snoreEvents !== undefined || stored.snoreEvents !== undefined
+        ? [...eventsById.values()].sort(
+            (left, right) => left.startSecond - right.startSecond,
+          )
+        : undefined;
+    return {
+      ...recording,
+      recoveryPending: false,
+      ...(snoreEvents ? { snoreEvents } : {}),
+      samples: [...samplesBySecond.values()].sort(
+        (left, right) => left.second - right.second,
+      ),
+    };
+  });
 
 function updateRecording(
   recordingId: string,
@@ -314,10 +545,24 @@ function updateRecording(
       new Promise<void>((resolve, reject) => {
         const tx = db.transaction("recordings", "readwrite");
         const store = tx.objectStore("recordings");
+        let failure: Error | undefined;
         const request = store.get(recordingId);
         request.onsuccess = () => {
           const row = request.result as Recording | undefined;
-          if (row) store.put(update(row));
+          if (!row) {
+            failure = new Error("Запись не найдена в локальном хранилище.");
+            tx.abort();
+            return;
+          }
+          try {
+            store.put(update(row));
+          } catch (error) {
+            failure =
+              error instanceof Error
+                ? error
+                : new Error("Не удалось обновить запись.");
+            tx.abort();
+          }
         };
         tx.oncomplete = () => {
           db.close();
@@ -325,14 +570,41 @@ function updateRecording(
         };
         tx.onerror = () => {
           db.close();
-          reject(tx.error ?? new Error("Не удалось сохранить анализ звука."));
+          reject(
+            failure ??
+              tx.error ??
+              new Error("Не удалось сохранить анализ звука."),
+          );
         };
         tx.onabort = () => {
           db.close();
-          reject(tx.error ?? new Error("Сохранение анализа звука прервано."));
+          reject(
+            failure ??
+              tx.error ??
+              new Error("Сохранение анализа звука прервано."),
+          );
         };
       }),
   );
+}
+
+export function saveRespiratoryAcousticEvent(
+  recordingId: string,
+  event: RespiratoryAcousticEvent,
+) {
+  return updateRecording(recordingId, (row) => {
+    const events =
+      normalizeRespiratoryAcousticEvents(row.respiratoryAcousticEvents) ?? [];
+    const index = events.findIndex((item) => item.id === event.id);
+    if (index < 0) events.push(event);
+    else events[index] = event;
+    return {
+      ...row,
+      respiratoryAcousticEvents: events
+        .sort((a, b) => a.startSecond - b.startSecond)
+        .slice(-500),
+    };
+  });
 }
 
 export function saveSnoreEvent(recordingId: string, event: SnoreEvent) {
@@ -340,55 +612,422 @@ export function saveSnoreEvent(recordingId: string, event: SnoreEvent) {
     const events = [...(row.snoreEvents ?? [])];
     const existing = events.findIndex((item) => item.id === event.id);
     if (existing < 0) events.push(event);
-    else events[existing] = event;
+    else
+      events[existing] = {
+        ...event,
+        userReview: event.userReview ?? events[existing].userReview,
+        userNote: event.userNote ?? events[existing].userNote,
+      };
     events.sort((a, b) => a.startSecond - b.startSecond);
     return { ...row, snoreEvents: events };
   });
+}
+
+export function saveSnoreEventReview(
+  recordingId: string,
+  eventId: string,
+  userReview: SnoreEventReview | undefined,
+  userNote: string,
+  expected?: Pick<SnoreEvent, "userReview" | "userNote">,
+) {
+  return updateRecording(recordingId, (row) => {
+    const events = row.snoreEvents ?? [];
+    const candidates = row.snoreReviewCandidates ?? [];
+    const current =
+      events.find((event) => event.id === eventId) ??
+      candidates.find((event) => event.id === eventId);
+    if (!current) throw new Error("Метка звука больше не найдена в записи.");
+    if (
+      expected &&
+      (current.userReview !== expected.userReview ||
+        (current.userNote ?? "") !== (expected.userNote ?? ""))
+    )
+      throw new Error(
+        "Оценка этой метки изменена в другой вкладке. Закройте и откройте запись заново перед сохранением.",
+      );
+    return {
+      ...row,
+      snoreEvents: events.map((event) =>
+        event.id === eventId
+          ? {
+              ...event,
+              userReview,
+              userNote: userNote.trim().slice(0, 500) || undefined,
+            }
+          : event,
+      ),
+      snoreReviewCandidates: candidates.map((event) =>
+        event.id === eventId
+          ? {
+              ...event,
+              userReview,
+              userNote: userNote.trim().slice(0, 500) || undefined,
+            }
+          : event,
+      ),
+    };
+  });
+}
+
+export function touchRecording(recordingId: string, now = Date.now()) {
+  return updateRecording(recordingId, (row) => {
+    if (row.status === "recording") return { ...row, lastActivityAt: now };
+    if (
+      row.status === "interrupted" &&
+      row.recoveryPending &&
+      Number.isFinite(row.endedAt) &&
+      Math.abs(now - row.endedAt!) <= RECORDING_STALE_AFTER_MS
+    )
+      return {
+        ...row,
+        status: "recording",
+        recoveryPending: false,
+        lastActivityAt: now,
+      };
+    return row;
+  });
+}
+
+export function saveRecordingBiometrics(
+  recordingId: string,
+  biometrics: BiometricSample[],
+) {
+  return updateRecording(recordingId, (row) => ({
+    ...row,
+    biometrics: normalizeBiometrics(biometrics) ?? [],
+  }));
 }
 
 export function updateSnoreAnalysisStatus(
   recordingId: string,
   status: SnoreAnalysisStatus,
 ) {
-  return updateRecording(recordingId, (row) => ({
-    ...row,
-    snoreAnalysisStatus: status,
-  }));
+  return updateRecording(recordingId, (row) => {
+    if (
+      status === "ready" &&
+      (row.status !== "recording" || row.snoreAnalysisStatus === "incomplete")
+    )
+      return row;
+    return { ...row, snoreAnalysisStatus: status };
+  });
 }
+const validTimestamp = (value: number | undefined) =>
+  typeof value === "number" &&
+  Number.isFinite(value) &&
+  Number.isFinite(new Date(value).getTime())
+    ? value
+    : undefined;
+
+const isBiometricSample = (value: unknown): value is BiometricSample => {
+  if (typeof value !== "object" || value === null) return false;
+  const sample = value as Partial<BiometricSample>;
+  return (
+    typeof sample.timestamp === "number" &&
+    Number.isFinite(sample.timestamp) &&
+    Number.isFinite(new Date(sample.timestamp).getTime()) &&
+    (sample.heartRate === undefined ||
+      (Number.isFinite(sample.heartRate) &&
+        sample.heartRate! >= 20 &&
+        sample.heartRate! <= 250)) &&
+    (sample.spo2 === undefined ||
+      (Number.isFinite(sample.spo2) &&
+        sample.spo2! >= 50 &&
+        sample.spo2! <= 100)) &&
+    (sample.motion === undefined ||
+      (Number.isFinite(sample.motion) && Math.abs(sample.motion!) < 1e6)) &&
+    (sample.sleepStage === undefined ||
+      (typeof sample.sleepStage === "string" &&
+        sample.sleepStage.length <= 100))
+  );
+};
+
+const normalizeBiometrics = (
+  values: unknown,
+): BiometricSample[] | undefined => {
+  if (!Array.isArray(values)) return undefined;
+  const byTimestamp = new Map<number, BiometricSample>();
+  for (const value of values) {
+    if (!isBiometricSample(value)) continue;
+    const { timestamp, heartRate, spo2, motion, sleepStage } = value;
+    byTimestamp.set(timestamp, {
+      timestamp,
+      ...(heartRate !== undefined ? { heartRate } : {}),
+      ...(spo2 !== undefined ? { spo2 } : {}),
+      ...(motion !== undefined ? { motion } : {}),
+      ...(sleepStage !== undefined
+        ? { sleepStage: sleepStage.slice(0, 100) }
+        : {}),
+    });
+  }
+  return [...byTimestamp.values()]
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .slice(-20_000);
+};
+
+const isSoundSample = (value: unknown): value is SoundSample => {
+  if (typeof value !== "object" || value === null) return false;
+  const sample = value as Partial<SoundSample>;
+  return (
+    typeof sample.second === "number" &&
+    Number.isFinite(sample.second) &&
+    sample.second >= 0 &&
+    typeof sample.rms === "number" &&
+    Number.isFinite(sample.rms) &&
+    sample.rms >= 0 &&
+    sample.rms <= 1 &&
+    typeof sample.peak === "number" &&
+    Number.isFinite(sample.peak) &&
+    sample.peak >= 0 &&
+    sample.peak <= 1
+  );
+};
+
+const isSnoreEvent = (value: unknown): value is SnoreEvent => {
+  if (typeof value !== "object" || value === null) return false;
+  const event = value as Partial<SnoreEvent>;
+  return (
+    typeof event.id === "string" &&
+    event.id.length > 0 &&
+    typeof event.startSecond === "number" &&
+    Number.isFinite(event.startSecond) &&
+    event.startSecond >= 0 &&
+    typeof event.endSecond === "number" &&
+    Number.isFinite(event.endSecond) &&
+    event.endSecond > event.startSecond &&
+    typeof event.score === "number" &&
+    Number.isFinite(event.score) &&
+    event.score >= 0 &&
+    event.score <= 1 &&
+    typeof event.model === "string" &&
+    event.model.length > 0
+  );
+};
+
+const normalizeSnoreEvent = (event: SnoreEvent): SnoreEvent => {
+  const { userReview, userNote, personalizationEmbedding, ...modelEvent } =
+    event;
+  const validEmbedding =
+    event.score >= 0.45 &&
+    event.score <= 0.8 &&
+    Array.isArray(personalizationEmbedding) &&
+    personalizationEmbedding.length === 1_024 &&
+    personalizationEmbedding.every(
+      (value) => Number.isFinite(value) && Math.abs(value) < 1e6,
+    );
+  return {
+    ...modelEvent,
+    ...(validEmbedding ? { personalizationEmbedding } : {}),
+    ...(userReview === "sounds_like_snore" || userReview === "other_sound"
+      ? { userReview }
+      : {}),
+    ...(typeof userNote === "string"
+      ? { userNote: userNote.slice(0, 500) }
+      : {}),
+  };
+};
+
+const normalizeSoundSamples = (values: unknown): SoundSample[] => {
+  if (!Array.isArray(values)) return [];
+  const samplesBySecond = new Map<number, SoundSample>();
+  for (const value of values) {
+    if (isSoundSample(value)) samplesBySecond.set(value.second, value);
+  }
+  return [...samplesBySecond.values()].sort(
+    (left, right) => left.second - right.second,
+  );
+};
+
+const normalizeSnoreEvents = (values: unknown): SnoreEvent[] | undefined => {
+  if (!Array.isArray(values)) return undefined;
+  const eventsById = new Map<string, SnoreEvent>();
+  for (const value of values) {
+    if (!isSnoreEvent(value)) continue;
+    const event = normalizeSnoreEvent(value);
+    const previous = eventsById.get(event.id);
+    const userReview = event.userReview ?? previous?.userReview;
+    const userNote = event.userNote ?? previous?.userNote;
+    eventsById.set(event.id, {
+      ...event,
+      ...(userReview ? { userReview } : {}),
+      ...(userNote ? { userNote } : {}),
+    });
+  }
+  return [...eventsById.values()].sort(
+    (left, right) => left.startSecond - right.startSecond,
+  );
+};
+
+const normalizeRespiratoryAcousticEvents = (
+  values: unknown,
+): RespiratoryAcousticEvent[] | undefined => {
+  if (!Array.isArray(values)) return undefined;
+  return values
+    .flatMap((value): RespiratoryAcousticEvent[] => {
+      if (typeof value !== "object" || value === null) return [];
+      const item = value as Partial<RespiratoryAcousticEvent>;
+      if (
+        typeof item.id !== "string" ||
+        item.id.length === 0 ||
+        (item.kind !== "pause-like-transition" &&
+          item.kind !== "gasp-like-sound" &&
+          item.kind !== "other-respiratory-pattern") ||
+        !Number.isFinite(item.startSecond) ||
+        item.startSecond! < 0 ||
+        !Number.isFinite(item.endSecond) ||
+        item.endSecond! <= item.startSecond! ||
+        !Number.isFinite(item.score) ||
+        item.score! < 0 ||
+        item.score! > 1 ||
+        typeof item.model !== "string" ||
+        item.model.length === 0
+      )
+        return [];
+      return [
+        {
+          id: item.id,
+          kind: item.kind,
+          startSecond: item.startSecond!,
+          endSecond: item.endSecond!,
+          score: item.score!,
+          model: item.model.slice(0, 100),
+        },
+      ];
+    })
+    .slice(0, 500);
+};
+
+const normalizeRecording = (row: Recording): Recording => ({
+  ...row,
+  startedAt: validTimestamp(row.startedAt) ?? 0,
+  lastActivityAt: validTimestamp(row.lastActivityAt),
+  endedAt: validTimestamp(row.endedAt),
+  recoveryPending: row.recoveryPending === true,
+  status:
+    row.status === undefined
+      ? "ready"
+      : row.status === "recording" ||
+          row.status === "interrupted" ||
+          row.status === "ready"
+        ? row.status
+        : "interrupted",
+  samples: normalizeSoundSamples(row.samples),
+  biometrics: normalizeBiometrics(row.biometrics),
+  snoreEvents: normalizeSnoreEvents(row.snoreEvents),
+  respiratoryAcousticEvents: normalizeRespiratoryAcousticEvents(
+    row.respiratoryAcousticEvents,
+  ),
+  snoreReviewCandidates: (normalizeSnoreEvents(row.snoreReviewCandidates) ?? [])
+    .filter(
+      (event): event is SnoreReviewCandidate =>
+        event.personalizationEmbedding !== undefined,
+    )
+    .slice(0, 5),
+  snoreAnalysisStatus:
+    row.snoreAnalysisStatus === "ready" ||
+    row.snoreAnalysisStatus === "unavailable" ||
+    row.snoreAnalysisStatus === "incomplete"
+      ? row.snoreAnalysisStatus
+      : undefined,
+  size: Number.isFinite(row.size) && row.size >= 0 ? row.size : 0,
+  duration:
+    Number.isFinite(row.duration) && row.duration >= 0 ? row.duration : 0,
+  snoreAnalysisCoverage: Number.isFinite(row.snoreAnalysisCoverage)
+    ? Math.max(0, Math.min(1, row.snoreAnalysisCoverage!))
+    : undefined,
+});
+
 export const listRecordings = async (): Promise<Recording[]> =>
   (
-    await run<Recording[]>("recordings", (tx) =>
-      tx.objectStore("recordings").getAll(),
+    await run<Recording[]>(
+      "recordings",
+      (tx) => tx.objectStore("recordings").getAll(),
+      "readonly",
     )
   )
-    .map((row) => ({
-      ...row,
-      status: row.status ?? "ready",
-      samples: row.samples ?? [],
-      size: row.size ?? 0,
-      duration: row.duration ?? 0,
-    }))
+    .map(normalizeRecording)
     .sort((a, b) => b.startedAt - a.startedAt);
-export const getRecording = (id: string) =>
-  run<Recording | undefined>("recordings", (tx) =>
-    tx.objectStore("recordings").get(id),
+export async function getRecording(id: string) {
+  const row = await run<Recording | undefined>(
+    "recordings",
+    (tx) => tx.objectStore("recordings").get(id),
+    "readonly",
   );
+  return row ? normalizeRecording(row) : undefined;
+}
 
-export async function recoverInterruptedRecordings(): Promise<Recording[]> {
+async function recoverIfStillStale(
+  recordingId: string,
+  now: number,
+  staleAfterMs: number,
+): Promise<Recording | undefined> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("recordings", "readwrite");
+    const store = tx.objectStore("recordings");
+    let recovered: Recording | undefined;
+    const request = store.get(recordingId);
+    request.onsuccess = () => {
+      const value = request.result as Recording | undefined;
+      if (!value || value.status !== "recording") return;
+      const current = normalizeRecording(value);
+      const lastActivityAt =
+        current.lastActivityAt ?? current.startedAt + current.duration * 1_000;
+      if (!isStaleActivity(lastActivityAt, now, staleAfterMs)) return;
+      recovered = {
+        ...current,
+        status: "interrupted",
+        endedAt: Date.now(),
+        recoveryPending: true,
+        samples: (current.samples ?? []).filter(
+          (sample) => sample.second < current.duration,
+        ),
+        ...(current.snoreEvents
+          ? {
+              snoreEvents: current.snoreEvents
+                .filter((event) => event.startSecond < current.duration)
+                .map((event) => ({
+                  ...event,
+                  endSecond: Math.min(event.endSecond, current.duration),
+                }))
+                .filter((event) => event.endSecond > event.startSecond),
+            }
+          : {}),
+        ...(current.snoreAnalysisStatus !== "unavailable"
+          ? { snoreAnalysisStatus: "incomplete" as const }
+          : {}),
+      };
+      store.put(recovered);
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(recovered);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error("Не удалось восстановить запись."));
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? new Error("Восстановление записи прервано."));
+    };
+  });
+}
+
+export async function recoverInterruptedRecordings(
+  now = Date.now(),
+  staleAfterMs = RECORDING_STALE_AFTER_MS,
+): Promise<Recording[]> {
   const rows = await listRecordings();
-  const pending = rows.filter((row) => row.status === "recording");
+  const pending = rows.filter((row) => {
+    if (row.status !== "recording") return false;
+    const lastActivityAt =
+      row.lastActivityAt ?? row.startedAt + row.duration * 1_000;
+    return isStaleActivity(lastActivityAt, now, staleAfterMs);
+  });
   const recovered: Recording[] = [];
   for (const row of pending) {
-    const recoveredRow: Recording = {
-      ...row,
-      status: "interrupted",
-      endedAt: Date.now(),
-      ...(row.snoreAnalysisStatus && row.snoreAnalysisStatus !== "unavailable"
-        ? { snoreAnalysisStatus: "incomplete" as const }
-        : {}),
-    };
-    await finishRecording(recoveredRow);
-    recovered.push(recoveredRow);
+    const recoveredRow = await recoverIfStillStale(row.id, now, staleAfterMs);
+    if (recoveredRow) recovered.push(recoveredRow);
   }
   return recovered;
 }
@@ -420,45 +1059,138 @@ export async function getRecordingBlob(id: string): Promise<Blob> {
   });
 }
 
-export const getJournal = (id: string) =>
-  run<NightJournal | undefined>("journal", (tx) =>
-    tx.objectStore("journal").get(id),
-  );
-export const saveJournal = (journal: NightJournal) =>
-  run("journal", (tx) => tx.objectStore("journal").put(journal));
-export const getSettings = async (): Promise<AppSettings> => {
-  const stored = await run<
-    { key: string; value: Partial<AppSettings> } | undefined
-  >("settings", (tx) => tx.objectStore("settings").get("app"));
-  const value = stored?.value;
+function normalizeJournal(
+  value: unknown,
+  recordingId: string,
+): NightJournal | undefined {
+  if (!isRecord(value)) return undefined;
+  const rested = value.rested;
+  const position = value.position;
+  const updatedAt = value.updatedAt;
   return {
-    ...DEFAULT_SETTINGS,
-    ...value,
-    profile: { ...DEFAULT_SETTINGS.profile, ...value?.profile },
-    alarm: { ...DEFAULT_SETTINGS.alarm, ...value?.alarm },
+    recordingId,
+    alcohol: typeof value.alcohol === "boolean" ? value.alcohol : false,
+    caffeine: typeof value.caffeine === "boolean" ? value.caffeine : false,
+    lateMeal: typeof value.lateMeal === "boolean" ? value.lateMeal : false,
+    congestion:
+      typeof value.congestion === "boolean" ? value.congestion : false,
+    ...(typeof value.nicotine === "boolean"
+      ? { nicotine: value.nicotine }
+      : {}),
+    ...(typeof value.eveningExercise === "boolean"
+      ? { eveningExercise: value.eveningExercise }
+      : {}),
+    ...(typeof value.witnessedBreathingPause === "boolean"
+      ? { witnessedBreathingPause: value.witnessedBreathingPause }
+      : {}),
+    ...(typeof value.gaspingOrChoking === "boolean"
+      ? { gaspingOrChoking: value.gaspingOrChoking }
+      : {}),
+    ...(typeof value.daytimeSleepiness === "boolean"
+      ? { daytimeSleepiness: value.daytimeSleepiness }
+      : {}),
+    ...(typeof value.morningHeadache === "boolean"
+      ? { morningHeadache: value.morningHeadache }
+      : {}),
+    position:
+      position === "side" || position === "back" || position === "stomach"
+        ? position
+        : "unknown",
+    ...(Array.isArray(value.devicesUsed)
+      ? {
+          devicesUsed: [...new Set(value.devicesUsed)].filter(
+            (device): device is SleepDeviceId =>
+              typeof device === "string" &&
+              SLEEP_DEVICE_OPTIONS.some((option) => option.id === device),
+          ),
+        }
+      : {}),
+    rested:
+      typeof rested === "number" &&
+      Number.isInteger(rested) &&
+      rested >= 1 &&
+      rested <= 5
+        ? rested
+        : 3,
+    note: typeof value.note === "string" ? value.note.slice(0, 1_000) : "",
+    ...(typeof value.remedies === "string"
+      ? { remedies: value.remedies.slice(0, 1_000) }
+      : {}),
+    updatedAt:
+      typeof updatedAt === "number" &&
+      Number.isFinite(updatedAt) &&
+      Number.isFinite(new Date(updatedAt).getTime())
+        ? updatedAt
+        : 0,
   };
-};
-export const saveSettings = (settings: Partial<AppSettings>) =>
-  run("settings", (tx) =>
-    tx.objectStore("settings").put({ key: "app", value: settings }),
-  );
+}
 
-export async function removeRecording(id: string) {
+export async function getJournal(id: string) {
+  const value = await run<unknown>(
+    "journal",
+    (tx) => tx.objectStore("journal").get(id),
+    "readonly",
+  );
+  return normalizeJournal(value, id);
+}
+export async function saveJournal(
+  journal: NightJournal,
+  expectedUpdatedAt = journal.updatedAt,
+) {
+  if (typeof journal.recordingId !== "string" || !journal.recordingId)
+    throw new Error("Не указана запись для дневника.");
+  const normalized = normalizeJournal(journal, journal.recordingId);
+  if (!normalized) throw new Error("Данные дневника имеют неверный формат.");
+  const expectedVersion =
+    Number.isFinite(expectedUpdatedAt) &&
+    Number.isFinite(new Date(expectedUpdatedAt).getTime())
+      ? expectedUpdatedAt
+      : 0;
   const db = await openDb();
   return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(["recordings", "parts", "journal"], "readwrite");
-    tx.objectStore("recordings").delete(id);
-    tx.objectStore("journal").delete(id);
-    const parts = tx.objectStore("parts");
-    const request = parts
-      .index("by-recording")
-      .openKeyCursor(IDBKeyRange.only(id));
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (cursor) {
-        parts.delete(cursor.primaryKey);
-        cursor.continue();
+    const tx = db.transaction(["recordings", "journal"], "readwrite");
+    let failure: Error | undefined;
+    let recordingLoaded = false;
+    let journalLoaded = false;
+    let recordingExists = false;
+    let existingJournal: unknown;
+    const persist = () => {
+      if (!recordingLoaded || !journalLoaded) return;
+      if (!recordingExists) {
+        failure = new Error("Запись удалена до сохранения заметки.");
+        tx.abort();
+        return;
       }
+      const current = normalizeJournal(existingJournal, journal.recordingId);
+      if (current && current.updatedAt !== expectedVersion) {
+        failure = new Error(
+          "Дневник изменён в другой вкладке. Закройте и откройте его заново перед сохранением.",
+        );
+        tx.abort();
+        return;
+      }
+      tx.objectStore("journal").put(
+        current
+          ? {
+              ...normalized,
+              updatedAt: Math.max(normalized.updatedAt, current.updatedAt + 1),
+            }
+          : normalized,
+      );
+    };
+    const recordingRequest = tx
+      .objectStore("recordings")
+      .get(journal.recordingId);
+    recordingRequest.onsuccess = () => {
+      recordingExists = Boolean(recordingRequest.result);
+      recordingLoaded = true;
+      persist();
+    };
+    const journalRequest = tx.objectStore("journal").get(journal.recordingId);
+    journalRequest.onsuccess = () => {
+      existingJournal = journalRequest.result;
+      journalLoaded = true;
+      persist();
     };
     tx.oncomplete = () => {
       db.close();
@@ -466,11 +1198,335 @@ export async function removeRecording(id: string) {
     };
     tx.onerror = () => {
       db.close();
-      reject(tx.error);
+      reject(failure ?? tx.error ?? new Error("Не удалось сохранить заметку."));
     };
     tx.onabort = () => {
       db.close();
-      reject(tx.error);
+      reject(failure ?? tx.error ?? new Error("Сохранение заметки прервано."));
+    };
+  });
+}
+const alarmSounds: AlarmSound[] = [
+  "soft-chime",
+  "wood-bird",
+  "warm-bell",
+  "ocean",
+  "rain",
+  "piano",
+  "custom",
+];
+const wakeWindows = [0, 10, 20, 30];
+const fadeDurations = [5, 15, 30, 60];
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isClockTime = (value: unknown): value is string =>
+  typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+const normalizeRepeatDays = (value: unknown, fallback: number[]) => {
+  if (!Array.isArray(value)) return [...fallback];
+  const days = [
+    ...new Set(
+      value.filter(
+        (day): day is number =>
+          Number.isInteger(day) &&
+          typeof day === "number" &&
+          day >= 0 &&
+          day <= 6,
+      ),
+    ),
+  ].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+  return days.length ? days : [...fallback];
+};
+function normalizeExtraSchedules(value: unknown, wakeWindow: number) {
+  if (!Array.isArray(value)) return [];
+  const ids = new Set<string>(["main"]);
+  return value.flatMap((item, index): AlarmSchedule[] => {
+    if (!isRecord(item)) return [];
+    const { id, time } = item;
+    if (
+      typeof id !== "string" ||
+      !id.trim() ||
+      ids.has(id) ||
+      !isClockTime(time) ||
+      typeof item.enabled !== "boolean"
+    )
+      return [];
+    ids.add(id);
+    const label =
+      typeof item.label === "string" && item.label.trim()
+        ? item.label.trim().slice(0, 80)
+        : `Будильник ${index + 2}`;
+    const bedtime = isClockTime(item.bedtime)
+      ? item.bedtime
+      : DEFAULT_SETTINGS.alarm.bedtime;
+    const itemWakeWindow =
+      typeof item.wakeWindowMinutes === "number" &&
+      wakeWindows.includes(item.wakeWindowMinutes)
+        ? item.wakeWindowMinutes
+        : wakeWindow;
+    return [
+      {
+        id,
+        label,
+        enabled: item.enabled,
+        time,
+        bedtime,
+        repeatDays: normalizeRepeatDays(
+          item.repeatDays,
+          DEFAULT_SETTINGS.alarm.repeatDays,
+        ),
+        wakeWindowMinutes: itemWakeWindow,
+      },
+    ];
+  });
+}
+function normalizeProfile(value: unknown): UserProfile {
+  const profile = isRecord(value) ? value : {};
+  const weightKg = profile.weightKg;
+  const heightCm = profile.heightCm;
+  return {
+    name:
+      typeof profile.name === "string"
+        ? profile.name
+        : DEFAULT_SETTINGS.profile.name,
+    birthDate:
+      typeof profile.birthDate === "string"
+        ? profile.birthDate
+        : DEFAULT_SETTINGS.profile.birthDate,
+    sex:
+      profile.sex === "female" || profile.sex === "male"
+        ? profile.sex
+        : DEFAULT_SETTINGS.profile.sex,
+    weightKg:
+      typeof weightKg === "number" &&
+      Number.isFinite(weightKg) &&
+      weightKg >= 1 &&
+      weightKg <= 500
+        ? weightKg
+        : null,
+    heightCm:
+      typeof heightCm === "number" &&
+      Number.isFinite(heightCm) &&
+      heightCm >= 50 &&
+      heightCm <= 250
+        ? heightCm
+        : null,
+    knownConditions:
+      typeof profile.knownConditions === "string"
+        ? profile.knownConditions
+        : DEFAULT_SETTINGS.profile.knownConditions,
+    setupComplete:
+      typeof profile.setupComplete === "boolean"
+        ? profile.setupComplete
+        : DEFAULT_SETTINGS.profile.setupComplete,
+  };
+}
+
+function mergeAlarmSettings(
+  ...sources: (Partial<AlarmSettings> | undefined)[]
+): AlarmSettings {
+  const alarm = Object.assign({}, DEFAULT_SETTINGS.alarm, ...sources) as Record<
+    string,
+    unknown
+  >;
+  const wakeWindow =
+    typeof alarm.wakeWindowMinutes === "number" &&
+    wakeWindows.includes(alarm.wakeWindowMinutes)
+      ? alarm.wakeWindowMinutes
+      : DEFAULT_SETTINGS.alarm.wakeWindowMinutes;
+  const customAudioData =
+    typeof alarm.customAudioData === "string" &&
+    alarm.customAudioData.length <= 15 * 1024 * 1024 * (4 / 3) + 256 &&
+    /^data:[^,\s]+;base64,[A-Za-z0-9+/]+={0,2}$/i.test(alarm.customAudioData)
+      ? alarm.customAudioData
+      : undefined;
+  const sound = alarmSounds.includes(alarm.sound as AlarmSound)
+    ? (alarm.sound as AlarmSound)
+    : DEFAULT_SETTINGS.alarm.sound;
+  const normalizedAlarm = { ...alarm };
+  delete normalizedAlarm.customAudioData;
+  delete normalizedAlarm.customAudioName;
+  return {
+    ...DEFAULT_SETTINGS.alarm,
+    ...normalizedAlarm,
+    enabled:
+      typeof alarm.enabled === "boolean"
+        ? alarm.enabled
+        : DEFAULT_SETTINGS.alarm.enabled,
+    time: isClockTime(alarm.time) ? alarm.time : DEFAULT_SETTINGS.alarm.time,
+    bedtime: isClockTime(alarm.bedtime)
+      ? alarm.bedtime
+      : DEFAULT_SETTINGS.alarm.bedtime,
+    repeatDays: normalizeRepeatDays(
+      alarm.repeatDays,
+      DEFAULT_SETTINGS.alarm.repeatDays,
+    ),
+    wakeWindowMinutes: wakeWindow,
+    volume:
+      typeof alarm.volume === "number" && Number.isFinite(alarm.volume)
+        ? Math.max(0, Math.min(1, alarm.volume))
+        : DEFAULT_SETTINGS.alarm.volume,
+    sound:
+      sound === "custom" && !customAudioData
+        ? DEFAULT_SETTINGS.alarm.sound
+        : sound,
+    ...(customAudioData
+      ? {
+          customAudioData,
+          customAudioName:
+            typeof alarm.customAudioName === "string"
+              ? alarm.customAudioName.slice(0, 255)
+              : "",
+        }
+      : {}),
+    fadeSeconds: fadeDurations.includes(alarm.fadeSeconds as number)
+      ? (alarm.fadeSeconds as number)
+      : DEFAULT_SETTINGS.alarm.fadeSeconds,
+    stopRecordingAtAlarm:
+      typeof alarm.stopRecordingAtAlarm === "boolean"
+        ? alarm.stopRecordingAtAlarm
+        : DEFAULT_SETTINGS.alarm.stopRecordingAtAlarm,
+    extraSchedules: normalizeExtraSchedules(alarm.extraSchedules, wakeWindow),
+  };
+}
+
+function normalizeSettingsValue(stored: unknown): AppSettings {
+  const value = isRecord(stored) && isRecord(stored.value) ? stored.value : {};
+  const bitrate = value.bitrate;
+  const snoreThreshold = value.snoreThreshold;
+  return {
+    deviceId:
+      typeof value.deviceId === "string"
+        ? value.deviceId
+        : DEFAULT_SETTINGS.deviceId,
+    bitrate:
+      typeof bitrate === "number" && [16_000, 20_000, 32_000].includes(bitrate)
+        ? bitrate
+        : DEFAULT_SETTINGS.bitrate,
+    keepAwake:
+      typeof value.keepAwake === "boolean"
+        ? value.keepAwake
+        : DEFAULT_SETTINGS.keepAwake,
+    snoreThreshold:
+      typeof snoreThreshold === "number" &&
+      Number.isFinite(snoreThreshold) &&
+      snoreThreshold >= 0.5 &&
+      snoreThreshold <= 0.95
+        ? snoreThreshold
+        : DEFAULT_SETTINGS.snoreThreshold,
+    profile: normalizeProfile(value.profile),
+    alarm: mergeAlarmSettings(
+      isRecord(value.alarm)
+        ? (value.alarm as Partial<AlarmSettings>)
+        : undefined,
+    ),
+  };
+}
+
+export const getSettings = async (): Promise<AppSettings> =>
+  normalizeSettingsValue(
+    await run<unknown>(
+      "settings",
+      (tx) => tx.objectStore("settings").get("app"),
+      "readonly",
+    ),
+  );
+export async function saveSettings(
+  settings: Partial<Omit<AppSettings, "profile" | "alarm">> & {
+    profile?: Partial<UserProfile>;
+    alarm?: Partial<AlarmSettings>;
+  },
+) {
+  const db = await openDb();
+  return new Promise<AppSettings>((resolve, reject) => {
+    const tx = db.transaction("settings", "readwrite");
+    const store = tx.objectStore("settings");
+    let failure: Error | undefined;
+    let savedValue: AppSettings;
+    const request = store.get("app");
+    request.onsuccess = () => {
+      const current = (
+        request.result as
+          { key: string; value?: Partial<AppSettings> } | undefined
+      )?.value;
+      const value: AppSettings = {
+        ...DEFAULT_SETTINGS,
+        ...current,
+        ...settings,
+        profile: normalizeProfile({
+          ...DEFAULT_SETTINGS.profile,
+          ...current?.profile,
+          ...settings.profile,
+        }),
+        alarm: mergeAlarmSettings(current?.alarm, settings.alarm),
+      };
+      savedValue = normalizeSettingsValue({ key: "app", value });
+      store.put({ key: "app", value: savedValue });
+    };
+    request.onerror = () => {
+      failure = request.error ?? new Error("Не удалось прочитать настройки.");
+      tx.abort();
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(savedValue);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(
+        failure ?? tx.error ?? new Error("Не удалось сохранить настройки."),
+      );
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(failure ?? tx.error ?? new Error("Сохранение настроек прервано."));
+    };
+  });
+}
+
+export async function removeRecording(id: string) {
+  const db = await openDb();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(["recordings", "parts", "journal"], "readwrite");
+    const recordings = tx.objectStore("recordings");
+    const parts = tx.objectStore("parts");
+    let failure: Error | undefined;
+    const recordingRequest = recordings.get(id);
+    recordingRequest.onsuccess = () => {
+      const recording = recordingRequest.result as Recording | undefined;
+      if (recording && hasLiveRecording([recording])) {
+        failure = new Error("Завершите активную запись перед её удалением.");
+        tx.abort();
+        return;
+      }
+      recordings.delete(id);
+      tx.objectStore("journal").delete(id);
+      const request = parts
+        .index("by-recording")
+        .openKeyCursor(IDBKeyRange.only(id));
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (cursor) {
+          parts.delete(cursor.primaryKey);
+          cursor.continue();
+        }
+      };
+    };
+    recordingRequest.onerror = () => {
+      failure =
+        recordingRequest.error ?? new Error("Не удалось проверить запись.");
+      tx.abort();
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(failure ?? tx.error);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(failure ?? tx.error);
     };
   });
 }
@@ -482,31 +1538,146 @@ export async function clearAllData() {
       ["recordings", "parts", "journal", "settings"],
       "readwrite",
     );
-    tx.objectStore("recordings").clear();
-    tx.objectStore("parts").clear();
-    tx.objectStore("journal").clear();
-    tx.objectStore("settings").clear();
+    let failure: Error | undefined;
+    const request = tx.objectStore("recordings").getAll();
+    request.onsuccess = () => {
+      if (hasLiveRecording(request.result as Recording[])) {
+        failure = new Error(
+          "Завершите запись в другой вкладке перед удалением всех данных.",
+        );
+        tx.abort();
+        return;
+      }
+      tx.objectStore("recordings").clear();
+      tx.objectStore("parts").clear();
+      tx.objectStore("journal").clear();
+      tx.objectStore("settings").clear();
+    };
+    request.onerror = () => {
+      failure = request.error ?? new Error("Не удалось проверить записи.");
+      tx.abort();
+    };
     tx.oncomplete = () => {
       db.close();
       resolve();
     };
     tx.onerror = () => {
       db.close();
-      reject(tx.error);
+      reject(failure ?? tx.error ?? new Error("Не удалось удалить данные."));
     };
     tx.onabort = () => {
       db.close();
-      reject(tx.error ?? new Error("Удаление данных прервано."));
+      reject(failure ?? tx.error ?? new Error("Удаление данных прервано."));
+    };
+  });
+}
+
+export async function getLocalBackupSnapshot() {
+  const db = await openDb();
+  return new Promise<{
+    settings: AppSettings;
+    recordings: { recording: Recording; journal: NightJournal | null }[];
+  }>((resolve, reject) => {
+    const tx = db.transaction(
+      ["settings", "recordings", "journal"],
+      "readonly",
+    );
+    const settingsRequest = tx.objectStore("settings").get("app");
+    const recordingsRequest = tx.objectStore("recordings").getAll();
+    const journalsRequest = tx.objectStore("journal").getAll();
+    let settings: AppSettings = DEFAULT_SETTINGS;
+    let recordings: Recording[] = [];
+    let journals: NightJournal[] = [];
+    settingsRequest.onsuccess = () => {
+      settings = normalizeSettingsValue(settingsRequest.result);
+    };
+    recordingsRequest.onsuccess = () => {
+      recordings = (recordingsRequest.result as Recording[]).map(
+        normalizeRecording,
+      );
+    };
+    journalsRequest.onsuccess = () => {
+      journals = (journalsRequest.result as NightJournal[])
+        .map((journal) => normalizeJournal(journal, journal.recordingId))
+        .filter((journal) => journal !== undefined);
+    };
+    tx.oncomplete = () => {
+      db.close();
+      const journalsById = new Map(
+        journals.map((journal) => [journal.recordingId, journal]),
+      );
+      resolve({
+        settings,
+        recordings: recordings
+          .sort((left, right) => right.startedAt - left.startedAt)
+          .map((recording) => ({
+            recording,
+            journal: journalsById.get(recording.id) ?? null,
+          })),
+      });
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error("Не удалось прочитать резервную копию."));
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? new Error("Чтение резервной копии прервано."));
     };
   });
 }
 
 export async function exportRecording(id: string) {
-  const [recording, blob, journal] = await Promise.all([
-    getRecording(id),
-    getRecordingBlob(id),
-    getJournal(id),
-  ]);
-  if (!recording) throw new Error("Запись не найдена.");
-  return { recording, blob, journal };
+  const db = await openDb();
+  return new Promise<{
+    recording: Recording;
+    blob: Blob;
+    journal: NightJournal | undefined;
+  }>((resolve, reject) => {
+    const tx = db.transaction(["recordings", "parts", "journal"], "readonly");
+    const recordingRequest = tx.objectStore("recordings").get(id);
+    const partsRequest = tx
+      .objectStore("parts")
+      .index("by-recording")
+      .getAll(id);
+    const journalRequest = tx.objectStore("journal").get(id);
+    let recording: Recording | undefined;
+    let parts: AudioPart[] = [];
+    let journal: NightJournal | undefined;
+    recordingRequest.onsuccess = () => {
+      if (recordingRequest.result)
+        recording = normalizeRecording(recordingRequest.result);
+    };
+    partsRequest.onsuccess = () => {
+      parts = partsRequest.result as AudioPart[];
+    };
+    journalRequest.onsuccess = () => {
+      journal = normalizeJournal(journalRequest.result, id);
+    };
+    tx.oncomplete = () => {
+      db.close();
+      if (!recording) {
+        reject(new Error("Запись не найдена."));
+        return;
+      }
+      const chunks = parts
+        .sort((left, right) => left.index - right.index)
+        .map((part) => part.data);
+      resolve({
+        recording,
+        blob: new Blob(chunks, { type: chunks[0]?.type || "audio/webm" }),
+        journal,
+      });
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(
+        tx.error ?? new Error("Не удалось прочитать запись для экспорта."),
+      );
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? new Error("Чтение записи для экспорта прервано."));
+    };
+  });
 }

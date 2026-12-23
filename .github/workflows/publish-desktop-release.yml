@@ -31,8 +31,8 @@ jobs:
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
-          run_info="$(gh run view "$SOURCE_RUN_ID" --json workflowName,conclusion,event,headBranch)"
-          [[ "$(jq -r .workflowName <<<"$run_info")" == "Desktop release installers" ]]
+          run_info="$(gh run view "$SOURCE_RUN_ID" --json name,conclusion,event,headBranch)"
+          [[ "$(jq -r .name <<<"$run_info")" == "Desktop release installers" ]]
           [[ "$(jq -r .conclusion <<<"$run_info")" == "failure" ]]
           [[ "$(jq -r .event <<<"$run_info")" == "push" ]]
           [[ "$(jq -r .headBranch <<<"$run_info")" == "$RELEASE_TAG" ]]

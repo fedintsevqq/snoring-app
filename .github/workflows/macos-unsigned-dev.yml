@@ -1,0 +1,117 @@
+name: UNSIGNED macOS development build
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_unsigned:
+        description: I understand this is unsigned and only for personal testing; Gatekeeper/Chrome may block it
+        required: true
+        type: boolean
+        default: false
+      architecture:
+        description: Mac architecture to build
+        required: true
+        type: choice
+        options:
+          - apple-silicon
+          - intel
+          - both
+        default: apple-silicon
+
+permissions:
+  contents: read
+
+jobs:
+  build-apple-silicon:
+    if: ${{ inputs.confirm_unsigned && (inputs.architecture == 'apple-silicon' || inputs.architecture == 'both') }}
+    name: UNSIGNED test DMG · Apple Silicon
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out current branch
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Download and verify AST v6.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run model:fetch
+      - name: Set up Rust target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - name: Build unsigned development app
+        run: npm run desktop:build -- --target aarch64-apple-darwin
+      - name: Verify DMG container and write checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg)
+          (( ${#images[@]} > 0 )) || { echo "No DMG was produced" >&2; exit 1; }
+          mkdir -p unsigned-artifacts
+          for image in "${images[@]}"; do
+            hdiutil verify "$image"
+            cp "$image" unsigned-artifacts/
+          done
+          (cd unsigned-artifacts && shasum -a 256 *.dmg > SHA256SUMS)
+          printf 'UNSIGNED DEVELOPMENT BUILD — NOT FOR DISTRIBUTION\nCommit: %s\nTarget: aarch64-apple-darwin\n' "$GITHUB_SHA" > unsigned-artifacts/README-UNSIGNED.txt
+      - name: Upload clearly labeled unsigned test artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UNSIGNED-TEST-ONLY-macOS-Apple-Silicon
+          path: unsigned-artifacts/*
+          if-no-files-found: error
+          retention-days: 3
+
+  build-intel:
+    if: ${{ inputs.confirm_unsigned && (inputs.architecture == 'intel' || inputs.architecture == 'both') }}
+    name: UNSIGNED test DMG · Intel
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out current branch
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Download and verify AST v6.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run model:fetch
+      - name: Set up Rust target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - name: Build unsigned development app
+        run: npm run desktop:build -- --target x86_64-apple-darwin
+      - name: Verify DMG container and write checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg)
+          (( ${#images[@]} > 0 )) || { echo "No DMG was produced" >&2; exit 1; }
+          mkdir -p unsigned-artifacts
+          for image in "${images[@]}"; do
+            hdiutil verify "$image"
+            cp "$image" unsigned-artifacts/
+          done
+          (cd unsigned-artifacts && shasum -a 256 *.dmg > SHA256SUMS)
+          printf 'UNSIGNED DEVELOPMENT BUILD — NOT FOR DISTRIBUTION\nCommit: %s\nTarget: x86_64-apple-darwin\n' "$GITHUB_SHA" > unsigned-artifacts/README-UNSIGNED.txt
+      - name: Upload clearly labeled unsigned test artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UNSIGNED-TEST-ONLY-macOS-Intel
+          path: unsigned-artifacts/*
+          if-no-files-found: error
+          retention-days: 3

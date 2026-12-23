@@ -178,25 +178,42 @@ jobs:
           path: .
       - name: Install dependencies
         run: npm ci
-      - name: Build MSI and NSIS installers
+      - name: Build NSIS installer
         shell: pwsh
         run: |
-          $output = & npx tauri build --config src-tauri/security.generated.conf.json --bundles "msi,nsis" 2>&1
+          $output = & npx tauri build --config src-tauri/security.generated.conf.json --bundles nsis 2>&1
           $exitCode = $LASTEXITCODE
           $output | Out-File -FilePath windows-bundle.log -Encoding utf8
           if ($exitCode -ne 0) {
             $output | Select-Object -Last 60 | ForEach-Object {
               $safe = "$_" -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A' -replace ':', '%3A' -replace ',', '%2C'
-              Write-Output "::error title=Windows bundle diagnostic::$safe"
+              Write-Output "::error title=Windows NSIS diagnostic::$safe"
             }
             exit $exitCode
           }
-      - name: Upload Windows build log on failure
-        if: failure()
+      - name: Build MSI installer (best effort)
+        id: msi
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $output = & npx tauri build --config src-tauri/security.generated.conf.json --bundles msi 2>&1
+          $exitCode = $LASTEXITCODE
+          $output | Out-File -FilePath windows-msi.log -Encoding utf8
+          if ($exitCode -ne 0) {
+            $output | Select-Object -Last 60 | ForEach-Object {
+              $safe = "$_" -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A' -replace ':', '%3A' -replace ',', '%2C'
+              Write-Output "::warning title=Optional Windows MSI diagnostic::$safe"
+            }
+            exit $exitCode
+          }
+      - name: Upload Windows build logs
+        if: failure() || steps.msi.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
           name: windows-bundle-diagnostics
-          path: windows-bundle.log
+          path: |
+            windows-bundle.log
+            windows-msi.log
           if-no-files-found: ignore
           retention-days: 3
       - name: Prepare release assets and checksums

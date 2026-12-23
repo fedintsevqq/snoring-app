@@ -1483,6 +1483,36 @@ export async function saveSettings(
   });
 }
 
+export async function getRecordingAudioPart(
+  id: string,
+  index: number,
+): Promise<Blob> {
+  if (!Number.isSafeInteger(index) || index < 0)
+    throw new Error("Invalid audio part index.");
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("parts", "readonly");
+    const request = tx.objectStore("parts").get(`${id}:${index}`);
+    request.onsuccess = () => {
+      const part = request.result as AudioPart | undefined;
+      if (!part) {
+        reject(new Error("Audio part was not found."));
+        return;
+      }
+      resolve(part.data);
+    };
+    tx.oncomplete = () => db.close();
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error("Unable to read audio part."));
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? new Error("Audio part read was interrupted."));
+    };
+  });
+}
+
 export async function removeRecording(id: string) {
   const db = await openDb();
   return new Promise<void>((resolve, reject) => {

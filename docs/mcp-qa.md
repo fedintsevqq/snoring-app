@@ -1,15 +1,21 @@
-# Local QA MCP server
+# Local ХрапаНет MCP server
 
-The repository includes a local-only MCP server for test automation. It communicates over **stdio** (no network port) and exposes only allowlisted checks. It does not read the app's IndexedDB, audio, profile, journal, or alarm settings. The existing UI/storage tests use isolated JSDOM and fake IndexedDB fixtures.
+The MCP server communicates with Codex over **stdio**. It exposes repository QA checks and, on macOS, can connect to a running ХрапаНет desktop app over a private Unix domain socket. No TCP port is opened. The app creates the socket at:
 
-## Start from an MCP client
+```text
+~/Library/Application Support/net.xrapa.hrapanet/mcp/control.sock
+```
 
-From the repository root, configure your MCP client to launch:
+The socket is created with owner-only permissions (`0600`) and is removed/re-created when the app starts. The app must be running and fully open for app-control tools; repository QA tools work without it. The MCP server accepts only the named tools below and never accepts arbitrary shell commands.
+
+## Codex configuration
+
+From the repository root, configure Codex to launch the local server:
 
 ```json
 {
   "mcpServers": {
-    "xrapa-qa": {
+    "xrapa-net": {
       "command": "npm",
       "args": ["run", "qa:mcp"],
       "cwd": "/absolute/path/to/snoring-app"
@@ -18,14 +24,27 @@ From the repository root, configure your MCP client to launch:
 }
 ```
 
-Available tools:
+Open the macOS desktop app before calling its app-control tools. If needed, override the default socket path with `HRAPANET_MCP_SOCKET` in the MCP server environment.
 
-- `list_qa_suites` — list the safe, fixed check names.
+## Repository QA tools
+
+- `list_qa_suites` — list fixed, safe-to-run checks.
 - `run_qa_suite` — run `tests`, `typecheck`, `lint`, `format`, `build`, or `all`.
 - `get_last_qa_report` — retrieve the latest bounded output and exit status.
 
-Reports are written to `.qa/last-report.json`, which is git-ignored. The MCP server does not accept arbitrary commands or arguments. `all` is intentionally the only sequence of scripts it can run. Test/build logs may contain ordinary compiler and test output; no personal app data is included.
+Reports are written to `.qa/last-report.json`, which is git-ignored. Test/build logs contain compiler and test output, not app profile or audio data.
 
-## Limits
+## Running app tools (macOS)
 
-This MCP server is a repository QA bridge, not a production application's remote-control API. It cannot access real user data or drive the macOS app. UI automation should use a separate disposable test profile and an explicitly installed browser/driver. Any future app diagnostic API must remain opt-in, loopback-only, test-profile-only, and must redact audio and health/profile text.
+- `app_status` — current screen and recording state.
+- `list_recordings`, `get_recording` — read local recordings and journals.
+- `read_recording_audio_part` — explicitly fetch one compressed audio part as base64; parts are usually around ten seconds.
+- `get_app_settings`, `update_app_settings` — read or modify local settings, alarm, and profile.
+- `start_recording`, `stop_recording` — control the microphone recorder (the app may request macOS microphone permission).
+- `navigate_app` — open one of the main screens.
+- `delete_recording` — permanently remove a selected recording and its journal/audio mirror.
+- `clear_app_data` — permanently delete all local recordings, journals, profile, alarm settings, and personalization data.
+
+App tools intentionally provide the broad local access requested by the owner. Responses can contain sensitive sleep, health, profile, journal, or raw audio data and are passed to the connected MCP client. `delete_recording` and `clear_app_data` are destructive and cannot be undone. Audio is transferred only when `read_recording_audio_part` is explicitly called. The MCP transport is local-only and has no authentication beyond the current macOS user's socket permissions; do not share the socket or MCP process with untrusted users.
+
+The QA commands use isolated fixtures. App-control tools operate on the real local app and its real IndexedDB, so avoid using them for destructive test runs with personal data. For end-to-end smoke tests, create a separate macOS user/profile with disposable test data.

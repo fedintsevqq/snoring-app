@@ -46,7 +46,10 @@ import {
   X,
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { createAsyncLock } from "@/lib/async-lock";
+import { ProfileSetupDialog } from "@/app/profile-setup-dialog";
+import { JournalEditor } from "@/app/journal-editor";
 import { usesMacNativeServices } from "@/lib/desktop-platform";
 import { createSingleFlight } from "@/lib/single-flight";
 import {
@@ -79,6 +82,7 @@ import {
   getLocalBackupSnapshot,
   getPersistentStorageStatus,
   getRecording,
+  getRecordingAudioPart,
   getSettings,
   getStorageEstimate,
   DEFAULT_SETTINGS,
@@ -291,6 +295,7 @@ export default function Home() {
     "idle" | "saving" | "saved" | "error"
   >("idle");
   const [persistentRequesting, setPersistentRequesting] = useState(false);
+  const [recordingMirrorSyncing, setRecordingMirrorSyncing] = useState(false);
   const [eveningDevices, setEveningDevices] = useState<SleepDeviceId[]>([]);
   const [eveningContext, setEveningContext] = useState({
     alcohol: false,
@@ -382,6 +387,9 @@ export default function Home() {
   const savedBytesRef = useRef(0);
   const savedDurationRef = useRef(0);
   const writeChainRef = useRef<Promise<void>>(Promise.resolve());
+  const nativeMirrorSessionRef = useRef<string | null>(null);
+  const nativeMirrorWriteChainRef = useRef<Promise<void>>(Promise.resolve());
+  const nativeMirrorFailedRef = useRef(false);
   const stopRecordingRef = useRef<() => void>(() => undefined);
   const samplerRef = useRef<() => void>(() => undefined);
   const writeFailedRef = useRef(false);
@@ -398,6 +406,9 @@ export default function Home() {
   const selectedNightRef = useRef<Recording | null>(null);
   const openNightRequestRef = useRef(0);
   const refreshRequestRef = useRef(0);
+  const mcpActionRef = useRef<
+    (method: string, params: Record<string, unknown>) => Promise<unknown>
+  >(async () => ({ error: "App MCP handler is not ready." }));
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -809,7 +820,7 @@ export default function Home() {
       if (!paused && audioContextRef.current?.state === "suspended")
         void audioContextRef.current.resume().catch(() => undefined);
       if (!paused && recorderRef.current?.state === "recording") {
-        cancelAnimationFrame(rafRef.current);
+        window.clearTimeout(rafRef.current);
         samplerRef.current();
       }
     };
@@ -1055,6 +1066,7 @@ export default function Home() {
             : "WEBM",
       );
       const id = crypto.randomUUID();
+      // eslint-disable-next-line react-hooks/purity -- this runs only after an explicit start action.
       const startedAt = Date.now();
       const meta: Recording = {
         id,
@@ -1070,6 +1082,22 @@ export default function Home() {
       };
       await createRecording(meta);
       activeRecordingIdRef.current = id;
+      nativeMirrorSessionRef.current = null;
+      nativeMirrorWriteChainRef.current = Promise.resolve();
+      nativeMirrorFailedRef.current = false;
+      if (macNativeServices) {
+        try {
+          nativeMirrorSessionRef.current = await invoke<string>(
+            "begin_recording_mirror",
+            { recordingId: id, mimeType: meta.mimeType },
+          );
+        } catch {
+          setNotice({
+            text: "Запись идёт в защищённом хранилище приложения; не удалось создать дополнительную копию в папке Записи.",
+            tone: "warning",
+          });
+        }
+      }
       await saveJournal({
         ...blankJournal(id),
         ...eveningContext,
@@ -1082,6 +1110,7 @@ export default function Home() {
         }),
       );
       pendingMeta = meta;
+      // eslint-disable-next-line react-hooks/purity -- this runs only after microphone permission and DB setup.
       startAtRef.current = performance.now();
       elapsedRef.current = 0;
       savedBytesRef.current = 0;
@@ -1133,6 +1162,31 @@ export default function Home() {
               window.setTimeout(() => stopRecordingRef.current(), 0);
             }
           });
+        const mirrorSession = nativeMirrorSessionRef.current;
+        if (mirrorSession && !nativeMirrorFailedRef.current) {
+          nativeMirrorWriteChainRef.current = nativeMirrorWriteChainRef.current
+            .then(async () => {
+              if (nativeMirrorFailedRef.current) return;
+              const bytes = Array.from(
+                new Uint8Array(await event.data.arrayBuffer()),
+              );
+              await invoke("write_export_chunk", {
+                sessionId: mirrorSession,
+                bytes,
+              });
+            })
+            .catch(async () => {
+              nativeMirrorFailedRef.current = true;
+              nativeMirrorSessionRef.current = null;
+              await invoke("cancel_export_file", {
+                sessionId: mirrorSession,
+              }).catch(() => undefined);
+              setNotice({
+                text: "Не удалось обновить копию аудио в папке Записи. Основная запись остаётся в хранилище приложения.",
+                tone: "warning",
+              });
+            });
+        }
       };
       recorder.onerror = () => {
         writeFailedRef.current = true;
@@ -1157,6 +1211,30 @@ export default function Home() {
           }
           snoreDetectorRef.current = null;
           await writeChainRef.current;
+          await nativeMirrorWriteChainRef.current.catch(() => undefined);
+          const mirrorSession = nativeMirrorSessionRef.current;
+          if (mirrorSession) {
+            nativeMirrorSessionRef.current = null;
+            if (nativeMirrorFailedRef.current) {
+              await invoke("cancel_export_file", {
+                sessionId: mirrorSession,
+              }).catch(() => undefined);
+            } else {
+              try {
+                await invoke("finish_export_file", {
+                  sessionId: mirrorSession,
+                });
+              } catch {
+                await invoke("cancel_export_file", {
+                  sessionId: mirrorSession,
+                }).catch(() => undefined);
+                setNotice({
+                  text: "Основная запись сохранена, но файловая копия не завершилась. Её можно экспортировать позже.",
+                  tone: "warning",
+                });
+              }
+            }
+          }
           const bucket = sampleBucketRef.current;
           const bucketSecond = sampleSecondForBucket(
             bucket.at,
@@ -1425,6 +1503,7 @@ export default function Home() {
           "Микрофон отключился во время подготовки.",
           "NotReadableError",
         );
+      // eslint-disable-next-line react-hooks/purity -- this is the recorder-start event path.
       startAtRef.current = performance.now();
       recorder.start(10_000);
       setMode("recording");
@@ -1497,12 +1576,18 @@ export default function Home() {
                 window.setTimeout(() => stopRecordingRef.current(), 0);
               });
         }
-        rafRef.current = requestAnimationFrame(tick);
+        rafRef.current = window.setTimeout(tick, 100);
       };
       samplerRef.current = tick;
       tick();
       return true;
     } catch (error) {
+      const mirrorSession = nativeMirrorSessionRef.current;
+      nativeMirrorSessionRef.current = null;
+      if (mirrorSession)
+        await invoke("cancel_export_file", { sessionId: mirrorSession }).catch(
+          () => undefined,
+        );
       keepMotionSensorRef.current = false;
       acousticMotionRef.current?.stop();
       acousticMotionRef.current = null;
@@ -1517,6 +1602,7 @@ export default function Home() {
         void finishRecording({
           ...pendingMeta,
           status: "interrupted",
+          // eslint-disable-next-line react-hooks/purity -- this executes after recorder startup fails.
           endedAt: Date.now(),
           duration: Math.floor(elapsedRef.current),
           snoreEvents: snoreEventsRef.current,
@@ -1580,6 +1666,7 @@ export default function Home() {
     elapsedRef.current = elapsedAtStop(
       elapsedRef.current,
       startAtRef.current,
+      // eslint-disable-next-line react-hooks/purity -- handler runs only on stop action.
       performance.now(),
       pausedRef.current,
     );
@@ -1588,7 +1675,7 @@ export default function Home() {
     pausedRef.current = false;
     setPaused(false);
     setLevel(0);
-    cancelAnimationFrame(rafRef.current);
+    window.clearTimeout(rafRef.current);
     if (!snoreStopRef.current)
       snoreStopRef.current =
         snoreDetectorRef.current
@@ -1616,7 +1703,7 @@ export default function Home() {
       setPaused(true);
       setElapsed(elapsedRef.current);
       setLevel(0);
-      cancelAnimationFrame(rafRef.current);
+      window.clearTimeout(rafRef.current);
       void audioContextRef.current?.suspend().catch(() => undefined);
       releaseAwake();
     } else if (paused && recorder.state === "paused") {
@@ -1626,7 +1713,7 @@ export default function Home() {
       setPaused(false);
       void ensureWakeLock();
       void audioContextRef.current?.resume().catch(() => undefined);
-      cancelAnimationFrame(rafRef.current);
+      window.clearTimeout(rafRef.current);
       requestAnimationFrame(() => samplerRef.current());
     }
   };
@@ -1648,7 +1735,7 @@ export default function Home() {
         window.clearTimeout(settingsSaveTimerRef.current);
       refreshRequestRef.current += 1;
       openNightRequestRef.current += 1;
-      cancelAnimationFrame(rafRef.current);
+      window.clearTimeout(rafRef.current);
       void snoreDetectorRef.current?.stop().catch(() => undefined);
       snoreDetectorRef.current = null;
       streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -1865,6 +1952,13 @@ export default function Home() {
     )
       return;
     try {
+      const currentRecording = await getRecording(night.id);
+      if (currentRecording?.status === "recording")
+        throw new Error(
+          "Запись всё ещё активна. Завершите её перед удалением.",
+        );
+      if (macNativeServices)
+        await invoke("delete_recording_mirror", { recordingId: night.id });
       await removeRecording(night.id);
       await refresh();
       if (selectedNight?.id === night.id) pauseAudioPlayback();
@@ -3158,9 +3252,102 @@ export default function Home() {
               </div>
               <div>
                 <h2>Хранилище устройства</h2>
-                <p>Звук хранится локально в профиле браузера.</p>
+                <p>
+                  Оригиналы и записи приложения остаются на этом Mac; файловые
+                  копии доступны в Finder.
+                </p>
               </div>
             </div>
+            {macNativeServices && (
+              <div className="storage-folder-actions">
+                <p>
+                  На Mac каждая новая ночь дополнительно сохраняется отдельным
+                  аудиофайлом в папке приложения. Эти копии можно открыть,
+                  переименовать, редактировать или удалить в Finder; удаление
+                  файла-копии не удаляет оригинал из списка ночей.
+                </p>
+                <button
+                  type="button"
+                  className="outline-button"
+                  disabled={recordingMirrorSyncing}
+                  onClick={async () => {
+                    setRecordingMirrorSyncing(true);
+                    try {
+                      const mirrored = new Set(
+                        await invoke<string[]>("list_recording_mirrors"),
+                      );
+                      const missing = recordings.filter(
+                        (recording) =>
+                          recording.status !== "recording" &&
+                          !mirrored.has(recording.id),
+                      );
+                      for (const [index, recording] of missing.entries()) {
+                        const exported = await exportRecording(recording.id);
+                        if (!exported.blob.size) continue;
+                        const sessionId = await invoke<string>(
+                          "begin_recording_mirror",
+                          {
+                            recordingId: recording.id,
+                            mimeType: exported.blob.type || recording.mimeType,
+                          },
+                        );
+                        try {
+                          const chunkSize = 512 * 1024;
+                          for (
+                            let offset = 0;
+                            offset < exported.blob.size;
+                            offset += chunkSize
+                          ) {
+                            const bytes = new Uint8Array(
+                              await exported.blob
+                                .slice(offset, offset + chunkSize)
+                                .arrayBuffer(),
+                            );
+                            await invoke("write_export_chunk", {
+                              sessionId,
+                              bytes: Array.from(bytes),
+                            });
+                          }
+                          await invoke("finish_export_file", { sessionId });
+                        } catch (error) {
+                          await invoke("cancel_export_file", {
+                            sessionId,
+                          }).catch(() => undefined);
+                          throw error;
+                        }
+                        setNotice({
+                          text: `Подготовлены копии: ${index + 1} из ${missing.length}.`,
+                          tone: "info",
+                        });
+                      }
+                      await invoke("open_recordings_folder");
+                      setNotice({
+                        text:
+                          missing.length > 0
+                            ? `Папка открыта. Подготовлено файлов: ${missing.length}.`
+                            : "Папка записей открыта в Finder.",
+                        tone: "success",
+                      });
+                    } catch (error) {
+                      setNotice({
+                        text:
+                          error instanceof Error
+                            ? `Не удалось открыть папку Записи: ${error.message}`
+                            : "Не удалось открыть папку Записи.",
+                        tone: "error",
+                      });
+                    } finally {
+                      setRecordingMirrorSyncing(false);
+                    }
+                  }}
+                >
+                  <FileAudio2 size={14} />
+                  {recordingMirrorSyncing
+                    ? "Готовим файлы для Finder…"
+                    : "Открыть папку записей в Finder"}
+                </button>
+              </div>
+            )}
             <div className="storage-meter">
               <div>
                 <b>{storage.used === null ? "—" : audioSize(storage.used)}</b>
@@ -3281,7 +3468,10 @@ export default function Home() {
                   )
                     return;
                   try {
+                    // eslint-disable-next-line react-hooks/refs -- invoked by the user to stop the active player before clearing data.
                     pauseAudioPlayback();
+                    if (macNativeServices)
+                      await invoke("clear_recording_mirrors");
                     await clearAllData();
                     await resetPersonalExamples();
                     settingsRef.current = DEFAULT_SETTINGS;
@@ -3429,6 +3619,172 @@ export default function Home() {
       )}
     </>
   );
+
+  useEffect(() => {
+    mcpActionRef.current = async (method, params) => {
+      switch (method) {
+        case "app.status":
+          return {
+            platform: "macOS",
+            desktop: isTauri(),
+            loaded: settingsLoaded,
+            page,
+            mode,
+            paused,
+            elapsedSeconds: elapsedRef.current,
+            microphoneMeterAvailable: audioMeterAvailable,
+            alarm: settingsRef.current.alarm,
+            recordingCount: recordings.length,
+            activeRecordingId: activeRecordingIdRef.current,
+          };
+        case "recordings.list":
+          return recordings.map((recording) => ({
+            ...recording,
+            journal: journals[recording.id] ?? null,
+          }));
+        case "recordings.get": {
+          const id = typeof params.id === "string" ? params.id : "";
+          const [recording, journal] = await Promise.all([
+            getRecording(id),
+            getJournal(id),
+          ]);
+          if (!recording) throw new Error("Запись не найдена.");
+          return { recording, journal: journal ?? null };
+        }
+        case "recordings.audio_part": {
+          const id = typeof params.id === "string" ? params.id : "";
+          const index = Number(params.index);
+          const blob = await getRecordingAudioPart(id, index);
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          let binary = "";
+          for (let offset = 0; offset < bytes.length; offset += 0x8000)
+            binary += String.fromCharCode(
+              ...bytes.subarray(offset, offset + 0x8000),
+            );
+          return {
+            recordingId: id,
+            index,
+            mimeType: blob.type || "application/octet-stream",
+            byteLength: bytes.byteLength,
+            base64: btoa(binary),
+          };
+        }
+        case "settings.get":
+          return settingsRef.current;
+        case "settings.update": {
+          const update = params.settings;
+          if (!update || typeof update !== "object" || Array.isArray(update))
+            throw new Error("Передайте объект settings.");
+          const patch = update as Partial<AppSettings>;
+          const current = settingsRef.current;
+          const next: AppSettings = {
+            ...current,
+            ...patch,
+            profile: patch.profile
+              ? { ...current.profile, ...patch.profile }
+              : current.profile,
+            alarm: patch.alarm
+              ? { ...current.alarm, ...patch.alarm }
+              : current.alarm,
+          };
+          const saved = await persistSettings(next, Boolean(patch.profile));
+          return { saved, settings: settingsRef.current };
+        }
+        case "recording.start":
+          void startRecording().catch(() => undefined);
+          return { starting: true, status: mode };
+        case "recording.stop":
+          stopRecording();
+          return { stopping: true };
+        case "navigation.go": {
+          const destination = params.page;
+          if (
+            destination !== "overview" &&
+            destination !== "record" &&
+            destination !== "nights" &&
+            destination !== "trends" &&
+            destination !== "journal" &&
+            destination !== "settings"
+          )
+            throw new Error("Неизвестный раздел приложения.");
+          setPage(destination);
+          return { page: destination };
+        }
+        case "recordings.delete": {
+          const id = typeof params.id === "string" ? params.id : "";
+          if (activeRecordingIdRef.current === id)
+            throw new Error("Сначала завершите активную запись.");
+          const currentRecording = await getRecording(id);
+          if (!currentRecording) throw new Error("Запись не найдена.");
+          if (currentRecording.status === "recording")
+            throw new Error("Сначала завершите активную запись.");
+          if (macNativeServices)
+            await invoke("delete_recording_mirror", { recordingId: id });
+          await removeRecording(id);
+          if (selectedNightRef.current?.id === id) pauseAudioPlayback();
+          await refresh();
+          return { deleted: id };
+        }
+        case "data.clear": {
+          if (
+            mode !== "idle" ||
+            recordings.some((item) => item.status === "recording")
+          )
+            throw new Error("Завершите запись перед очисткой данных.");
+          pauseAudioPlayback();
+          if (macNativeServices) await invoke("clear_recording_mirrors");
+          await clearAllData();
+          await resetPersonalExamples();
+          settingsRef.current = DEFAULT_SETTINGS;
+          persistedSettingsRef.current = DEFAULT_SETTINGS;
+          setSettings(DEFAULT_SETTINGS);
+          setSetupRequired(true);
+          setPage("overview");
+          await refresh();
+          return { cleared: true };
+        }
+        default:
+          throw new Error(`Неизвестная команда приложения: ${method}`);
+      }
+    };
+  });
+
+  useEffect(() => {
+    if (!macNativeServices) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen<{
+      id: string;
+      method: string;
+      params: Record<string, unknown>;
+    }>("xrapa://mcp-request", async ({ payload }) => {
+      if (!active) return;
+      let result: unknown;
+      try {
+        result = await mcpActionRef.current(
+          payload.method,
+          payload.params ?? {},
+        );
+      } catch (error) {
+        result = {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Ошибка команды приложения.",
+        };
+      }
+      await invoke("mcp_respond", {
+        requestId: payload.id,
+        result,
+      }).catch(() => undefined);
+    }).then((cleanup) => {
+      unlisten = cleanup;
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [macNativeServices]);
 
   const titles: Record<Page, string> = {
     overview: "Сегодня",
@@ -3642,179 +3998,6 @@ export default function Home() {
         />
       )}
     </main>
-  );
-}
-
-export function ProfileSetupDialog({
-  initial,
-  today,
-  ready = true,
-  onSave,
-  onSkip,
-}: {
-  initial: UserProfile;
-  today: string;
-  ready?: boolean;
-  onSave: (profile: UserProfile) => void | Promise<void>;
-  onSkip: () => void;
-}) {
-  const dialogRef = useModalFocus<HTMLElement>();
-  const [profile, setProfile] = useState(initial);
-  const [saving, setSaving] = useState(false);
-  const invalidProfile = profileHasInvalidValues(profile);
-  const update = <K extends keyof UserProfile>(key: K, value: UserProfile[K]) =>
-    setProfile((current) => ({ ...current, [key]: value }));
-  const save = async () => {
-    if (!ready || saving || invalidProfile) return;
-    setSaving(true);
-    try {
-      await onSave(profile);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <div className="modal-backdrop profile-onboarding-backdrop">
-      <section
-        ref={dialogRef}
-        className="journal-modal profile-onboarding"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="profile-onboarding-title"
-      >
-        <div className="modal-top">
-          <div>
-            <span className="modal-kicker">ТОЛЬКО НА ЭТОМ УСТРОЙСТВЕ</span>
-            <h2 id="profile-onboarding-title">Настроить профиль</h2>
-            <p>
-              Заполните только те поля, которыми хотите поделиться с
-              приложением.
-            </p>
-          </div>
-        </div>
-        <div className="journal-fields" aria-busy={!ready || saving}>
-          <label>
-            Имя или обращение
-            <input
-              disabled={saving}
-              autoComplete="name"
-              maxLength={80}
-              placeholder="Например, Алексей"
-              value={profile.name}
-              onChange={(event) => update("name", event.target.value)}
-            />
-          </label>
-          <label>
-            Дата рождения
-            <input
-              disabled={saving}
-              type="date"
-              max={today}
-              value={profile.birthDate}
-              onChange={(event) => update("birthDate", event.target.value)}
-            />
-          </label>
-          <label>
-            Пол (необязательно)
-            <select
-              disabled={saving}
-              value={profile.sex}
-              onChange={(event) =>
-                update("sex", event.target.value as UserProfile["sex"])
-              }
-            >
-              <option value="unspecified">Не указывать</option>
-              <option value="female">Женский</option>
-              <option value="male">Мужской</option>
-            </select>
-          </label>
-          <div className="profile-grid">
-            <label>
-              Вес, кг
-              <input
-                disabled={saving}
-                type="number"
-                min="1"
-                max="500"
-                step="0.1"
-                placeholder="Например, 70"
-                value={profile.weightKg ?? ""}
-                onChange={(event) =>
-                  update(
-                    "weightKg",
-                    event.target.value ? Number(event.target.value) : null,
-                  )
-                }
-              />
-            </label>
-            <label>
-              Рост, см
-              <input
-                disabled={saving}
-                type="number"
-                min="50"
-                max="250"
-                step="0.5"
-                placeholder="Например, 175"
-                value={profile.heightCm ?? ""}
-                onChange={(event) =>
-                  update(
-                    "heightCm",
-                    event.target.value ? Number(event.target.value) : null,
-                  )
-                }
-              />
-            </label>
-          </div>
-          <label>
-            Диагнозы, уже поставленные врачом (необязательно)
-            <textarea
-              disabled={saving}
-              rows={2}
-              maxLength={1000}
-              value={profile.knownConditions}
-              placeholder="Можно оставить пустым. Приложение не выводит диагнозы из профиля."
-              onChange={(event) =>
-                update("knownConditions", event.target.value)
-              }
-            />
-          </label>
-        </div>
-        {!ready && (
-          <p className="feedback-status" role="status">
-            Загружаем сохранённые настройки этого устройства…
-          </p>
-        )}
-        {invalidProfile && (
-          <p className="feedback-status" role="alert">
-            Проверьте дату рождения и диапазоны веса (1–500 кг) и роста (50–250
-            см).
-          </p>
-        )}
-        <p className="journal-privacy">
-          ХрапаНет не определяет заболевания и не назначает лечение. Вес, рост и
-          дата рождения остаются в локальном профиле; профиль можно пропустить
-          или удалить.
-        </p>
-        <div className="modal-actions">
-          <button
-            className="outline-button"
-            onClick={onSkip}
-            disabled={!ready || saving}
-          >
-            Пропустить
-          </button>
-          <button
-            className="button-primary small"
-            disabled={!ready || invalidProfile || saving}
-            onClick={() => void save()}
-          >
-            <Check size={14} />{" "}
-            {saving ? "Сохраняем профиль…" : "Сохранить профиль"}
-          </button>
-        </div>
-      </section>
-    </div>
   );
 }
 
@@ -5358,304 +5541,6 @@ function NightDetail({
           </button>
           <button className="button-primary small" onClick={onDownload}>
             <Download size={14} /> Скачать аудио
-          </button>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-export function JournalEditor({
-  night,
-  initial,
-  onClose,
-  onSave,
-}: {
-  night: Recording;
-  initial: NightJournal;
-  onClose: () => void;
-  onSave: (journal: NightJournal) => Promise<void>;
-}) {
-  const dialogRef = useModalFocus<HTMLElement>();
-  const [journal, setJournal] = useState(initial);
-  const initialSnapshotRef = useRef(initial);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState("");
-  useEffect(() => {
-    const draftIsUnchanged =
-      JSON.stringify(journal) === JSON.stringify(initialSnapshotRef.current);
-    initialSnapshotRef.current = initial;
-    if (draftIsUnchanged) setJournal(initial);
-  }, [initial, journal]);
-  const close = useCallback(() => {
-    if (!saving) onClose();
-  }, [onClose, saving]);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isTopmostModalEscape(event, dialogRef.current)) close();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [close, dialogRef]);
-  const submit = async () => {
-    if (saving) return;
-    setSaving(true);
-    setSaveError("");
-    try {
-      await onSave(journal);
-    } catch (error) {
-      setSaveError(
-        error instanceof Error
-          ? `Не удалось сохранить заметку: ${error.message}`
-          : "Не удалось сохранить заметку. Попробуйте ещё раз.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-  const flag = (
-    key:
-      | "alcohol"
-      | "caffeine"
-      | "lateMeal"
-      | "congestion"
-      | "nicotine"
-      | "eveningExercise"
-      | "witnessedBreathingPause"
-      | "gaspingOrChoking"
-      | "daytimeSleepiness"
-      | "morningHeadache",
-    label: string,
-  ) => (
-    <button
-      key={key}
-      type="button"
-      className={`journal-flag ${journal[key] ? "checked" : ""}`}
-      disabled={saving}
-      aria-pressed={Boolean(journal[key])}
-      onClick={() =>
-        setJournal((current) => ({ ...current, [key]: !current[key] }))
-      }
-    >
-      {journal[key] ? <Check size={14} /> : <Plus size={14} />}
-      {label}
-    </button>
-  );
-  return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (!saving && event.target === event.currentTarget) close();
-      }}
-    >
-      <section
-        ref={dialogRef}
-        className="journal-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="journal-title"
-      >
-        <div className="modal-top">
-          <div>
-            <span className="modal-kicker">КОНТЕКСТ ДНЯ</span>
-            <h2 id="journal-title">Дневник ночи</h2>
-            <p>{dateLong(night.startedAt)}</p>
-          </div>
-          <button
-            className="modal-close"
-            onClick={close}
-            aria-disabled={saving}
-            aria-label="Закрыть"
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <div className="journal-fields" aria-busy={saving}>
-          <div
-            className="journal-flag-group"
-            role="group"
-            aria-labelledby="journal-evening-label"
-          >
-            <span
-              className="journal-flag-group-title"
-              id="journal-evening-label"
-            >
-              Что было вечером?
-            </span>
-            <span className="journal-flags">
-              {flag("alcohol", "Алкоголь")}
-              {flag("caffeine", "Кофеин")}
-              {flag("lateMeal", "Поздний ужин")}
-              {flag("congestion", "Заложенность носа")}
-              {flag("nicotine", "Никотин / курение")}
-              {flag("eveningExercise", "Интенсивный спорт вечером")}
-            </span>
-          </div>
-          <div
-            className="journal-flag-group"
-            role="group"
-            aria-labelledby="journal-observations-label"
-          >
-            <span
-              className="journal-flag-group-title"
-              id="journal-observations-label"
-            >
-              Наблюдения для личной заметки / обсуждения с врачом
-            </span>
-            <span className="journal-flags">
-              {flag("witnessedBreathingPause", "Кто-то замечал паузы дыхания")}
-              {flag(
-                "gaspingOrChoking",
-                "Пробуждение с удушьем / всхрапыванием",
-              )}
-              {flag("daytimeSleepiness", "Сильная дневная сонливость")}
-              {flag("morningHeadache", "Головная боль утром")}
-            </span>
-          </div>
-          <p className="sleep-safety-note">
-            Эти отметки не подтверждают апноэ и не заменяют обследование. При
-            повторных паузах дыхания, пробуждениях с удушьем или выраженной
-            дневной сонливости обратитесь к врачу или специалисту по сну.
-          </p>
-          <div
-            className="journal-flag-group"
-            role="group"
-            aria-labelledby="journal-devices-label"
-          >
-            <span
-              className="journal-flag-group-title"
-              id="journal-devices-label"
-            >
-              Какие устройства использовали этой ночью?
-            </span>
-            <span className="journal-flags">
-              {SLEEP_DEVICE_OPTIONS.map(({ id, label }) => {
-                const selected = (journal.devicesUsed ?? []).includes(id);
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`journal-flag ${selected ? "checked" : ""}`}
-                    disabled={saving}
-                    aria-pressed={selected}
-                    onClick={() =>
-                      setJournal((current) => {
-                        const devicesUsed = current.devicesUsed ?? [];
-                        return {
-                          ...current,
-                          devicesUsed: devicesUsed.includes(id)
-                            ? devicesUsed.filter((device) => device !== id)
-                            : [...devicesUsed, id],
-                        };
-                      })
-                    }
-                  >
-                    {selected ? <Check size={14} /> : <Plus size={14} />}
-                    {label}
-                  </button>
-                );
-              })}
-            </span>
-          </div>
-          <label>
-            В какой позе чаще спали?
-            <select
-              disabled={saving}
-              value={journal.position}
-              onChange={(event) => {
-                const position = event.target.value as NightJournal["position"];
-                setJournal((current) => ({ ...current, position }));
-              }}
-            >
-              <option value="unknown">Не знаю</option>
-              <option value="side">На боку</option>
-              <option value="back">На спине</option>
-              <option value="stomach">На животе</option>
-            </select>
-          </label>
-          <label>
-            Что пробовали в эту ночь? (необязательно)
-            <textarea
-              disabled={saving}
-              aria-label="Что пробовали в эту ночь"
-              value={journal.remedies ?? ""}
-              onChange={(event) =>
-                setJournal((current) => ({
-                  ...current,
-                  remedies: event.target.value,
-                }))
-              }
-              placeholder="Например: спал на боку, использовал увлажнитель или устройство, назначенное врачом. Это дневник, не рекомендация."
-              maxLength={1000}
-              rows={2}
-            />
-          </label>
-          <label>
-            Насколько отдохнули?{" "}
-            <span className="rating-value">
-              {
-                ["Совсем нет", "Немного", "Средне", "Хорошо", "Отлично"][
-                  journal.rested - 1
-                ]
-              }
-            </span>
-            <input
-              disabled={saving}
-              type="range"
-              min="1"
-              max="5"
-              step="1"
-              value={journal.rested}
-              onChange={(event) =>
-                setJournal((current) => ({
-                  ...current,
-                  rested: Number(event.target.value),
-                }))
-              }
-            />
-          </label>
-          <label>
-            Заметка для себя
-            <textarea
-              disabled={saving}
-              value={journal.note}
-              onChange={(event) =>
-                setJournal((current) => ({
-                  ...current,
-                  note: event.target.value,
-                }))
-              }
-              placeholder="Как прошёл день? Что хочется запомнить?"
-              maxLength={1000}
-              rows={3}
-            />
-          </label>
-        </div>
-        <p className="journal-privacy">
-          <LockKeyhole size={13} /> Заметки хранятся локально и доступны только
-          в этом профиле.
-        </p>
-        {saveError && (
-          <p className="audio-playback-error" role="alert">
-            {saveError}
-          </p>
-        )}
-        <div className="modal-actions">
-          <button
-            className="outline-button"
-            onClick={onClose}
-            disabled={saving}
-          >
-            Отмена
-          </button>
-          <button
-            className="button-primary small"
-            onClick={() => void submit()}
-            disabled={saving}
-          >
-            <Check size={14} />
-            {saving ? "Сохраняем…" : "Сохранить заметку"}
           </button>
         </div>
       </section>

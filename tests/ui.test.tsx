@@ -58,8 +58,8 @@ let uiImports:
       userEvent: typeof import("@testing-library/user-event").default;
       within: typeof import("@testing-library/react").within;
       Home: typeof import("../src/app/page").default;
-      JournalEditor: typeof import("../src/app/page").JournalEditor;
-      ProfileSetupDialog: typeof import("../src/app/page").ProfileSetupDialog;
+      JournalEditor: typeof import("../src/app/journal-editor").JournalEditor;
+      ProfileSetupDialog: typeof import("../src/app/profile-setup-dialog").ProfileSetupDialog;
       store: typeof import("../src/lib/recordings");
     }>
   | undefined;
@@ -69,7 +69,9 @@ async function ui() {
     import("@testing-library/user-event"),
     import("../src/app/page"),
     import("../src/lib/recordings"),
-  ]).then(([testing, user, app, store]) => ({
+    import("../src/app/profile-setup-dialog"),
+    import("../src/app/journal-editor"),
+  ]).then(([testing, user, app, store, profile, journal]) => ({
     render: testing.render,
     screen: testing.screen,
     waitFor: testing.waitFor,
@@ -78,8 +80,8 @@ async function ui() {
     userEvent: user.default,
     within: testing.within,
     Home: app.default,
-    JournalEditor: app.JournalEditor,
-    ProfileSetupDialog: app.ProfileSetupDialog,
+    JournalEditor: journal.JournalEditor,
+    ProfileSetupDialog: profile.ProfileSetupDialog,
     store,
   }));
   return uiImports;

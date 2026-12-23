@@ -250,7 +250,7 @@ export async function createAudioEncoderProvider(
     throw new Error("TensorFlow runtime is required for the YAMNet encoder.");
   const modelUrl = config.modelUrl ?? "/models/yamnet/model.json";
   const model = await tfRuntime.loadGraphModel(
-    new URL(modelUrl, window.location.origin).toString(),
+    new URL(modelUrl, globalThis.location.origin).toString(),
   );
   try {
     return new YamnetAudioEncoder(tfRuntime, model, config);

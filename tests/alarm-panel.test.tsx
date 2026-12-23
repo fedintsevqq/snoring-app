@@ -69,6 +69,52 @@ test("browser alarm settings use platform-neutral device wording", async () => {
   }
 });
 
+test("saving the alarm persists it and reports that it was saved", async () => {
+  const { render, screen, act, fireEvent, waitFor } =
+    await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  let saveCount = 0;
+  const view = render(
+    <AlarmPanel
+      settings={initialSettings}
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => {
+        saveCount += 1;
+        return true;
+      }}
+    />,
+  );
+  try {
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Сохранить будильник" }),
+      );
+    });
+    await waitFor(() =>
+      assert.equal(
+        saveCount,
+        1,
+        "the save action reaches the persistence handler",
+      ),
+    );
+    assert.ok(screen.getByText(/Сохранено на этом устройстве/));
+    assert.ok(screen.getByRole("heading", { name: "Сохранённые будильники" }));
+    assert.ok(screen.getByText("Основной будильник"));
+  } finally {
+    view.unmount();
+  }
+});
+
 test("a settings refresh after a delayed alarm tick does not skip the due occurrence", async () => {
   const RealDate = globalThis.Date;
   let now = new RealDate(2027, 0, 4, 7, 0, 0, 0).getTime();

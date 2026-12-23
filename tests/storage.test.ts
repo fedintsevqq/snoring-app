@@ -511,6 +511,34 @@ test("saves, orders, reconstructs, and deletes a night and its journal", async (
   assert.equal((await store.getRecordingBlob(night.id)).size, 0);
 });
 
+test("MCP audio access returns one explicitly selected original part", async () => {
+  const store = await import("../src/lib/recordings");
+  const night: Recording = {
+    id: "mcp-audio-part",
+    startedAt: 1,
+    duration: 10,
+    size: 13,
+    mimeType: "audio/webm",
+    status: "ready",
+    samples: [],
+  };
+  await store.createRecording(night);
+  await store.savePart(
+    night.id,
+    0,
+    new Blob(["audio segment"], { type: "audio/webm" }),
+    10,
+  );
+
+  const part = await store.getRecordingAudioPart(night.id, 0);
+  assert.equal(part.type, "audio/webm");
+  assert.equal(await part.text(), "audio segment");
+  await assert.rejects(
+    store.getRecordingAudioPart(night.id, 99),
+    /Audio part was not found/,
+  );
+});
+
 test("removing a recording atomically refuses while its live lease is active", async () => {
   const store = await import("../src/lib/recordings");
   const night: Recording = {

@@ -733,6 +733,11 @@ export function AlarmPanel({
       const saveBaseline = savedSettingsRef.current;
       const ok = await onSave(snapshot);
       setSaved(ok);
+      setScheduleMessage(
+        ok
+          ? "Сохранено на этом устройстве. Будильник сработает, пока приложение открыто и Mac не выключен."
+          : "Не удалось сохранить будильник. Проверьте сообщение приложения и попробуйте ещё раз.",
+      );
       if (ok) {
         const latestSettings = savedSettingsRef.current;
         const mergedSettings = { ...latestSettings };
@@ -832,6 +837,22 @@ export function AlarmPanel({
   };
   const isSaved =
     saved && JSON.stringify(draft) === JSON.stringify(savedSettings);
+  const installedSchedules = [
+    {
+      id: "main",
+      label: "Основной будильник",
+      enabled: draft.enabled,
+      time: draft.time,
+      repeatDays: draft.repeatDays,
+    },
+    ...(draft.extraSchedules ?? []).map((schedule) => ({
+      id: schedule.id,
+      label: schedule.label,
+      enabled: schedule.enabled,
+      time: schedule.time,
+      repeatDays: schedule.repeatDays,
+    })),
+  ];
 
   if (!open) return null;
   return (
@@ -875,6 +896,40 @@ export function AlarmPanel({
               </p>
             </div>
           </div>
+          <section
+            className="alarm-installed-list"
+            aria-labelledby="installed-alarms-title"
+          >
+            <div className="alarm-installed-heading">
+              <h3 id="installed-alarms-title">Сохранённые будильники</h3>
+              <span>{installedSchedules.length}</span>
+            </div>
+            <ul>
+              {installedSchedules.map((schedule) => (
+                <li
+                  key={schedule.id}
+                  className={!schedule.enabled ? "is-disabled" : ""}
+                >
+                  <span className="alarm-installed-time">{schedule.time}</span>
+                  <span className="alarm-installed-description">
+                    <b>{schedule.label}</b>
+                    <small>
+                      {(schedule.repeatDays ?? [])
+                        .map(
+                          (day) =>
+                            weekDays.find((item) => item.value === day)?.label,
+                        )
+                        .filter(Boolean)
+                        .join(" · ") || "Повтор не задан"}
+                    </small>
+                  </span>
+                  <span className="alarm-installed-state">
+                    {schedule.enabled ? "Включён" : "Выключен"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
           <label className="alarm-enabled">
             <input
               type="checkbox"

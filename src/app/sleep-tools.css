@@ -994,3 +994,99 @@
     max-width: 280px;
   }
 }
+
+.alarm-installed-list {
+  margin: 1rem 0 1.25rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line, rgba(75, 68, 59, 0.14));
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.48);
+}
+
+.alarm-installed-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.65rem;
+}
+
+.alarm-installed-heading h3 {
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.alarm-installed-heading > span {
+  display: grid;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(104, 115, 91, 0.12);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.alarm-installed-list ul {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.alarm-installed-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.55rem 0;
+  border-top: 1px solid rgba(75, 68, 59, 0.1);
+}
+
+.alarm-installed-list li.is-disabled {
+  opacity: 0.55;
+}
+
+.alarm-installed-time {
+  min-width: 3.8rem;
+  font-size: 1.2rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.alarm-installed-description {
+  display: grid;
+  min-width: 0;
+  gap: 0.12rem;
+}
+
+.alarm-installed-description b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+}
+
+.alarm-installed-description small,
+.alarm-installed-state {
+  color: var(--muted, #77736d);
+  font-size: 0.68rem;
+}
+
+.alarm-installed-state {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.storage-folder-actions {
+  display: grid;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+.storage-folder-actions p {
+  margin: 0;
+  color: var(--muted, #77736d);
+  font-size: 0.82rem;
+  line-height: 1.55;
+}

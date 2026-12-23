@@ -3,6 +3,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
+import { createConnection } from "node:net";
+import { homedir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -20,6 +23,95 @@ const suites = {
   all: ["test", "typecheck", "lint", "format:check", "build"],
 };
 let running = false;
+const appSocketPath =
+  process.env.HRAPANET_MCP_SOCKET ??
+  path.join(
+    homedir(),
+    "Library",
+    "Application Support",
+    "net.xrapa.hrapanet",
+    "mcp",
+    "control.sock",
+  );
+
+function callRunningApp(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(appSocketPath);
+    const request = { id: randomUUID(), method, params };
+    let output = "";
+    let settled = false;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (error) reject(error);
+      else resolve(value);
+    };
+    socket.setTimeout(50_000, () =>
+      finish(new Error("Timed out waiting for ХрапаНет.")),
+    );
+    socket.once("connect", () => socket.write(`${JSON.stringify(request)}\n`));
+    socket.on("data", (chunk) => {
+      output += chunk.toString("utf8");
+      if (output.length > 1_000_000) {
+        finish(new Error("ХрапаНет вернула слишком большой ответ."));
+        return;
+      }
+      const newline = output.indexOf("\n");
+      if (newline < 0) return;
+      try {
+        const response = JSON.parse(output.slice(0, newline));
+        if (response.error) throw new Error(response.error);
+        if (response.result?.error) throw new Error(response.result.error);
+        finish(null, response.result);
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+    socket.once("error", (error) =>
+      finish(
+        new Error(
+          `Не удалось подключиться к приложению ХрапаНет (${error.message}). Откройте приложение Mac и повторите запрос.`,
+        ),
+      ),
+    );
+    socket.once("end", () => {
+      if (!settled) finish(new Error("ХрапаНет закрыла MCP-соединение."));
+    });
+  });
+}
+
+function registerAppTool(
+  name,
+  title,
+  description,
+  inputSchema,
+  method,
+  mapArgs = () => ({}),
+) {
+  server.registerTool(
+    name,
+    { title, description, inputSchema },
+    async (args) => {
+      try {
+        const result = await callRunningApp(method, mapArgs(args));
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      } catch (error) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: error instanceof Error ? error.message : String(error),
+            },
+          ],
+        };
+      }
+    },
+  );
+}
 
 function runCommand(script) {
   return new Promise((resolve) => {
@@ -171,6 +263,98 @@ server.registerTool(
       };
     }
   },
+);
+
+registerAppTool(
+  "app_status",
+  "Inspect the running ХрапаНет app",
+  "Reads live app status, current screen, recording state, alarm settings, and local recording count. Requires the macOS app to be open.",
+  {},
+  "app.status",
+);
+registerAppTool(
+  "list_recordings",
+  "List local recordings",
+  "Returns locally stored recording metadata and journal entries. This may include sensitive sleep and health-related notes.",
+  {},
+  "recordings.list",
+);
+registerAppTool(
+  "get_recording",
+  "Read a recording and journal entry",
+  "Reads one recording's metadata, snore markers, measurements, and journal data from this Mac.",
+  { id: z.string().min(1).max(128) },
+  "recordings.get",
+  ({ id }) => ({ id }),
+);
+registerAppTool(
+  "read_recording_audio_part",
+  "Read a local audio segment",
+  "Returns one original compressed MediaRecorder audio part as base64. Parts are typically about ten seconds; audio remains on this Mac and is returned to the MCP client only when explicitly requested.",
+  { id: z.string().min(1).max(128), index: z.number().int().min(0) },
+  "recordings.audio_part",
+  ({ id, index }) => ({ id, index }),
+);
+registerAppTool(
+  "get_app_settings",
+  "Read app settings",
+  "Reads all local settings, including the profile and alarm configuration. Treat the response as private personal data.",
+  {},
+  "settings.get",
+);
+registerAppTool(
+  "update_app_settings",
+  "Change app settings",
+  "Updates local app settings. Provide a partial settings object; profile and alarm objects are merged. Changes are persisted to this Mac.",
+  { settings: z.record(z.string(), z.unknown()) },
+  "settings.update",
+  ({ settings }) => ({ settings }),
+);
+registerAppTool(
+  "start_recording",
+  "Start a night recording",
+  "Requests microphone recording and local snore analysis to start in the background. The app may request microphone permission and the room audio will be saved locally; poll app_status to observe preparation and recording state.",
+  {},
+  "recording.start",
+);
+registerAppTool(
+  "stop_recording",
+  "Stop the active recording",
+  "Stops microphone recording and saves captured audio and analysis results.",
+  {},
+  "recording.stop",
+);
+registerAppTool(
+  "navigate_app",
+  "Navigate the app",
+  "Switches the running app to one of its main sections.",
+  {
+    page: z.enum([
+      "overview",
+      "record",
+      "nights",
+      "trends",
+      "journal",
+      "settings",
+    ]),
+  },
+  "navigation.go",
+  ({ page }) => ({ page }),
+);
+registerAppTool(
+  "delete_recording",
+  "Delete a local recording",
+  "Permanently deletes the selected recording, associated journal, audio, and its Mac filesystem mirror. This action cannot be undone.",
+  { id: z.string().min(1).max(128) },
+  "recordings.delete",
+  ({ id }) => ({ id }),
+);
+registerAppTool(
+  "clear_app_data",
+  "Clear all local app data",
+  "DESTRUCTIVE: permanently deletes all local audio recordings, journals, profile, settings, and personalization data from this Mac. Cannot be undone.",
+  {},
+  "data.clear",
 );
 
 const transport = new StdioServerTransport();

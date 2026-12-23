@@ -2,12 +2,14 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::Mutex;
-use tauri::State;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 static EXPORT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -331,6 +333,151 @@ fn cancel_export_file(
     Ok(())
 }
 
+
+fn recordings_directory(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("Не удалось определить папку данных приложения: {error}"))?
+        .join("Recordings");
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("Не удалось создать папку аудиозаписей: {error}"))?;
+    Ok(directory)
+}
+
+fn safe_recording_id(value: &str) -> bool {
+    value.len() == 36
+        && value
+            .chars()
+            .all(|character| character.is_ascii_hexdigit() || character == '-')
+}
+
+#[tauri::command]
+fn begin_recording_mirror(
+    recording_id: String,
+    mime_type: String,
+    app: AppHandle,
+    sessions: State<'_, ExportSessions>,
+) -> Result<String, String> {
+    if !safe_recording_id(&recording_id) {
+        return Err("Недопустимый идентификатор записи".to_string());
+    }
+    let extension = if mime_type.contains("ogg") {
+        "ogg"
+    } else if mime_type.contains("mp4") {
+        "m4a"
+    } else {
+        "webm"
+    };
+    let final_path = recordings_directory(&app)?
+        .join(format!("recording-{recording_id}.{extension}"));
+    let session_id = format!(
+        "mirror-{}-{}",
+        EXPORT_ID.fetch_add(1, Ordering::Relaxed),
+        std::process::id()
+    );
+    let temporary_path = final_path.with_extension(format!("{extension}.partial"));
+    match fs::remove_file(&temporary_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Не удалось очистить незавершённую копию: {error}")),
+    }
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary_path)
+        .map_err(|error| format!("Не удалось создать локальную копию аудио: {error}"))?;
+    sessions
+        .0
+        .lock()
+        .map_err(|_| "Не удалось получить блокировку экспорта".to_string())?
+        .insert(
+            session_id.clone(),
+            ExportSession {
+                final_path,
+                temporary_path,
+                file,
+            },
+        );
+    Ok(session_id)
+}
+
+#[tauri::command]
+fn list_recording_mirrors(app: AppHandle) -> Result<Vec<String>, String> {
+    let directory = recordings_directory(&app)?;
+    let mut ids = Vec::new();
+    for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !entry.file_type().map_err(|error| error.to_string())?.is_file() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let Some(stem) = name.strip_prefix("recording-") else {
+            continue;
+        };
+        let Some((id, extension)) = stem.rsplit_once('.') else {
+            continue;
+        };
+        if safe_recording_id(id) && ["webm", "ogg", "m4a"].contains(&extension) {
+            ids.push(id.to_string());
+        }
+    }
+    Ok(ids)
+}
+
+#[tauri::command]
+fn open_recordings_folder(app: AppHandle) -> Result<(), String> {
+    let directory = recordings_directory(&app)?;
+    #[cfg(target_os = "macos")]
+    {
+        let status = Command::new("/usr/bin/open")
+            .arg(&directory)
+            .status()
+            .map_err(|error| format!("Не удалось открыть папку в Finder: {error}"))?;
+        if !status.success() {
+            return Err("Finder не смог открыть папку аудиозаписей".to_string());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = directory;
+        Err("Открытие системной папки доступно в приложении для macOS".to_string())
+    }
+}
+
+#[tauri::command]
+fn delete_recording_mirror(recording_id: String, app: AppHandle) -> Result<(), String> {
+    if !safe_recording_id(&recording_id) {
+        return Err("Недопустимый идентификатор записи".to_string());
+    }
+    let directory = recordings_directory(&app)?;
+    for extension in ["webm", "ogg", "m4a"] {
+        let path = directory.join(format!("recording-{recording_id}.{extension}"));
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("Не удалось удалить копию аудио: {error}")),
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_recording_mirrors(app: AppHandle) -> Result<(), String> {
+    let directory = recordings_directory(&app)?;
+    for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if entry.file_type().map_err(|error| error.to_string())?.is_file() {
+            fs::remove_file(entry.path())
+                .map_err(|error| format!("Не удалось удалить файл аудиозаписи: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn open_filevault_settings() -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -350,17 +497,144 @@ fn open_filevault_settings() -> Result<(), String> {
     }
 }
 
+
+#[derive(Default)]
+struct McpBroker(Mutex<HashMap<String, SyncSender<serde_json::Value>>>);
+
+#[derive(serde::Deserialize)]
+struct McpSocketRequest {
+    id: String,
+    method: String,
+    #[serde(default)]
+    params: serde_json::Value,
+}
+
+#[tauri::command]
+fn mcp_respond(
+    request_id: String,
+    result: serde_json::Value,
+    broker: State<'_, McpBroker>,
+) -> Result<(), String> {
+    let sender = broker
+        .0
+        .lock()
+        .map_err(|_| "Не удалось получить блокировку MCP".to_string())?
+        .remove(&request_id)
+        .ok_or_else(|| "Запрос MCP уже завершён или истёк".to_string())?;
+    sender
+        .send(result)
+        .map_err(|_| "MCP-клиент отключился до получения ответа".to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn start_mcp_socket(app: AppHandle, broker: AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+
+    let directory = app.path().app_data_dir()?.join("mcp");
+    fs::create_dir_all(&directory)?;
+    let socket_path = directory.join("control.sock");
+    if socket_path.exists() {
+        fs::remove_file(&socket_path)?;
+    }
+    let listener = UnixListener::bind(&socket_path)?;
+    fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
+    std::thread::Builder::new()
+        .name("xrapa-mcp-local-socket".to_string())
+        .spawn(move || {
+            for connection in listener.incoming() {
+                match connection {
+                    Ok(stream) => {
+                        let app = app.clone();
+                        let broker = broker.clone();
+                        std::thread::spawn(move || handle_mcp_client(stream, app, broker));
+                    }
+                    Err(_) => break,
+                }
+            }
+        })?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn handle_mcp_client(
+    mut stream: std::os::unix::net::UnixStream,
+    app: AppHandle,
+    broker: AppHandle,
+) {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(50)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let Ok(reader_stream) = stream.try_clone() else { return; };
+    let mut reader = BufReader::new(reader_stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).is_err() || line.len() > 1_000_000 { return; }
+    let request: McpSocketRequest = match serde_json::from_str(&line) {
+        Ok(request) => request,
+        Err(_) => return,
+    };
+    if request.id.is_empty() || request.id.len() > 128 || request.method.len() > 80 { return; }
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let request_id = format!("{}-{nonce}", request.id);
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let broker_state = broker.state::<McpBroker>();
+    let Ok(mut pending) = broker_state.0.lock() else { return; };
+    pending.insert(request_id.clone(), sender);
+    drop(pending);
+    let payload = serde_json::json!({
+        "id": request_id,
+        "method": request.method,
+        "params": request.params,
+    });
+    if app.emit("xrapa://mcp-request", payload).is_err() {
+        let broker_state = broker.state::<McpBroker>();
+        if let Ok(mut pending) = broker_state.0.lock() {
+            pending.remove(&request_id);
+        }
+        return;
+    }
+    let response = match receiver.recv_timeout(Duration::from_secs(45)) {
+        Ok(result) => serde_json::json!({ "id": request.id, "result": result }),
+        Err(_) => {
+            let broker_state = broker.state::<McpBroker>();
+            if let Ok(mut pending) = broker_state.0.lock() {
+                pending.remove(&request_id);
+            }
+            serde_json::json!({ "id": request.id, "error": "App command timed out." })
+        }
+    };
+    let _ = serde_json::to_writer(&mut stream, &response);
+    let _ = stream.write_all(b"\n");
+    let _ = stream.flush();
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(SleepAssertion::default())
         .manage(DisplayAssertion::default())
         .manage(ExportSessions::default())
+        .manage(McpBroker::default())
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            start_mcp_socket(app.handle().clone(), app.handle().clone())?;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             prevent_system_sleep,
             allow_system_sleep,
             prevent_display_sleep,
             allow_display_sleep,
             begin_export_file,
+            begin_recording_mirror,
+            list_recording_mirrors,
+            open_recordings_folder,
+            delete_recording_mirror,
+            clear_recording_mirrors,
+            mcp_respond,
             write_export_chunk,
             finish_export_file,
             cancel_export_file,

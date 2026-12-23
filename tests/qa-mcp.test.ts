@@ -7,7 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 const root = process.cwd();
 const serverScript = path.join(root, "scripts", "qa-mcp-server.mjs");
 
-test("local QA MCP exposes only fixed test and report tools over stdio", async () => {
+test("local MCP exposes fixed QA and macOS app tools over stdio", async () => {
   const client = new Client({ name: "qa-smoke-test", version: "1.0.0" });
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -25,9 +25,20 @@ test("local QA MCP exposes only fixed test and report tools over stdio", async (
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name).sort();
     assert.deepEqual(names, [
+      "app_status",
+      "clear_app_data",
+      "delete_recording",
+      "get_app_settings",
       "get_last_qa_report",
+      "get_recording",
       "list_qa_suites",
+      "list_recordings",
+      "navigate_app",
+      "read_recording_audio_part",
       "run_qa_suite",
+      "start_recording",
+      "stop_recording",
+      "update_app_settings",
     ]);
     const suiteList = await client.callTool({ name: "list_qa_suites" });
     assert.match(JSON.stringify(suiteList), /usesIsolatedTestFixtures/);
@@ -35,4 +46,67 @@ test("local QA MCP exposes only fixed test and report tools over stdio", async (
     await client.close();
   }
   assert.equal(stderrText, "");
+});
+
+test("app tools relay a request through the configured local socket", async () => {
+  const { createServer } = await import("node:net");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const socketDirectory = await mkdtemp(path.join(tmpdir(), "xrapanet-mcp-"));
+  const socketPath = path.join(socketDirectory, "control.sock");
+  const server = createServer((socket) => {
+    let line = "";
+    socket.on("data", (chunk) => {
+      line += chunk.toString("utf8");
+      const newline = line.indexOf("\n");
+      if (newline < 0) return;
+      const request = JSON.parse(line.slice(0, newline)) as {
+        id: string;
+        method: string;
+      };
+      socket.end(
+        `${JSON.stringify({
+          id: request.id,
+          result: { method: request.method, mode: "idle", loaded: true },
+        })}\n`,
+      );
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(socketPath, resolve);
+  });
+  const client = new Client({ name: "qa-app-bridge-smoke", version: "1.0.0" });
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    ),
+  );
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [serverScript],
+    cwd: root,
+    env: { ...env, HRAPANET_MCP_SOCKET: socketPath },
+    stderr: "pipe",
+  });
+  try {
+    await client.connect(transport);
+    const result = await client.callTool({ name: "app_status" });
+    const content = result.content as Array<{ type: string; text?: string }>;
+    assert.equal(content[0]?.type, "text");
+    const payload = JSON.parse(content[0]?.text ?? "null") as {
+      method: string;
+      mode: string;
+      loaded: boolean;
+    };
+    assert.deepEqual(payload, {
+      method: "app.status",
+      mode: "idle",
+      loaded: true,
+    });
+  } finally {
+    await client.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(socketDirectory, { recursive: true, force: true });
+  }
 });

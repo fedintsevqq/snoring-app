@@ -9,11 +9,9 @@ import {
   type BreathingCycleConfig,
 } from "./breathing-cycle-gate";
 import {
-  createAudioEncoderProvider,
   DEFAULT_AUDIO_ENCODER_CONFIG,
   V6_ONNX_ENCODER_CONFIG,
   type AudioEncoderConfig,
-  type AudioEncoderProvider,
 } from "./audio-encoder";
 import {
   applyPersonalLayer,
@@ -587,11 +585,6 @@ export async function attachSnoreDetection(
     ((await hasV6OnnxBundle())
       ? V6_ONNX_ENCODER_CONFIG
       : DEFAULT_AUDIO_ENCODER_CONFIG);
-  let tf: typeof import("@tensorflow/tfjs") | null = null;
-  if (encoderConfig.kind === "yamnet") {
-    tf = await import("@tensorflow/tfjs");
-    await tf.ready();
-  }
   const defaultHeadUrl =
     encoderConfig.kind === "onnx"
       ? encoderConfig.modelUrl.replace(/\.onnx$/i, "-head.json")
@@ -600,42 +593,133 @@ export async function attachSnoreDetection(
     options.headArtifactUrl ?? defaultHeadUrl,
     window.location.origin,
   );
-  const [encoderResult, headResult] = await Promise.allSettled([
-    createAudioEncoderProvider(tf, encoderConfig),
-    (async (): Promise<LoadedAudioHeads> => {
-      const response = await fetch(headUrl);
-      if (!response.ok)
-        throw new Error(
-          "Не удалось загрузить локальную модель звуковых паттернов.",
+  type WorkerInfo = {
+    windowSeconds: number;
+    windowSamples: number;
+    hopSamples: number;
+    embeddingDimensions: number;
+  };
+  let inferenceId = 0;
+  const workerRequests = new Map<
+    number,
+    {
+      resolve: (result: {
+        embedding: Float32Array;
+        snoreProbability?: number;
+      }) => void;
+      reject: (error: Error) => void;
+    }
+  >();
+  let rejectWorkerInitialization: ((error: Error) => void) | null = null;
+  const worker = new Worker(
+    new URL("./snore-inference.worker.ts", import.meta.url),
+    {
+      type: "module",
+    },
+  );
+  const workerReady = new Promise<WorkerInfo>((resolve, reject) => {
+    rejectWorkerInitialization = reject;
+    worker.addEventListener("message", (event: MessageEvent) => {
+      const message = event.data as {
+        type?: string;
+        id?: number | null;
+        message?: string;
+        windowSeconds?: number;
+        windowSamples?: number;
+        hopSamples?: number;
+        embeddingDimensions?: number;
+        embedding?: Float32Array;
+        snoreProbability?: number;
+      };
+      if (message.type === "ready") {
+        rejectWorkerInitialization = null;
+        resolve({
+          windowSeconds: message.windowSeconds!,
+          windowSamples: message.windowSamples!,
+          hopSamples: message.hopSamples!,
+          embeddingDimensions: message.embeddingDimensions!,
+        });
+      } else if (message.type === "error") {
+        const error = new Error(
+          message.message || "Ошибка локального анализа.",
         );
-      return parseYamnetHeadArtifact(await response.json());
-    })(),
-  ]);
-  if (encoderResult.status === "rejected") throw encoderResult.reason;
-  const encoder: AudioEncoderProvider = encoderResult.value;
+        if (message.id === null) rejectWorkerInitialization?.(error);
+        else if (typeof message.id === "number") {
+          const pending = workerRequests.get(message.id);
+          workerRequests.delete(message.id);
+          pending?.reject(error);
+        }
+      } else if (message.type === "result" && typeof message.id === "number") {
+        const pending = workerRequests.get(message.id);
+        workerRequests.delete(message.id);
+        if (pending && message.embedding)
+          pending.resolve({
+            embedding: message.embedding,
+            snoreProbability: message.snoreProbability,
+          });
+      }
+    });
+    worker.addEventListener("error", (event) => {
+      const error = new Error(
+        event.message || "Локальная модель завершилась с ошибкой.",
+      );
+      rejectWorkerInitialization?.(error);
+      for (const pending of workerRequests.values()) pending.reject(error);
+      workerRequests.clear();
+    });
+  });
+  worker.postMessage({ type: "init", config: encoderConfig });
+  let loadedHead: LoadedAudioHeads | null = null;
+  let headLoadError: unknown;
+  try {
+    const response = await fetch(headUrl);
+    if (!response.ok)
+      throw new Error(
+        "Не удалось загрузить локальную модель звуковых паттернов.",
+      );
+    loadedHead = parseYamnetHeadArtifact(await response.json());
+  } catch (error) {
+    headLoadError = error;
+  }
+  let workerInfo: WorkerInfo;
+  try {
+    workerInfo = await workerReady;
+  } catch (error) {
+    worker.terminate();
+    throw error;
+  }
   const headArtifact: LoadedAudioHeads =
-    headResult.status === "fulfilled"
-      ? headResult.value
-      : encoder.kind === "yamnet"
-        ? {
-            snore: null,
-            respiratoryAcousticPattern: null,
-            embeddingDimensions: encoder.embeddingDimensions,
-            threshold: YAMNET_SCORE_THRESHOLD,
-            scoreSource: "linear-head",
-            modelVersion: "yamnet-audioset-fallback",
-          }
-        : (() => {
-            encoder.dispose();
-            throw headResult.reason;
-          })();
+    loadedHead ??
+    (encoderConfig.kind === "yamnet"
+      ? {
+          snore: null,
+          respiratoryAcousticPattern: null,
+          embeddingDimensions: workerInfo.embeddingDimensions,
+          threshold: YAMNET_SCORE_THRESHOLD,
+          scoreSource: "linear-head",
+          modelVersion: "yamnet-audioset-fallback",
+        }
+      : (() => {
+          worker.terminate();
+          throw headLoadError;
+        })());
   const head = headArtifact.snore;
-  if (encoder.embeddingDimensions !== headArtifact.embeddingDimensions) {
-    encoder.dispose();
+  if (workerInfo.embeddingDimensions !== headArtifact.embeddingDimensions) {
+    worker.terminate();
     throw new Error(
       "Размерность ONNX/YAMNet эмбеддинга не совпадает с файлом головы.",
     );
   }
+  const runInference = (samples: Float32Array) =>
+    new Promise<{ embedding: Float32Array; snoreProbability?: number }>(
+      (resolve, reject) => {
+        const id = ++inferenceId;
+        workerRequests.set(id, { resolve, reject });
+        worker.postMessage({ type: "infer", id, samples }, [
+          samples.buffer as ArrayBuffer,
+        ]);
+      },
+    );
   let personalLayer: PersonalLayer | null = null;
   try {
     personalLayer = await getPersonalLayer();
@@ -663,11 +747,8 @@ export async function attachSnoreDetection(
   };
   const cleanupGraph = () => {
     disconnectGraph();
-    try {
-      encoder.dispose();
-    } catch {
-      // Preserve the original setup error.
-    }
+    worker.terminate();
+    workerRequests.clear();
   };
   try {
     const workletUrl = new URL(
@@ -700,7 +781,7 @@ export async function attachSnoreDetection(
   let bufferStart = 0;
   const inferenceQueue: Array<{ samples: Float32Array; startSample: number }> =
     [];
-  const maxPendingWindows = 8;
+  const maxPendingWindows = 2;
   let inferenceBusy = false;
   let inferenceFailed = false;
   let pendingInference: Promise<void> | null = null;
@@ -714,12 +795,12 @@ export async function attachSnoreDetection(
     personalLayer?.threshold,
   );
   const isAstLogitModel =
-    encoder.kind === "onnx" && headArtifact.scoreSource === "onnx-logits";
+    encoderConfig.kind === "onnx" && headArtifact.scoreSource === "onnx-logits";
   const tracker = isAstLogitModel
     ? new AstSnoreHysteresisTracker(
         onEvent,
         activeThreshold,
-        encoder.windowSeconds,
+        workerInfo.windowSeconds,
         undefined,
         headArtifact.modelVersion,
       )
@@ -736,7 +817,7 @@ export async function attachSnoreDetection(
             ...DEFAULT_SNORE_DETECTION_CONFIG.breathingCycle,
             ...options.breathingCycle,
             threshold: options.breathingCycle?.threshold ?? activeThreshold,
-            windowSeconds: encoder.windowSeconds,
+            windowSeconds: workerInfo.windowSeconds,
           },
           undefined,
           headArtifact.modelVersion,
@@ -750,7 +831,7 @@ export async function attachSnoreDetection(
     : null;
 
   const scoreWindow = async (samples: Float32Array, startSample: number) => {
-    const encoded = await encoder.encode(samples);
+    const encoded = await runInference(samples);
     const embedding = encoded.embedding;
     const factoryScore =
       encoded.snoreProbability ??
@@ -766,7 +847,7 @@ export async function attachSnoreDetection(
         options.onReviewCandidate?.({
           id: `review-${startSample}`,
           startSecond: startSample / YAMNET_RATE,
-          endSecond: (startSample + encoder.windowSamples) / YAMNET_RATE,
+          endSecond: (startSample + workerInfo.windowSamples) / YAMNET_RATE,
           score: factoryScore,
           model: headArtifact.modelVersion,
           personalizationEmbedding: Array.from(embedding),
@@ -817,13 +898,13 @@ export async function attachSnoreDetection(
     if (disposed) return;
     const resampled = resampler.process(message.data);
     for (const sample of resampled) buffered.push(sample);
-    while (buffered.length >= encoder.windowSamples) {
+    while (buffered.length >= workerInfo.windowSamples) {
       const startSample = bufferStart;
       const window = Float32Array.from(
-        buffered.slice(0, encoder.windowSamples),
+        buffered.slice(0, workerInfo.windowSamples),
       );
-      buffered = buffered.slice(encoder.hopSamples);
-      bufferStart += encoder.hopSamples;
+      buffered = buffered.slice(workerInfo.hopSamples);
+      bufferStart += workerInfo.hopSamples;
       windowCount += 1;
       if (!inferenceFailed) {
         if (inferenceQueue.length >= maxPendingWindows) {
@@ -853,7 +934,8 @@ export async function attachSnoreDetection(
         expectedWindowCount = Math.max(
           1,
           Math.floor(
-            Math.max(0, samples - encoder.windowSamples) / encoder.hopSamples,
+            Math.max(0, samples - workerInfo.windowSamples) /
+              workerInfo.hopSamples,
           ) + 1,
         );
       }
@@ -877,7 +959,8 @@ export async function attachSnoreDetection(
       tracker.flush();
       respiratoryTracker?.flush();
       try {
-        encoder.dispose();
+        worker.terminate();
+        workerRequests.clear();
       } catch {
         // Stopping the session should complete even if the runtime already disposed the model.
       }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import {
@@ -35,6 +36,13 @@ test("web CSP permits only Arena preview embedding and blocks unsafe scripts", (
   assert.match(csp, /base-uri 'self'/);
   assert.doesNotMatch(csp, /script-src[^;]*(?:'unsafe-inline'|'unsafe-eval')/);
   assert.equal("X-Frame-Options" in createSecurityHeaders(csp), false);
+});
+
+test("desktop bundler caches Windows tools in the workspace instead of the service profile", async () => {
+  const configuration = JSON.parse(
+    await readFile("src-tauri/tauri.conf.json", "utf8"),
+  );
+  assert.equal(configuration.bundle.useLocalToolsDir, true);
 });
 
 test("desktop CSP allows only required Tauri IPC and secure response headers", () => {

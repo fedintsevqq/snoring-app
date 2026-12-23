@@ -11,7 +11,6 @@ permissions:
 jobs:
   quality:
     name: Release quality gate
-    needs: [model]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -24,11 +23,6 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Download verified AST model
-        uses: actions/download-artifact@v4
-        with:
-          name: ast-v6-model
-          path: public/models
       - name: Check formatting, lint, and types
         run: |
           npm run format:check
@@ -38,21 +32,12 @@ jobs:
         run: npm test
       - name: Build static app
         run: npm run build
-      - name: Share the verified static frontend with platform builds
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-static-frontend
-          path: |
-            out/
-            src-tauri/security.generated.conf.json
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
       - name: Check dependency advisories
         run: npm audit --audit-level=moderate
 
   model:
     name: Verify and stage AST v6.2 model
+    needs: [quality]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -79,9 +64,42 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  frontend:
+    name: Build verified static frontend
+    needs: [quality, model]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Download verified AST model
+        uses: actions/download-artifact@v4
+        with:
+          name: ast-v6-model
+          path: public/models
+      - name: Build static app with the verified model
+        run: npm run build
+      - name: Share the static frontend with platform builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-static-frontend
+          path: |
+            out/
+            src-tauri/security.generated.conf.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   macos:
     name: macOS ${{ matrix.arch }}
-    needs: [quality]
+    needs: [frontend]
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -138,7 +156,7 @@ jobs:
 
   windows:
     name: Windows x64
-    needs: [quality]
+    needs: [frontend]
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -201,7 +219,7 @@ jobs:
 
   linux:
     name: Linux x64
-    needs: [quality]
+    needs: [frontend]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:

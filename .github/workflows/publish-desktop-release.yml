@@ -23,6 +23,7 @@ jobs:
     steps:
       - name: Validate release inputs
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
         shell: bash

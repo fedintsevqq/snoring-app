@@ -127,12 +127,52 @@ jobs:
           path: .
       - name: Install dependencies
         run: npm ci
+      - name: Require Developer ID signing and notarization credentials
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required GitHub Actions secret is missing: ${name}"
+              missing=1
+            fi
+          done
+          if (( missing )); then
+            echo "Refusing to publish unsigned macOS installers. Configure the secrets described in docs/macos-distribution.md."
+            exit 1
+          fi
+      - name: Import Developer ID certificate
+        uses: Apple-Actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       - name: Set up Rust toolchain and target
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
-      - name: Build unsigned macOS DMG
+      - name: Build and notarize macOS app
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npx tauri build --config src-tauri/security.generated.conf.json --target ${{ matrix.rust_target }} --bundles dmg
+      - name: Sign, notarize, staple, and verify the DMG
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash scripts/sign-notarize-macos-dmg.sh "${{ matrix.rust_target }}"
       - name: Prepare release assets and checksums
         shell: bash
         run: |
@@ -301,7 +341,7 @@ jobs:
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --draft --verify-tag --title "ХрапаНет $tag" --notes "Готовые установщики ХрапаНет для macOS, Windows и Linux. Архивы не подписаны. MSI включается только при доступности WiX; на Windows всегда прикладывается NSIS установщик. Файлы SHA-256 входят в список assets."
+            gh release create "$tag" --draft --verify-tag --title "ХрапаНет $tag" --notes "Готовые установщики ХрапаНет для macOS, Windows и Linux. macOS DMG подписаны Developer ID и нотариализованы Apple; Windows/Linux могут показывать системные предупреждения. MSI включается только при доступности WiX; на Windows всегда прикладывается NSIS установщик. Файлы SHA-256 входят в список assets."
           fi
           for asset in release-assets/*; do
             echo "Uploading $(basename "$asset")"

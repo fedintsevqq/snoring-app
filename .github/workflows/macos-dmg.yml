@@ -1,4 +1,4 @@
-name: Unsigned macOS DMG
+name: Signed macOS DMG
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-dmg:
-    name: Build ${{ matrix.arch }} DMG
+    name: Build ${{ matrix.arch }} signed DMG
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -21,7 +21,7 @@ jobs:
             rust_target: aarch64-apple-darwin
           - arch: Intel
             rust_target: x86_64-apple-darwin
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -32,6 +32,33 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Require Developer ID signing and notarization credentials
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required GitHub Actions secret is missing: ${name}"
+              missing=1
+            fi
+          done
+          if (( missing )); then
+            echo "No unsigned DMG will be produced. Configure the macOS signing secrets described in docs/macos-distribution.md."
+            exit 1
+          fi
+      - name: Import Developer ID certificate
+        uses: Apple-Actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       - name: Download and verify AST v6.2
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,26 +67,25 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
-      - name: Build unsigned DMG
+      - name: Build, sign, and notarize the macOS app
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npm run desktop:build -- --target ${{ matrix.rust_target }}
-      - name: Verify DMG image
-        shell: bash
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          images=(src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg)
-          if (( ${#images[@]} == 0 )); then
-            echo "No DMG was produced" >&2
-            exit 1
-          fi
-          for image in "${images[@]}"; do
-            hdiutil verify "$image"
-            shasum -a 256 "$image" | tee "$image.sha256"
-          done
-      - name: Upload DMG artifact
+      - name: Sign, notarize, staple, and verify the DMG
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash scripts/sign-notarize-macos-dmg.sh "${{ matrix.rust_target }}"
+      - name: Upload signed and notarized DMG artifact
         uses: actions/upload-artifact@v4
         with:
-          name: xrapa-macos-${{ matrix.arch }}-unsigned
+          name: xrapa-macos-${{ matrix.arch }}-signed-notarized
           path: src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 14

@@ -2193,6 +2193,10 @@ test("night automation controls persist choices, keep stop mode explicit, and ne
     navigator,
     "mediaDevices",
   );
+  const originalPermissions = Object.getOwnPropertyDescriptor(
+    navigator,
+    "permissions",
+  );
   let microphoneRequests = 0;
   Object.defineProperty(navigator, "mediaDevices", {
     configurable: true,
@@ -2201,6 +2205,24 @@ test("night automation controls persist choices, keep stop mode explicit, and ne
         microphoneRequests += 1;
         throw new Error("Unexpected microphone request");
       },
+    },
+  });
+  let microphonePermissionState: PermissionState = "denied";
+  let notifyMicrophonePermissionChange: (() => void) | undefined;
+  Object.defineProperty(navigator, "permissions", {
+    configurable: true,
+    value: {
+      query: async () => ({
+        get state() {
+          return microphonePermissionState;
+        },
+        addEventListener: (_type: string, listener: () => void) => {
+          notifyMicrophonePermissionChange = listener;
+        },
+        removeEventListener: () => {
+          notifyMicrophonePermissionChange = undefined;
+        },
+      }),
     },
   });
   const props = () => ({
@@ -2213,6 +2235,12 @@ test("night automation controls persist choices, keep stop mode explicit, and ne
   });
   const view = render(React.createElement(NightAutomationPanel, props()));
   try {
+    await screen.findByText(/Разрешение микрофона: запрещено/);
+    await act(async () => {
+      microphonePermissionState = "granted";
+      notifyMicrophonePermissionChange?.();
+    });
+    await screen.findByText(/Разрешение микрофона: разрешено/);
     const mode = screen.getByRole("combobox", { name: "Автоостановка" });
     await user.selectOptions(mode, "duration");
     assert.equal(current.autoStopMode, "duration");
@@ -2252,6 +2280,9 @@ test("night automation controls persist choices, keep stop mode explicit, and ne
     if (originalMediaDevices)
       Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
     else Reflect.deleteProperty(navigator, "mediaDevices");
+    if (originalPermissions)
+      Object.defineProperty(navigator, "permissions", originalPermissions);
+    else Reflect.deleteProperty(navigator, "permissions");
   }
 });
 

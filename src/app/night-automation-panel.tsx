@@ -49,28 +49,49 @@ export function NightAutomationPanel({
   const [permission, setPermission] = useState<
     NotificationPermission | "unsupported"
   >("unsupported");
+  const [microphonePermission, setMicrophonePermission] = useState<
+    PermissionState | "unsupported"
+  >("unsupported");
   const patch = (value: Partial<NightAutomationSettings>) =>
     onChange({ ...settings, ...value });
   useEffect(() => {
     let active = true;
-    if (typeof Notification === "undefined")
-      void Promise.resolve().then(() => {
-        if (active) setPermission("unsupported");
-      });
-    else
-      void Promise.resolve().then(() => {
-        if (active) setPermission(Notification.permission);
-      });
-    if (typeof Notification !== "undefined" && navigator.permissions?.query)
+    let microphoneStatus: PermissionStatus | undefined;
+    let onMicrophonePermissionChange: (() => void) | undefined;
+    const refreshNotificationPermission = () => {
+      if (typeof Notification === "undefined") setPermission("unsupported");
+      else setPermission(Notification.permission);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible")
+        refreshNotificationPermission();
+    };
+    refreshNotificationPermission();
+    window.addEventListener("focus", refreshNotificationPermission);
+    document.addEventListener("visibilitychange", onVisible);
+    if (typeof navigator !== "undefined" && navigator.permissions?.query)
       void navigator.permissions
         .query({ name: "microphone" as PermissionName })
-        .then(() => {
-          if (active && typeof Notification !== "undefined")
-            setPermission(Notification.permission);
+        .then((status) => {
+          if (!active) return;
+          microphoneStatus = status;
+          onMicrophonePermissionChange = () =>
+            setMicrophonePermission(status.state);
+          status.addEventListener("change", onMicrophonePermissionChange);
+          onMicrophonePermissionChange();
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (active) setMicrophonePermission("unsupported");
+        });
     return () => {
       active = false;
+      window.removeEventListener("focus", refreshNotificationPermission);
+      document.removeEventListener("visibilitychange", onVisible);
+      if (microphoneStatus && onMicrophonePermissionChange)
+        microphoneStatus.removeEventListener(
+          "change",
+          onMicrophonePermissionChange,
+        );
     };
   }, []);
   useEffect(() => {
@@ -388,8 +409,16 @@ export function NightAutomationPanel({
             Микрофон:{" "}
             {micAvailable
               ? "доступен для запроса разрешения"
-              : "недоступен в этой среде"}{" "}
-            (проверка без захвата аудио).
+              : "недоступен в этой среде"}
+            . Разрешение микрофона:{" "}
+            {microphonePermission === "granted"
+              ? "разрешено"
+              : microphonePermission === "denied"
+                ? "запрещено"
+                : microphonePermission === "prompt"
+                  ? "ещё не запрошено"
+                  : "статус недоступен"}
+            . Проверка без захвата аудио.
           </li>
           <li>
             Квота browser origin:{" "}

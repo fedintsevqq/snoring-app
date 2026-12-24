@@ -78,4 +78,4 @@ Suggested exit criteria: no unintentional audio playback; participants can disti
 
 ## Scope and decisions
 
-No major feature, medical threshold, model retraining, cloud, analytics, account system, paid dependency, or visual redesign was implemented. No DMG/Actions/commit/push/merge/publication was performed. Five detailed deliverables: this report plus [`COMPETITOR-COMPARISON.md`](COMPETITOR-COMPARISON.md), [`USER-JOURNEYS.md`](USER-JOURNEYS.md), [`FEATURE-PRIORITIZATION.md`](FEATURE-PRIORITIZATION.md), [`PRODUCT-ROADMAP.md`](PRODUCT-ROADMAP.md).
+No major feature, medical threshold, model retraining, cloud, analytics, account system, paid dependency, or visual redesign was implemented. No DMG/Actions/commit/push/merge/publication was performed. Five detailed deliverables: this report plus [`COMPETITOR-COMPARISON.md`](COMPETITOR-COMPARISON.md), [`USER-JOURNEYS.md`](USER-JOURNEYS.md), [`FEATURE-PRIORITIZATION.md`](FEATURE-PRIORITIZATION.md), [`product-roadmap-stage-7.md`](product-roadmap-stage-7.md).

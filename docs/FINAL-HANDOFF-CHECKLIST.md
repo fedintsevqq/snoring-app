@@ -66,7 +66,7 @@ Status codes: `A` = added relative to HEAD, `M` = modified relative to HEAD. The
 | `A` | `docs/PRIVACY-AUDIT.md` |
 | `A` | `docs/PRIVACY-RU.md` |
 | `A` | `docs/PRODUCT-AUDIT-STAGE-7.md` |
-| `A` | `docs/PRODUCT-ROADMAP.md` |
+| `A` | `docs/product-roadmap-stage-7.md` |
 | `A` | `docs/QA-50-BUGS-REPORT.md` |
 | `A` | `docs/QA-ARCHITECTURE-STAGE-6.md` |
 | `A` | `docs/QA-DATA-INTEGRITY-STAGE-5.md` |

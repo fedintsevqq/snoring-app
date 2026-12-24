@@ -48,6 +48,7 @@ import {
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createAsyncLock } from "@/lib/async-lock";
+import { createBoundedWriteQueue } from "@/lib/bounded-write-queue";
 import { ProfileSetupDialog } from "@/app/profile-setup-dialog";
 import { JournalEditor } from "@/app/journal-editor";
 import { usesMacNativeServices } from "@/lib/desktop-platform";
@@ -84,10 +85,10 @@ import {
   getPersistentStorageStatus,
   getRecording,
   getRecordingAudioPart,
+  getRecordingHistory,
   getSettings,
   getStorageEstimate,
   DEFAULT_SETTINGS,
-  listRecordings,
   recoverInterruptedRecordings,
   removeRecording,
   requestPersistentStorage,
@@ -158,6 +159,11 @@ type Page =
   "overview" | "record" | "nights" | "trends" | "journal" | "settings";
 type RecordMode = "idle" | "preparing" | "recording" | "saving";
 type MicDevice = { deviceId: string; label: string };
+const MAX_PENDING_AUDIO_BYTES = 16 * 1024 * 1024;
+const MAX_PENDING_MIRROR_BYTES = 16 * 1024 * 1024;
+const MAX_PENDING_ANALYSIS_BYTES = 4 * 1024 * 1024;
+const MAX_SESSION_SNORE_EVENTS = 2_000;
+const MAX_SESSION_RESPIRATORY_EVENTS = 500;
 const pad = (value: number) => String(value).padStart(2, "0");
 const elapsedLabel = (value: number) =>
   `${pad(Math.floor(Math.max(0, value) / 3600))}:${pad(Math.floor((Math.max(0, value) % 3600) / 60))}:${pad(Math.floor(Math.max(0, value) % 60))}`;
@@ -387,10 +393,20 @@ export default function Home() {
   const chunkNoRef = useRef(0);
   const savedBytesRef = useRef(0);
   const savedDurationRef = useRef(0);
-  const writeChainRef = useRef<Promise<void>>(Promise.resolve());
+  const writeQueueRef = useRef(
+    createBoundedWriteQueue(MAX_PENDING_AUDIO_BYTES),
+  );
+  const analysisWriteQueueRef = useRef(
+    createBoundedWriteQueue(MAX_PENDING_ANALYSIS_BYTES),
+  );
   const nativeMirrorSessionRef = useRef<string | null>(null);
-  const nativeMirrorWriteChainRef = useRef<Promise<void>>(Promise.resolve());
+  const nativeMirrorWriteQueueRef = useRef(
+    createBoundedWriteQueue(MAX_PENDING_MIRROR_BYTES),
+  );
   const nativeMirrorFailedRef = useRef(false);
+  const audioTrackEndedRef = useRef(false);
+  const trackSilenceTimerRef = useRef<number | undefined>(undefined);
+  const analysisEventOverflowRef = useRef(false);
   const stopRecordingRef = useRef<() => void>(() => undefined);
   const samplerRef = useRef<() => void>(() => undefined);
   const writeFailedRef = useRef(false);
@@ -491,17 +507,12 @@ export default function Home() {
   const refresh = useCallback(async () => {
     const requestId = ++refreshRequestRef.current;
     try {
-      const [rows, estimate] = await Promise.all([
-        listRecordings(),
+      const [history, estimate] = await Promise.all([
+        getRecordingHistory(),
         getStorageEstimate().catch(() => ({ used: null, quota: null })),
       ]);
-      const nextJournals: Record<string, NightJournal> = {};
-      await Promise.all(
-        rows.map(async (row) => {
-          const journal = await getJournal(row.id);
-          if (journal) nextJournals[row.id] = journal;
-        }),
-      );
+      const rows = history.recordings;
+      const nextJournals = history.journals;
       if (requestId !== refreshRequestRef.current) return;
       const openNight = selectedNightRef.current;
       if (openNight && !rows.some((row) => row.id === openNight.id)) {
@@ -1030,26 +1041,38 @@ export default function Home() {
           .catch(() => undefined);
       }
       streamRef.current = stream;
-      stream.getAudioTracks().forEach((track) =>
-        track.addEventListener(
-          "ended",
-          () => {
-            audioTrackEnded = true;
-            if (
-              recorderRef.current?.state === "recording" ||
-              recorderRef.current?.state === "paused"
-            ) {
-              writeFailedRef.current = true;
-              setNotice({
-                text: "Микрофон отключился. Сохраняем уже записанную часть ночи.",
-                tone: "warning",
-              });
-              window.setTimeout(() => stopRecordingRef.current(), 0);
-            }
-          },
-          { once: true },
-        ),
-      );
+      stream.getAudioTracks().forEach((track) => {
+        const stopForUnavailableTrack = () => {
+          audioTrackEnded = true;
+          audioTrackEndedRef.current = true;
+          if (
+            recorderRef.current?.state === "recording" ||
+            recorderRef.current?.state === "paused"
+          ) {
+            setNotice({
+              text: "Микрофон отключился или перестал передавать звук. Сохраняем уже записанную часть ночи.",
+              tone: "warning",
+            });
+            window.setTimeout(() => stopRecordingRef.current(), 0);
+          }
+        };
+        track.addEventListener("ended", stopForUnavailableTrack, {
+          once: true,
+        });
+        track.addEventListener("mute", () => {
+          if (trackSilenceTimerRef.current !== undefined)
+            window.clearTimeout(trackSilenceTimerRef.current);
+          trackSilenceTimerRef.current = window.setTimeout(() => {
+            trackSilenceTimerRef.current = undefined;
+            if (track.muted) stopForUnavailableTrack();
+          }, 5_000);
+        });
+        track.addEventListener("unmute", () => {
+          if (trackSilenceTimerRef.current !== undefined)
+            window.clearTimeout(trackSilenceTimerRef.current);
+          trackSilenceTimerRef.current = undefined;
+        });
+      });
       const mimeType = [
         "audio/webm;codecs=opus",
         "audio/ogg;codecs=opus",
@@ -1084,7 +1107,9 @@ export default function Home() {
       await createRecording(meta);
       activeRecordingIdRef.current = id;
       nativeMirrorSessionRef.current = null;
-      nativeMirrorWriteChainRef.current = Promise.resolve();
+      nativeMirrorWriteQueueRef.current = createBoundedWriteQueue(
+        MAX_PENDING_MIRROR_BYTES,
+      );
       nativeMirrorFailedRef.current = false;
       if (macNativeServices) {
         try {
@@ -1117,7 +1142,12 @@ export default function Home() {
       savedBytesRef.current = 0;
       savedDurationRef.current = 0;
       chunkNoRef.current = 0;
-      writeChainRef.current = Promise.resolve();
+      writeQueueRef.current = createBoundedWriteQueue(MAX_PENDING_AUDIO_BYTES);
+      analysisWriteQueueRef.current = createBoundedWriteQueue(
+        MAX_PENDING_ANALYSIS_BYTES,
+      );
+      audioTrackEndedRef.current = false;
+      analysisEventOverflowRef.current = false;
       writeFailedRef.current = false;
       finalSamplesRef.current = [];
       snoreEventsRef.current = [];
@@ -1138,16 +1168,15 @@ export default function Home() {
               ? elapsedSegmentSeconds(startAtRef.current, performance.now())
               : 0),
         );
-        writeChainRef.current = writeChainRef.current
-          .then(async () => {
-            if (writeFailedRef.current) return;
+        void writeQueueRef.current
+          .enqueue(async () => {
             await savePart(id, index, event.data, chunkEndSecond);
             savedBytesRef.current += event.data.size;
             savedDurationRef.current = Math.max(
               savedDurationRef.current,
               chunkEndSecond,
             );
-          })
+          }, event.data.size)
           .catch((error) => {
             const firstFailure = !writeFailedRef.current;
             writeFailedRef.current = true;
@@ -1157,7 +1186,9 @@ export default function Home() {
                   error instanceof DOMException &&
                   error.name === "QuotaExceededError"
                     ? "Хранилище заполнено. Запись будет остановлена, уже сохранённые фрагменты останутся."
-                    : "Не удалось сохранить аудио. Запись будет остановлена, чтобы не терять следующие фрагменты.",
+                    : error?.name === "WriteQueueCapacityError"
+                      ? "Хранилище не успевает сохранять аудио. Запись остановлена до переполнения памяти; уже сохранённые фрагменты останутся."
+                      : "Не удалось сохранить аудио. Запись будет остановлена, чтобы не терять следующие фрагменты.",
                 tone: "error",
               });
               window.setTimeout(() => stopRecordingRef.current(), 0);
@@ -1165,8 +1196,8 @@ export default function Home() {
           });
         const mirrorSession = nativeMirrorSessionRef.current;
         if (mirrorSession && !nativeMirrorFailedRef.current) {
-          nativeMirrorWriteChainRef.current = nativeMirrorWriteChainRef.current
-            .then(async () => {
+          void nativeMirrorWriteQueueRef.current
+            .enqueue(async () => {
               if (nativeMirrorFailedRef.current) return;
               const bytes = Array.from(
                 new Uint8Array(await event.data.arrayBuffer()),
@@ -1175,15 +1206,19 @@ export default function Home() {
                 sessionId: mirrorSession,
                 bytes,
               });
-            })
+            }, event.data.size)
             .catch(async () => {
+              if (nativeMirrorFailedRef.current) return;
               nativeMirrorFailedRef.current = true;
               nativeMirrorSessionRef.current = null;
+              await nativeMirrorWriteQueueRef.current
+                .drain()
+                .catch(() => undefined);
               await invoke("cancel_export_file", {
                 sessionId: mirrorSession,
               }).catch(() => undefined);
               setNotice({
-                text: "Не удалось обновить копию аудио в папке Записи. Основная запись остаётся в хранилище приложения.",
+                text: "Файловая копия не успевает записываться или завершилась с ошибкой, поэтому она отменена; основное аудио продолжает сохраняться в приложении.",
                 tone: "warning",
               });
             });
@@ -1198,6 +1233,10 @@ export default function Home() {
         window.setTimeout(() => stopRecordingRef.current(), 0);
       };
       recorder.onstop = async () => {
+        if (trackSilenceTimerRef.current !== undefined) {
+          window.clearTimeout(trackSilenceTimerRef.current);
+          trackSilenceTimerRef.current = undefined;
+        }
         try {
           await snoreStopRef.current?.catch(() => undefined);
           const detector = snoreDetectorRef.current;
@@ -1211,8 +1250,13 @@ export default function Home() {
             }
           }
           snoreDetectorRef.current = null;
-          await writeChainRef.current;
-          await nativeMirrorWriteChainRef.current.catch(() => undefined);
+          await writeQueueRef.current.drain();
+          await analysisWriteQueueRef.current.drain();
+          await nativeMirrorWriteQueueRef.current
+            .drain()
+            .catch(() => undefined);
+          if (analysisEventOverflowRef.current)
+            snoreAnalysisStatusRef.current = "incomplete";
           const mirrorSession = nativeMirrorSessionRef.current;
           if (mirrorSession) {
             nativeMirrorSessionRef.current = null;
@@ -1247,7 +1291,9 @@ export default function Home() {
               rms: bucket.sum / bucket.count,
               peak: bucket.peak,
             });
-          const finalDuration = writeFailedRef.current
+          const audioIncomplete =
+            writeFailedRef.current || audioTrackEndedRef.current;
+          const finalDuration = audioIncomplete
             ? Math.min(Math.floor(elapsedRef.current), savedDurationRef.current)
             : Math.floor(elapsedRef.current);
           const persistedSamples = finalSamplesRef.current.filter(
@@ -1259,15 +1305,22 @@ export default function Home() {
               ...event,
               endSecond: Math.min(event.endSecond, finalDuration),
             }));
-          if (writeFailedRef.current)
+          if (audioIncomplete) snoreAnalysisStatusRef.current = "incomplete";
+          try {
+            await appendSamples(id, persistedSamples);
+          } catch {
             snoreAnalysisStatusRef.current = "incomplete";
-          await appendSamples(id, persistedSamples);
+            setNotice({
+              text: "Не удалось сохранить часть анализа. Основное аудио сохранено.",
+              tone: "warning",
+            });
+          }
           const finalRecord: Recording = {
             ...meta,
             endedAt: Date.now(),
             duration: finalDuration,
             size: savedBytesRef.current,
-            status: writeFailedRef.current ? "interrupted" : "ready",
+            status: audioIncomplete ? "interrupted" : "ready",
             samples: persistedSamples,
             snoreEvents: persistedEvents,
             respiratoryAcousticEvents: respiratoryAcousticEventsRef.current
@@ -1296,12 +1349,11 @@ export default function Home() {
                 ? " Детектор не запустился, поэтому звуки храпа не анализировались."
                 : " Анализ завершился не полностью; метки могут быть неполными.";
           setNotice({
-            text: writeFailedRef.current
+            text: audioIncomplete
               ? "Запись сохранена не полностью — проверьте её перед использованием."
               : `Ночь сохранена на этом устройстве.${analysisSummary}`,
             tone:
-              writeFailedRef.current ||
-              snoreAnalysisStatusRef.current !== "ready"
+              audioIncomplete || snoreAnalysisStatusRef.current !== "ready"
                 ? "warning"
                 : "success",
           });
@@ -1402,16 +1454,23 @@ export default function Home() {
               const existing = snoreEventsRef.current.findIndex(
                 (item) => item.id === event.id,
               );
-              if (existing < 0) snoreEventsRef.current.push(event);
-              else snoreEventsRef.current[existing] = event;
+              if (existing < 0) {
+                if (snoreEventsRef.current.length >= MAX_SESSION_SNORE_EVENTS) {
+                  analysisEventOverflowRef.current = true;
+                  snoreAnalysisStatusRef.current = "incomplete";
+                  return;
+                }
+                snoreEventsRef.current.push(event);
+              } else snoreEventsRef.current[existing] = event;
               snoreEventsRef.current.sort(
                 (a, b) => a.startSecond - b.startSecond,
               );
               setSnoreEventCount(snoreEventsRef.current.length);
-              writeChainRef.current = writeChainRef.current
-                .then(async () => {
-                  await saveSnoreEvent(id, event);
-                })
+              void analysisWriteQueueRef.current
+                .enqueue(
+                  () => saveSnoreEvent(id, event),
+                  256 + (event.personalizationEmbedding?.length ?? 0) * 8,
+                )
                 .catch(() => {
                   snoreAnalysisStatusRef.current = "incomplete";
                   setNotice({
@@ -1451,14 +1510,22 @@ export default function Home() {
                 const existing = respiratoryAcousticEventsRef.current.findIndex(
                   (item) => item.id === event.id,
                 );
-                if (existing < 0)
+                if (existing < 0) {
+                  if (
+                    respiratoryAcousticEventsRef.current.length >=
+                    MAX_SESSION_RESPIRATORY_EVENTS
+                  ) {
+                    analysisEventOverflowRef.current = true;
+                    snoreAnalysisStatusRef.current = "incomplete";
+                    return;
+                  }
                   respiratoryAcousticEventsRef.current.push(event);
-                else respiratoryAcousticEventsRef.current[existing] = event;
+                } else respiratoryAcousticEventsRef.current[existing] = event;
                 respiratoryAcousticEventsRef.current.sort(
                   (a, b) => a.startSecond - b.startSecond,
                 );
-                writeChainRef.current = writeChainRef.current
-                  .then(() => saveRespiratoryAcousticEvent(id, event))
+                void analysisWriteQueueRef.current
+                  .enqueue(() => saveRespiratoryAcousticEvent(id, event), 256)
                   .catch(() => {
                     snoreAnalysisStatusRef.current = "incomplete";
                     setNotice({
@@ -1570,11 +1637,14 @@ export default function Home() {
           };
           const pending = finalSamplesRef.current.splice(0, 12);
           if (pending.length)
-            writeChainRef.current = writeChainRef.current
-              .then(() => appendSamples(id, pending))
+            void analysisWriteQueueRef.current
+              .enqueue(() => appendSamples(id, pending), pending.length * 32)
               .catch(() => {
-                writeFailedRef.current = true;
-                window.setTimeout(() => stopRecordingRef.current(), 0);
+                snoreAnalysisStatusRef.current = "incomplete";
+                setNotice({
+                  text: "Не удалось сохранить часть данных анализа; аудиозапись продолжится.",
+                  tone: "warning",
+                });
               });
         }
         rafRef.current = window.setTimeout(tick, 100);
@@ -1775,13 +1845,29 @@ export default function Home() {
     try {
       const result = await exportRecording(night.id);
       if (requestId !== openNightRequestRef.current) return;
+      selectedNightRef.current = result.recording;
+      setSelectedNight(result.recording);
       const url = URL.createObjectURL(result.blob);
       previousUrlRef.current = url;
       setPlayerUrl(url);
-    } catch {
+      if (result.audioIntegrity.isIncomplete)
+        setNotice({
+          text:
+            result.audioIntegrity.missingPartCount > 0
+              ? `Запись неполная: доступно ${result.audioIntegrity.partCount} фрагментов, пропущено ${result.audioIntegrity.missingPartCount}. Доступные фрагменты можно прослушать; проверьте их перед использованием.`
+              : "Размер или длительность аудио отличаются от метаданных записи. Доступное аудио можно прослушать; проверьте его перед использованием.",
+          tone: "warning",
+        });
+    } catch (error) {
       if (requestId !== openNightRequestRef.current) return;
+      selectedNightRef.current = null;
+      setSelectedNight(null);
+      setPlayerUrl(null);
       setNotice({
-        text: "Аудиозапись не удалось открыть. Возможно, она была удалена из хранилища браузера.",
+        text:
+          error instanceof Error
+            ? `Аудиозапись не удалось открыть: ${error.message} Нажмите на ночь, чтобы повторить попытку.`
+            : "Аудиозапись не удалось открыть. Нажмите на ночь, чтобы повторить попытку.",
         tone: "error",
       });
     }
@@ -1862,12 +1948,20 @@ export default function Home() {
         return;
       }
       const fileName = recordingAudioFileName(night, result.blob.type);
-      await saveBlob(
+      const saved = await saveBlob(
         result.blob,
         fileName,
         "Аудиофайл сохранён в выбранную папку.",
         "Скачивание аудиофайла начато; папку сохранения определяет браузер.",
       );
+      if (saved && result.audioIntegrity.isIncomplete)
+        setNotice({
+          text:
+            result.audioIntegrity.missingPartCount > 0
+              ? `Экспортирована доступная часть записи. Не хватает ${result.audioIntegrity.missingPartCount} фрагментов; размер или длительность также могут отличаться от сохранённых метаданных.`
+              : "Аудио экспортировано, но размер или длительность отличаются от сохранённых метаданных.",
+          tone: "warning",
+        });
     } catch (error) {
       setNotice({
         text:
@@ -1958,14 +2052,21 @@ export default function Home() {
         throw new Error(
           "Запись всё ещё активна. Завершите её перед удалением.",
         );
-      if (macNativeServices)
-        await invoke("delete_recording_mirror", { recordingId: night.id });
       await removeRecording(night.id);
+      let mirrorCleanupFailed = false;
+      if (macNativeServices)
+        try {
+          await invoke("delete_recording_mirror", { recordingId: night.id });
+        } catch {
+          mirrorCleanupFailed = true;
+        }
       await refresh();
       if (selectedNight?.id === night.id) pauseAudioPlayback();
       setNotice({
-        text: "Запись и заметка удалены с этого устройства.",
-        tone: "success",
+        text: mirrorCleanupFailed
+          ? "Запись и заметка удалены из приложения, но файловая копия не очищена. Повторите очистку папки через настройки хранилища."
+          : "Запись и заметка удалены с этого устройства.",
+        tone: mirrorCleanupFailed ? "warning" : "success",
       });
     } catch (error) {
       setNotice({
@@ -3277,6 +3378,16 @@ export default function Home() {
                       const mirrored = new Set(
                         await invoke<string[]>("list_recording_mirrors"),
                       );
+                      const recordingIds = new Set(
+                        recordings.map((recording) => recording.id),
+                      );
+                      const orphanedMirrorIds = [...mirrored].filter(
+                        (id) => !recordingIds.has(id),
+                      );
+                      for (const id of orphanedMirrorIds)
+                        await invoke("delete_recording_mirror", {
+                          recordingId: id,
+                        });
                       const missing = recordings.filter(
                         (recording) =>
                           recording.status !== "recording" &&
@@ -3324,8 +3435,8 @@ export default function Home() {
                       await invoke("open_recordings_folder");
                       setNotice({
                         text:
-                          missing.length > 0
-                            ? `Папка открыта. Подготовлено файлов: ${missing.length}.`
+                          missing.length > 0 || orphanedMirrorIds.length > 0
+                            ? `Папка открыта. Создано копий: ${missing.length}; очищено лишних копий: ${orphanedMirrorIds.length}.`
                             : "Папка записей открыта в Finder.",
                         tone: "success",
                       });
@@ -3468,17 +3579,19 @@ export default function Home() {
                     )
                   )
                     return;
+                  let localStoreCleared = false;
                   try {
                     // eslint-disable-next-line react-hooks/refs -- invoked by the user to stop the active player before clearing data.
                     pauseAudioPlayback();
-                    if (macNativeServices)
-                      await invoke("clear_recording_mirrors");
                     await clearAllData();
-                    await resetPersonalExamples();
+                    localStoreCleared = true;
                     settingsRef.current = DEFAULT_SETTINGS;
                     persistedSettingsRef.current = DEFAULT_SETTINGS;
                     setSettings(DEFAULT_SETTINGS);
                     setSetupRequired(true);
+                    await resetPersonalExamples();
+                    if (macNativeServices)
+                      await invoke("clear_recording_mirrors");
                     setPage("overview");
                     setHistorySearch("");
                     setHistoryRange("all");
@@ -3491,11 +3604,12 @@ export default function Home() {
                     });
                   } catch (error) {
                     setNotice({
-                      text:
-                        error instanceof Error
+                      text: localStoreCleared
+                        ? `Основные записи удалены, но очистка дополнительных данных завершилась ошибкой: ${error instanceof Error ? error.message : "неизвестная ошибка"}. Повторите очистку, чтобы завершить её.`
+                        : error instanceof Error
                           ? error.message
                           : "Не удалось полностью очистить хранилище. Попробуйте ещё раз.",
-                      tone: "error",
+                      tone: localStoreCleared ? "warning" : "error",
                     });
                   }
                 }}
@@ -3719,12 +3833,17 @@ export default function Home() {
           if (!currentRecording) throw new Error("Запись не найдена.");
           if (currentRecording.status === "recording")
             throw new Error("Сначала завершите активную запись.");
-          if (macNativeServices)
-            await invoke("delete_recording_mirror", { recordingId: id });
           await removeRecording(id);
+          let mirrorCleanupPending = false;
+          if (macNativeServices)
+            try {
+              await invoke("delete_recording_mirror", { recordingId: id });
+            } catch {
+              mirrorCleanupPending = true;
+            }
           if (selectedNightRef.current?.id === id) pauseAudioPlayback();
           await refresh();
-          return { deleted: id };
+          return { deleted: id, mirrorCleanupPending };
         }
         case "data.clear": {
           if (
@@ -3733,16 +3852,32 @@ export default function Home() {
           )
             throw new Error("Завершите запись перед очисткой данных.");
           pauseAudioPlayback();
-          if (macNativeServices) await invoke("clear_recording_mirrors");
-          await clearAllData();
-          await resetPersonalExamples();
-          settingsRef.current = DEFAULT_SETTINGS;
-          persistedSettingsRef.current = DEFAULT_SETTINGS;
-          setSettings(DEFAULT_SETTINGS);
-          setSetupRequired(true);
-          setPage("overview");
-          await refresh();
-          return { cleared: true };
+          let primaryStoreCleared = false;
+          try {
+            await clearAllData();
+            primaryStoreCleared = true;
+            settingsRef.current = DEFAULT_SETTINGS;
+            persistedSettingsRef.current = DEFAULT_SETTINGS;
+            setSettings(DEFAULT_SETTINGS);
+            setSetupRequired(true);
+            await resetPersonalExamples();
+            if (macNativeServices) await invoke("clear_recording_mirrors");
+            setPage("overview");
+            await refresh();
+            return { cleared: true };
+          } catch (error) {
+            if (primaryStoreCleared)
+              return {
+                cleared: true,
+                partial: true,
+                retryable: true,
+                error:
+                  error instanceof Error
+                    ? error.message
+                    : "Не удалось очистить дополнительные данные.",
+              };
+            throw error;
+          }
         }
         default:
           throw new Error(`Неизвестная команда приложения: ${method}`);

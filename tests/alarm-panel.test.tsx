@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import React, { useState } from "react";
 import { JSDOM } from "jsdom";
+import { IDBKeyRange, indexedDB } from "fake-indexeddb";
 import type { AlarmSettings } from "../src/lib/recordings";
 
 const dom = new JSDOM(
@@ -23,6 +24,29 @@ Object.assign(globalThis, {
 Object.defineProperty(globalThis, "navigator", {
   configurable: true,
   value: dom.window.navigator,
+});
+Object.defineProperty(globalThis, "indexedDB", {
+  value: indexedDB,
+  configurable: true,
+  writable: true,
+});
+Object.defineProperty(globalThis, "IDBKeyRange", {
+  value: IDBKeyRange,
+  configurable: true,
+  writable: true,
+});
+
+const clearAlarmDatabase = () =>
+  new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase("hrapnet-local");
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Alarm test database is open"));
+  });
+beforeEach(clearAlarmDatabase);
+afterEach(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await clearAlarmDatabase();
 });
 
 const initialSettings: AlarmSettings = {
@@ -724,6 +748,10 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
     globalThis,
     "AudioContext",
   );
+  const originalCanPlayType = Object.getOwnPropertyDescriptor(
+    dom.window.HTMLMediaElement.prototype,
+    "canPlayType",
+  );
   const initialNow = new RealDate(2027, 0, 4, 7, 0, 0, 0);
   let now = initialNow.getTime();
   class FakeDate extends RealDate {
@@ -879,7 +907,9 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
       currentTime = 0;
       destination = {};
       async decodeAudioData(): Promise<AudioBuffer> {
-        return deferAudioDecode ? audioDecode : ({} as AudioBuffer);
+        return deferAudioDecode
+          ? audioDecode
+          : ({ duration: 1 } as AudioBuffer);
       }
       createGain() {
         return {
@@ -903,6 +933,14 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
       configurable: true,
       value: UploadAudioContext,
     });
+    Object.defineProperty(
+      dom.window.HTMLMediaElement.prototype,
+      "canPlayType",
+      {
+        configurable: true,
+        value: () => "",
+      },
+    );
     Object.defineProperty(globalThis, "FileReader", {
       configurable: true,
       value: FakeFileReader,
@@ -936,7 +974,7 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
         ) as unknown as ProgressEvent<FileReader>,
       );
     });
-    assert.ok(screen.getByText("Выбрано: second.mp3"));
+    assert.ok(await screen.findByText("Выбрано: second.mp3"));
     assert.equal(
       screen.getByRole("button", { name: "Выбрать минуты" }).textContent,
       "23",
@@ -1008,7 +1046,7 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
       screen.getByRole("button", { name: "Закрыть настройки будильника" }),
     );
     await act(async () => {
-      resolveAudioDecode({} as AudioBuffer);
+      resolveAudioDecode({ duration: 1 } as AudioBuffer);
       await audioDecode;
       await Promise.resolve();
     });
@@ -1031,6 +1069,17 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
     if (originalAudioContext)
       Object.defineProperty(globalThis, "AudioContext", originalAudioContext);
     else Reflect.deleteProperty(globalThis, "AudioContext");
+    if (originalCanPlayType)
+      Object.defineProperty(
+        dom.window.HTMLMediaElement.prototype,
+        "canPlayType",
+        originalCanPlayType,
+      );
+    else
+      Reflect.deleteProperty(
+        dom.window.HTMLMediaElement.prototype,
+        "canPlayType",
+      );
     Object.defineProperty(dom.window, "setInterval", {
       configurable: true,
       value: originalSetInterval,
@@ -1719,7 +1768,7 @@ test("alarm settings cannot be saved before a selected custom sound finishes loa
   class MockAudioContext {
     state = "running";
     async decodeAudioData() {
-      return {} as AudioBuffer;
+      return { duration: 1 } as AudioBuffer;
     }
     async close() {}
   }
@@ -2018,7 +2067,7 @@ test("unreadable custom audio is rejected instead of replacing the alarm sound",
     state = "running";
     async decodeAudioData(): Promise<AudioBuffer> {
       if (rejectDecode) throw new Error("unsupported or corrupt audio");
-      return {} as AudioBuffer;
+      return { duration: 1 } as AudioBuffer;
     }
     async close() {}
   }
@@ -2339,5 +2388,53 @@ test("invalid extra alarm times cannot be silently dropped by settings normaliza
     );
   } finally {
     view.unmount();
+  }
+});
+
+test("AudioContext construction failure is reported instead of silently showing a playing alarm", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+  class UnavailableAudioContext {
+    constructor() {
+      throw new Error("Audio output unavailable");
+    }
+  }
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    value: UnavailableAudioContext,
+  });
+  const { render, screen, fireEvent, act } =
+    await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const view = render(
+    <AlarmPanel
+      settings={initialSettings}
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => true}
+    />,
+  );
+  try {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Прослушать" }));
+      await Promise.resolve();
+    });
+    assert.ok(
+      await screen.findByText(
+        "Не удалось воспроизвести будильник. Проверьте вывод звука на устройстве.",
+      ),
+    );
+  } finally {
+    view.unmount();
+    if (original) Object.defineProperty(globalThis, "AudioContext", original);
+    else Reflect.deleteProperty(globalThis, "AudioContext");
   }
 });

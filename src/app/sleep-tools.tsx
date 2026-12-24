@@ -15,12 +15,19 @@ import {
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { createAsyncLock } from "@/lib/async-lock";
+import {
+  isMissedAlarmOccurrence,
+  probeCustomAlarmDuration,
+  validateCustomAlarmDuration,
+} from "@/lib/alarm-audio";
 import { usesMacNativeServices } from "@/lib/desktop-platform";
 import { isTopmostModalEscape, useModalFocus } from "./modal-focus";
-import type {
-  AlarmSchedule,
-  AlarmSettings,
-  AlarmSound,
+import {
+  getAlarmRuntimeState as loadAlarmRuntimeState,
+  saveAlarmRuntimeState as persistAlarmRuntimeState,
+  type AlarmSchedule,
+  type AlarmSettings,
+  type AlarmSound,
 } from "@/lib/recordings";
 import { chooseQuietWakeDelay } from "@/lib/sleep-insights";
 import {
@@ -244,6 +251,7 @@ export function AlarmPanel({
   const [customAudioReading, setCustomAudioReading] = useState(false);
   const [ringing, setRinging] = useState(false);
   const [scheduleRevision, setScheduleRevision] = useState(0);
+  const [alarmRuntimeReady, setAlarmRuntimeReady] = useState(false);
   const [scheduleMessage, setScheduleMessage] = useState("");
   const levelRef = useRef(currentLevel);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -270,6 +278,62 @@ export function AlarmPanel({
   const occurrenceTargetsRef = useRef(new Map<string, number>());
   const onAlarmStartRef = useRef(onAlarmStart);
   const onRingingRef = useRef(onRinging);
+
+  const persistRuntimeState = useCallback(async () => {
+    try {
+      await persistAlarmRuntimeState({
+        snoozes: [...snoozeUntilRef.current.entries()].map(([id, value]) => ({
+          id,
+          ...value,
+        })),
+        dismissed: [...dismissedAlarmTargetsRef.current.entries()].map(
+          ([id, targetAt]) => ({ id, targetAt }),
+        ),
+      });
+    } catch {
+      setScheduleMessage(
+        "Не удалось сохранить состояние будильника. При перезапуске это срабатывание может повториться.",
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    void loadAlarmRuntimeState()
+      .then((state) => {
+        if (!live) return;
+        const now = Date.now();
+        const currentSnoozes = [...snoozeUntilRef.current.entries()];
+        snoozeUntilRef.current = new Map(
+          state.snoozes
+            .filter((item) => item.wakeAt >= now - 15 * 60_000)
+            .map((item) => [item.id, item]),
+        );
+        for (const [id, snooze] of currentSnoozes)
+          snoozeUntilRef.current.set(id, snooze);
+        const currentDismissals = [
+          ...dismissedAlarmTargetsRef.current.entries(),
+        ];
+        dismissedAlarmTargetsRef.current = new Map(
+          state.dismissed
+            .filter((item) => item.targetAt > now)
+            .map((item) => [item.id, item.targetAt]),
+        );
+        for (const [id, targetAt] of currentDismissals)
+          dismissedAlarmTargetsRef.current.set(id, targetAt);
+        setAlarmRuntimeReady(true);
+      })
+      .catch(() => {
+        if (!live) return;
+        setScheduleMessage(
+          "Не удалось восстановить состояние будильника; проверьте расписание после перезапуска.",
+        );
+        setAlarmRuntimeReady(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     setDraft((current) =>
@@ -426,7 +490,9 @@ export function AlarmPanel({
     [settings, stopSound],
   );
 
+  const localTimeZone = `${Intl.DateTimeFormat().resolvedOptions().timeZone || "local-time"}:${new Date().getTimezoneOffset()}`;
   const scheduleConfig = JSON.stringify({
+    timeZone: localTimeZone,
     enabled: settings.enabled,
     time: settings.time,
     repeatDays: settings.repeatDays,
@@ -464,7 +530,7 @@ export function AlarmPanel({
           })),
       ].map((schedule) => ({
         ...schedule,
-        scheduleKey: `${schedule.id}:${schedule.time}:${schedule.repeatDays.join(",")}`,
+        scheduleKey: `${schedule.id}:${schedule.time}:${schedule.repeatDays.join(",")}:${localTimeZone}`,
       })),
     // The signature tracks only alarm fields that affect schedule occurrences.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -521,6 +587,11 @@ export function AlarmPanel({
     };
     const timer = window.setInterval(() => {
       const now = Date.now();
+      const observedTimeZone = `${Intl.DateTimeFormat().resolvedOptions().timeZone || "local-time"}:${new Date().getTimezoneOffset()}`;
+      if (observedTimeZone !== localTimeZone) {
+        setScheduleRevision((revision) => revision + 1);
+        return;
+      }
       let expiredDismissal = false;
       const expiredScheduleKeys = new Set<string>();
       for (const [id, targetAt] of dismissedAlarmTargetsRef.current) {
@@ -543,7 +614,10 @@ export function AlarmPanel({
           expiredDismissal = true;
         }
       }
-      if (expiredDismissal) setScheduleRevision((revision) => revision + 1);
+      if (expiredDismissal) {
+        void persistRuntimeState();
+        setScheduleRevision((revision) => revision + 1);
+      }
       const dueSnooze = scheduledSchedules.find((schedule) => {
         const snooze = snoozeUntilRef.current.get(schedule.id);
         return (
@@ -555,6 +629,7 @@ export function AlarmPanel({
       if (dueSnooze) {
         const snooze = snoozeUntilRef.current.get(dueSnooze.id)!;
         snoozeUntilRef.current.delete(dueSnooze.id);
+        void persistRuntimeState();
         ring(dueSnooze, snooze.targetAt);
         setScheduleMessage(
           `${dueSnooze.label}: время отложенного пробуждения.`,
@@ -570,7 +645,24 @@ export function AlarmPanel({
             schedule.targetAt
         );
       });
-      const dueSchedule = availableSchedules
+      const missedSchedules = availableSchedules.filter((schedule) =>
+        isMissedAlarmOccurrence(now, schedule.targetAt),
+      );
+      for (const schedule of missedSchedules)
+        occurrenceTargetsRef.current.set(
+          schedule.scheduleKey,
+          nextAlarmAt(
+            schedule.time,
+            schedule.repeatDays,
+            new Date(schedule.targetAt),
+          ),
+        );
+      if (missedSchedules.length)
+        setScheduleRevision((revision) => revision + 1);
+      const eligibleSchedules = availableSchedules.filter(
+        (schedule) => !missedSchedules.includes(schedule),
+      );
+      const dueSchedule = eligibleSchedules
         .filter((schedule) => now >= schedule.targetAt)
         .sort((left, right) => left.targetAt - right.targetAt)[0];
       if (dueSchedule) {
@@ -585,7 +677,7 @@ export function AlarmPanel({
         );
         return;
       }
-      const activeWakeWindow = availableSchedules
+      const activeWakeWindow = eligibleSchedules
         .filter(
           (schedule) =>
             schedule.wakeWindowMinutes > 0 &&
@@ -634,6 +726,7 @@ export function AlarmPanel({
     }, 1_000);
     return () => window.clearInterval(timer);
   }, [
+    alarmRuntimeReady,
     audioMeterAvailable,
     motionEvents,
     motionSensorStatus,
@@ -643,7 +736,9 @@ export function AlarmPanel({
     scheduleRevision,
     schedules,
     settings,
+    localTimeZone,
     playSound,
+    persistRuntimeState,
   ]);
 
   useEffect(
@@ -786,7 +881,9 @@ export function AlarmPanel({
     }
     ringingScheduleRef.current = null;
     ringingTargetRef.current = null;
-  }, []);
+    ringingScheduleKeyRef.current = null;
+    void persistRuntimeState();
+  }, [persistRuntimeState]);
 
   const stopAlarm = () => {
     dismissRingingAlarm();
@@ -830,6 +927,7 @@ export function AlarmPanel({
         targetAt,
         scheduleKey: ringingScheduleKeyRef.current ?? ringingId,
       });
+    void persistRuntimeState();
     ringingScheduleRef.current = null;
     ringingTargetRef.current = null;
     ringingScheduleKeyRef.current = null;
@@ -1235,18 +1333,31 @@ export function AlarmPanel({
                         throw new Error("Некорректный аудиофайл.");
                       const binary = atob(dataUrl.slice(separator + 1));
                       if (!binary.length) throw new Error("Аудиофайл пустой.");
+                      let probedDuration: number | null = null;
+                      try {
+                        probedDuration = await probeCustomAlarmDuration(file);
+                      } catch {
+                        // The Web Audio decoder below is the authoritative fallback.
+                      }
+                      if (
+                        probedDuration !== null &&
+                        Number.isFinite(probedDuration) &&
+                        probedDuration > 0
+                      )
+                        validateCustomAlarmDuration(probedDuration);
                       const bytes = Uint8Array.from(binary, (char) =>
                         char.charCodeAt(0),
                       );
                       const context =
                         audioContextRef.current ?? new AudioContext();
                       audioContextRef.current = context;
-                      await context.decodeAudioData(
+                      const decoded = await context.decodeAudioData(
                         bytes.buffer.slice(
                           bytes.byteOffset,
                           bytes.byteOffset + bytes.byteLength,
                         ),
                       );
+                      validateCustomAlarmDuration(decoded.duration);
                       if (requestId !== customAudioReadRef.current) return;
                       setDraft((current) => ({
                         ...current,
@@ -1254,10 +1365,13 @@ export function AlarmPanel({
                         customAudioData: dataUrl,
                         customAudioName: file.name,
                       }));
-                    } catch {
+                    } catch (error) {
                       if (requestId === customAudioReadRef.current)
                         setScheduleMessage(
-                          "Не удалось декодировать аудио. Выберите файл MP3, M4A или WAV, поддерживаемый этим устройством.",
+                          error instanceof Error &&
+                            error.message.includes("10 минут")
+                            ? error.message
+                            : "Не удалось декодировать аудио. Выберите файл MP3, M4A или WAV, поддерживаемый этим устройством.",
                         );
                     } finally {
                       if (requestId === customAudioReadRef.current)

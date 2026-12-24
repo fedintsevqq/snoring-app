@@ -369,7 +369,10 @@ test("read-only storage queries use IndexedDB readonly transactions", async () =
       status: "recording",
       samples: [],
     });
-    await store.exportRecording("transaction-mode-check");
+    await assert.rejects(
+      store.exportRecording("transaction-mode-check"),
+      /нет сохранённых аудиофрагментов/i,
+    );
     const backup = await store.getLocalBackupSnapshot();
     assert.deepEqual(
       backup.recordings.map(({ recording }) => recording.id),
@@ -519,7 +522,7 @@ test("MCP audio access returns one explicitly selected original part", async () 
     duration: 10,
     size: 13,
     mimeType: "audio/webm",
-    status: "ready",
+    status: "recording",
     samples: [],
   };
   await store.createRecording(night);
@@ -1654,7 +1657,7 @@ test("clears recordings, audio parts, journals, and saved settings together", as
     duration: 10,
     size: 4,
     mimeType: "audio/webm",
-    status: "ready",
+    status: "recording",
     samples: [],
   };
   await store.createRecording(night);
@@ -1676,6 +1679,7 @@ test("clears recordings, audio parts, journals, and saved settings together", as
     bitrate: 32_000,
     keepAwake: false,
   });
+  await store.finishRecording({ ...night, status: "ready" });
 
   await store.clearAllData();
 

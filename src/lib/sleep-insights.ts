@@ -232,9 +232,11 @@ export function getCandidateSoundTrend(
       recording.duration <= 0
     )
       return false;
-    const hasEvents = (recording.snoreEvents ?? []).some((event) =>
-      isValidCandidateEvent(event, recording.duration),
-    );
+    const hasEvents =
+      (recording.snoreEventCount ?? 0) > 0 ||
+      (recording.snoreEvents ?? []).some((event) =>
+        isValidCandidateEvent(event, recording.duration),
+      );
     const hasCoverage =
       Number.isFinite(recording.snoreAnalysisCoverage) &&
       recording.snoreAnalysisCoverage! > 0;
@@ -264,19 +266,26 @@ export function getCandidateSoundTrend(
       duration,
       snoreEvents: safeEvents,
     });
-    for (const event of safeEvents) {
-      const midpoint =
-        (Math.max(0, event.startSecond) + Math.min(duration, event.endSecond)) /
-        2;
-      const elapsedHour = Math.floor(midpoint / 3_600);
-      const timeBucket = Math.floor(elapsedHour / 3);
-      if (
-        event.endSecond > 0 &&
-        midpoint >= 0 &&
-        Number.isFinite(timeBucket) &&
-        timeBucket >= 0
-      )
-        timingBuckets[Math.min(timeBucket, timingBuckets.length - 1)] += 1;
+    if (recording.snoreEventTimingBuckets?.length === timingBuckets.length) {
+      recording.snoreEventTimingBuckets.forEach((count, index) => {
+        if (Number.isFinite(count) && count > 0) timingBuckets[index] += count;
+      });
+    } else {
+      for (const event of safeEvents) {
+        const midpoint =
+          (Math.max(0, event.startSecond) +
+            Math.min(duration, event.endSecond)) /
+          2;
+        const elapsedHour = Math.floor(midpoint / 3_600);
+        const timeBucket = Math.floor(elapsedHour / 3);
+        if (
+          event.endSecond > 0 &&
+          midpoint >= 0 &&
+          Number.isFinite(timeBucket) &&
+          timeBucket >= 0
+        )
+          timingBuckets[Math.min(timeBucket, timingBuckets.length - 1)] += 1;
+      }
     }
     const partial =
       recording.status === "interrupted" ||
@@ -287,13 +296,18 @@ export function getCandidateSoundTrend(
           recording.snoreAnalysisCoverage < 0.95 ||
           recording.snoreAnalysisCoverage > 1));
     if (partial) partialNights += 1;
-    eventCount += safeEvents.length;
-    estimatedEventMinutes += metrics.estimatedEventMinutes;
+    const summarizedEventCount = recording.snoreEventCount ?? safeEvents.length;
+    const summarizedEventMinutes =
+      recording.snoreEventDurationSeconds === undefined
+        ? metrics.estimatedEventMinutes
+        : recording.snoreEventDurationSeconds / 60;
+    eventCount += summarizedEventCount;
+    estimatedEventMinutes += summarizedEventMinutes;
     return {
       id: recording.id,
       startedAt: recording.startedAt,
-      eventCount: safeEvents.length,
-      estimatedEventMinutes: metrics.estimatedEventMinutes,
+      eventCount: summarizedEventCount,
+      estimatedEventMinutes: summarizedEventMinutes,
       partial,
     };
   });
@@ -394,7 +408,9 @@ export function getSleepDiaryAnalytics(
       0,
     );
     const candidateMarkers = analyzed.reduce(
-      (sum, { recording }) => sum + getValidSnoreEvents(recording).length,
+      (sum, { recording }) =>
+        sum +
+        (recording.snoreEventCount ?? getValidSnoreEvents(recording).length),
       0,
     );
     return {

@@ -47,6 +47,10 @@ export type Recording = {
   /** Optional wearable/HealthKit time series; kept local and aligned by epoch-ms timestamp. */
   biometrics?: BiometricSample[];
   snoreEvents?: SnoreEvent[];
+  /** Transient validated aggregates for history summaries that omit event payloads. */
+  snoreEventCount?: number;
+  snoreEventDurationSeconds?: number;
+  snoreEventTimingBuckets?: number[];
   /** Optional outputs from future audio-pattern heads; never interpreted as a diagnosis. */
   respiratoryAcousticEvents?: RespiratoryAcousticEvent[];
   snoreReviewCandidates?: SnoreReviewCandidate[];
@@ -139,6 +143,8 @@ type AudioPart = {
   recordingId: string;
   index: number;
   data: Blob;
+  /** Optional for compatibility with audio parts written before this field existed. */
+  endSecond?: number;
 };
 
 const DB_NAME = "hrapnet-local";
@@ -383,6 +389,10 @@ export const savePart = async (
   data: Blob,
   endSecond = (index + 1) * 10,
 ) => {
+  if (!Number.isSafeInteger(index) || index < 0)
+    throw new Error(
+      "Индекс аудиофрагмента должен быть неотрицательным целым числом.",
+    );
   const db = await openDb();
   return new Promise<void>((resolve, reject) => {
     let tx: IDBTransaction;
@@ -408,18 +418,73 @@ export const savePart = async (
         tx.abort();
         return;
       }
-      partStore.put({ key, recordingId, index, data } satisfies AudioPart);
+      if (row.status !== "recording") {
+        const now = Date.now();
+        const canResumeRecovery =
+          row.status === "interrupted" &&
+          row.recoveryPending === true &&
+          Number.isFinite(row.endedAt) &&
+          Math.abs(now - row.endedAt!) <= RECORDING_STALE_AFTER_MS;
+        if (!canResumeRecovery) {
+          failure = new Error(
+            "Нельзя добавлять аудио в окончательно завершённую запись.",
+          );
+          tx.abort();
+          return;
+        }
+        row.status = "recording";
+        row.recoveryPending = false;
+      }
+      const normalizedEndSecond = Number.isFinite(endSecond)
+        ? Math.max(0, endSecond)
+        : Math.max(0, row.duration ?? 0);
+      partStore.put({
+        key,
+        recordingId,
+        index,
+        data,
+        endSecond: normalizedEndSecond,
+      } satisfies AudioPart);
       row.size = Math.max(
         0,
         (row.size ?? 0) + data.size - (previousPart?.data.size ?? 0),
       );
-      row.duration = Math.max(
-        row.duration ?? 0,
-        Number.isFinite(endSecond) ? Math.max(0, endSecond) : 0,
-      );
+      const previousEndSecond = previousPart
+        ? Number.isFinite(previousPart.endSecond)
+          ? previousPart.endSecond!
+          : (previousPart.index + 1) * 10
+        : undefined;
+      const mustRecountDuration =
+        previousEndSecond !== undefined &&
+        previousEndSecond >= (row.duration ?? 0) &&
+        normalizedEndSecond < previousEndSecond;
+      row.duration = Math.max(row.duration ?? 0, normalizedEndSecond);
       row.lastActivityAt = Date.now();
       row.samples ??= [];
-      store.put(row);
+      if (!mustRecountDuration) {
+        store.put(row);
+        return;
+      }
+      const cursorRequest = partStore
+        .index("by-recording")
+        .openCursor(IDBKeyRange.only(recordingId));
+      let actualDuration = 0;
+      cursorRequest.onsuccess = () => {
+        const cursor = cursorRequest.result;
+        if (cursor) {
+          const part = cursor.value as AudioPart;
+          actualDuration = Math.max(
+            actualDuration,
+            Number.isFinite(part.endSecond)
+              ? part.endSecond!
+              : (part.index + 1) * 10,
+          );
+          cursor.continue();
+          return;
+        }
+        row!.duration = actualDuration;
+        store.put(row!);
+      };
     };
     const get = store.get(recordingId);
     get.onsuccess = () => {
@@ -504,6 +569,11 @@ export async function appendSamples(
 
 export const finishRecording = (recording: Recording) =>
   updateRecording(recording.id, (stored) => {
+    if (
+      stored.status === "ready" ||
+      (stored.status === "interrupted" && !stored.recoveryPending)
+    )
+      return stored;
     const samplesBySecond = new Map<number, SoundSample>();
     for (const sample of [...(stored.samples ?? []), ...recording.samples]) {
       if (sample.second >= recording.duration) continue;
@@ -522,14 +592,39 @@ export const finishRecording = (recording: Recording) =>
     }
     const snoreEvents =
       recording.snoreEvents !== undefined || stored.snoreEvents !== undefined
-        ? [...eventsById.values()].sort(
-            (left, right) => left.startSecond - right.startSecond,
-          )
+        ? [...eventsById.values()]
+            .filter((event) => event.startSecond < recording.duration)
+            .map((event) => ({
+              ...event,
+              endSecond: Math.min(event.endSecond, recording.duration),
+            }))
+            .filter((event) => event.endSecond > event.startSecond)
+            .sort((left, right) => left.startSecond - right.startSecond)
         : undefined;
+    const respiratoryAcousticEvents = recording.respiratoryAcousticEvents
+      ?.filter((event) => event.startSecond < recording.duration)
+      .map((event) => ({
+        ...event,
+        endSecond: Math.min(event.endSecond, recording.duration),
+      }))
+      .filter((event) => event.endSecond > event.startSecond);
+    const snoreReviewCandidates = recording.snoreReviewCandidates
+      ?.filter((event) => event.startSecond < recording.duration)
+      .map((event) => ({
+        ...event,
+        endSecond: Math.min(event.endSecond, recording.duration),
+      }))
+      .filter((event) => event.endSecond > event.startSecond);
     return {
       ...recording,
+      size:
+        Number.isFinite(stored.size) && stored.size >= 0
+          ? stored.size
+          : recording.size,
       recoveryPending: false,
       ...(snoreEvents ? { snoreEvents } : {}),
+      ...(respiratoryAcousticEvents ? { respiratoryAcousticEvents } : {}),
+      ...(snoreReviewCandidates ? { snoreReviewCandidates } : {}),
       samples: [...samplesBySecond.values()].sort(
         (left, right) => left.second - right.second,
       ),
@@ -1017,16 +1112,41 @@ export async function recoverInterruptedRecordings(
   now = Date.now(),
   staleAfterMs = RECORDING_STALE_AFTER_MS,
 ): Promise<Recording[]> {
-  const rows = await listRecordings();
-  const pending = rows.filter((row) => {
-    if (row.status !== "recording") return false;
-    const lastActivityAt =
-      row.lastActivityAt ?? row.startedAt + row.duration * 1_000;
-    return isStaleActivity(lastActivityAt, now, staleAfterMs);
+  const db = await openDb();
+  const pendingIds = await new Promise<string[]>((resolve, reject) => {
+    const tx = db.transaction("recordings", "readonly");
+    const pending: string[] = [];
+    const request = tx.objectStore("recordings").openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const row = cursor.value as Recording;
+      if (row.status === "recording") {
+        const lastActivityAt =
+          row.lastActivityAt ?? row.startedAt + row.duration * 1_000;
+        if (isStaleActivity(lastActivityAt, now, staleAfterMs))
+          pending.push(row.id);
+      }
+      cursor.continue();
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(pending);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(
+        tx.error ?? new Error("Не удалось проверить незавершённые записи."),
+      );
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? new Error("Проверка восстановления прервана."));
+    };
   });
   const recovered: Recording[] = [];
-  for (const row of pending) {
-    const recoveredRow = await recoverIfStillStale(row.id, now, staleAfterMs);
+  for (const id of pendingIds) {
+    const recoveredRow = await recoverIfStillStale(id, now, staleAfterMs);
     if (recoveredRow) recovered.push(recoveredRow);
   }
   return recovered;
@@ -1036,14 +1156,28 @@ export async function getRecordingBlob(id: string): Promise<Blob> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("parts", "readonly");
-    const request = tx.objectStore("parts").index("by-recording").getAll(id);
+    const chunks: Array<{ index: number; data: Blob }> = [];
+    const request = tx
+      .objectStore("parts")
+      .index("by-recording")
+      .openCursor(IDBKeyRange.only(id));
     request.onsuccess = () => {
-      const chunks = (request.result as AudioPart[])
-        .sort((a, b) => a.index - b.index)
-        .map((part) => part.data);
-      resolve(new Blob(chunks, { type: chunks[0]?.type || "audio/webm" }));
+      const cursor = request.result;
+      if (!cursor) return;
+      const part = cursor.value as AudioPart;
+      chunks.push({ index: part.index, data: part.data });
+      cursor.continue();
     };
-    tx.oncomplete = () => db.close();
+    tx.oncomplete = () => {
+      db.close();
+      chunks.sort((left, right) => left.index - right.index);
+      resolve(
+        new Blob(
+          chunks.map((part) => part.data),
+          { type: chunks[0]?.data.type || "audio/webm" },
+        ),
+      );
+    };
     tx.onerror = () => {
       db.close();
       reject(tx.error);
@@ -1051,10 +1185,6 @@ export async function getRecordingBlob(id: string): Promise<Blob> {
     tx.onabort = () => {
       db.close();
       reject(tx.error ?? new Error("Чтение аудиозаписи прервано."));
-    };
-    request.onerror = () => {
-      db.close();
-      reject(request.error);
     };
   });
 }
@@ -1133,6 +1263,109 @@ export async function getJournal(id: string) {
   );
   return normalizeJournal(value, id);
 }
+
+export async function getRecordingHistory(): Promise<{
+  recordings: Recording[];
+  journals: Record<string, NightJournal>;
+}> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(["recordings", "journal"], "readonly");
+    const recordingsRequest = tx.objectStore("recordings").openCursor();
+    const journalsRequest = tx.objectStore("journal").getAll();
+    const recordings: Recording[] = [];
+    let journals: NightJournal[] = [];
+    recordingsRequest.onsuccess = () => {
+      const cursor = recordingsRequest.result;
+      if (!cursor) return;
+      const stored = cursor.value as Recording;
+      const eventsById = new Map<string, SnoreEvent>();
+      for (const value of Array.isArray(stored.snoreEvents)
+        ? stored.snoreEvents
+        : []) {
+        if (
+          isSnoreEvent(value) &&
+          value.endSecond > 0 &&
+          value.startSecond < stored.duration
+        )
+          eventsById.set(value.id, value);
+      }
+      const validEvents = [...eventsById.values()]
+        .map((event) => ({
+          ...event,
+          endSecond: Math.min(event.endSecond, stored.duration),
+        }))
+        .filter((event) => event.endSecond > event.startSecond)
+        .sort((left, right) => left.startSecond - right.startSecond);
+      const eventTimingBuckets = Array.from({ length: 9 }, () => 0);
+      const intervals: Array<{ start: number; end: number }> = [];
+      for (const event of validEvents) {
+        const midpoint = (event.startSecond + event.endSecond) / 2;
+        const timeBucket = Math.floor(Math.floor(midpoint / 3_600) / 3);
+        if (Number.isFinite(timeBucket) && timeBucket >= 0)
+          eventTimingBuckets[
+            Math.min(timeBucket, eventTimingBuckets.length - 1)
+          ] += 1;
+        intervals.push({ start: event.startSecond, end: event.endSecond });
+      }
+      let snoreEventDurationSeconds = 0;
+      let intervalStart: number | undefined;
+      let intervalEnd = 0;
+      for (const interval of intervals) {
+        if (intervalStart === undefined) {
+          intervalStart = interval.start;
+          intervalEnd = interval.end;
+        } else if (interval.start <= intervalEnd) {
+          intervalEnd = Math.max(intervalEnd, interval.end);
+        } else {
+          snoreEventDurationSeconds += intervalEnd - intervalStart;
+          intervalStart = interval.start;
+          intervalEnd = interval.end;
+        }
+      }
+      if (intervalStart !== undefined)
+        snoreEventDurationSeconds += intervalEnd - intervalStart;
+      const summary = normalizeRecording({
+        ...stored,
+        samples: [],
+        biometrics: undefined,
+        snoreEvents: undefined,
+        respiratoryAcousticEvents: undefined,
+        snoreReviewCandidates: [],
+      });
+      summary.snoreEventCount = validEvents.length;
+      summary.snoreEventDurationSeconds = snoreEventDurationSeconds;
+      summary.snoreEventTimingBuckets = eventTimingBuckets;
+      recordings.push(summary);
+      cursor.continue();
+    };
+    journalsRequest.onsuccess = () => {
+      journals = (journalsRequest.result as unknown[]).flatMap((value) => {
+        if (!isRecord(value) || typeof value.recordingId !== "string")
+          return [];
+        const journal = normalizeJournal(value, value.recordingId);
+        return journal ? [journal] : [];
+      });
+    };
+    tx.oncomplete = () => {
+      db.close();
+      const byRecordingId: Record<string, NightJournal> = {};
+      for (const journal of journals)
+        byRecordingId[journal.recordingId] = journal;
+      recordings.sort((left, right) => right.startedAt - left.startedAt);
+      resolve({ recordings, journals: byRecordingId });
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error("Не удалось прочитать историю записей."));
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? new Error("Чтение истории записей прервано."));
+    };
+  });
+}
+
 export async function saveJournal(
   journal: NightJournal,
   expectedUpdatedAt = journal.updatedAt,
@@ -1430,6 +1663,83 @@ export const getSettings = async (): Promise<AppSettings> =>
       "readonly",
     ),
   );
+
+export type AlarmRuntimeState = {
+  snoozes: Array<{
+    id: string;
+    wakeAt: number;
+    targetAt: number;
+    scheduleKey: string;
+  }>;
+  dismissed: Array<{ id: string; targetAt: number }>;
+};
+
+export async function getAlarmRuntimeState(): Promise<AlarmRuntimeState> {
+  const row = await run<{ value?: unknown } | undefined>(
+    "settings",
+    (tx) => tx.objectStore("settings").get("alarm-runtime"),
+    "readonly",
+  );
+  const value = row?.value;
+  if (!isRecord(value)) return { snoozes: [], dismissed: [] };
+  const snoozes = Array.isArray(value.snoozes)
+    ? value.snoozes.flatMap((item) => {
+        if (
+          !isRecord(item) ||
+          typeof item.id !== "string" ||
+          typeof item.scheduleKey !== "string" ||
+          !Number.isFinite(item.wakeAt) ||
+          !Number.isFinite(item.targetAt)
+        )
+          return [];
+        return [
+          {
+            id: item.id.slice(0, 200),
+            wakeAt: item.wakeAt as number,
+            targetAt: item.targetAt as number,
+            scheduleKey: item.scheduleKey.slice(0, 500),
+          },
+        ];
+      })
+    : [];
+  const dismissed = Array.isArray(value.dismissed)
+    ? value.dismissed.flatMap((item) => {
+        if (
+          !isRecord(item) ||
+          typeof item.id !== "string" ||
+          !Number.isFinite(item.targetAt)
+        )
+          return [];
+        return [
+          { id: item.id.slice(0, 200), targetAt: item.targetAt as number },
+        ];
+      })
+    : [];
+  return { snoozes: snoozes.slice(-100), dismissed: dismissed.slice(-100) };
+}
+
+export async function saveAlarmRuntimeState(state: AlarmRuntimeState) {
+  const normalized: AlarmRuntimeState = {
+    snoozes: state.snoozes
+      .filter(
+        (item) =>
+          typeof item.id === "string" &&
+          typeof item.scheduleKey === "string" &&
+          Number.isFinite(item.wakeAt) &&
+          Number.isFinite(item.targetAt),
+      )
+      .slice(-100),
+    dismissed: state.dismissed
+      .filter(
+        (item) => typeof item.id === "string" && Number.isFinite(item.targetAt),
+      )
+      .slice(-100),
+  };
+  await run("settings", (tx) =>
+    tx.objectStore("settings").put({ key: "alarm-runtime", value: normalized }),
+  );
+}
+
 export async function saveSettings(
   settings: Partial<Omit<AppSettings, "profile" | "alarm">> & {
     profile?: Partial<UserProfile>;
@@ -1657,29 +1967,45 @@ export async function getLocalBackupSnapshot() {
   });
 }
 
+export type RecordingAudioIntegrity = {
+  partCount: number;
+  actualSize: number;
+  actualDuration: number;
+  missingPartCount: number;
+  /** At most 50 missing indexes are included to keep diagnostics bounded. */
+  missingPartIndexes: number[];
+  sizeMismatch: boolean;
+  durationMismatch: boolean;
+  isIncomplete: boolean;
+};
+
 export async function exportRecording(id: string) {
   const db = await openDb();
   return new Promise<{
     recording: Recording;
     blob: Blob;
     journal: NightJournal | undefined;
+    audioIntegrity: RecordingAudioIntegrity;
   }>((resolve, reject) => {
     const tx = db.transaction(["recordings", "parts", "journal"], "readonly");
     const recordingRequest = tx.objectStore("recordings").get(id);
     const partsRequest = tx
       .objectStore("parts")
       .index("by-recording")
-      .getAll(id);
+      .openCursor(IDBKeyRange.only(id));
     const journalRequest = tx.objectStore("journal").get(id);
     let recording: Recording | undefined;
-    let parts: AudioPart[] = [];
+    const parts: AudioPart[] = [];
     let journal: NightJournal | undefined;
     recordingRequest.onsuccess = () => {
       if (recordingRequest.result)
         recording = normalizeRecording(recordingRequest.result);
     };
     partsRequest.onsuccess = () => {
-      parts = partsRequest.result as AudioPart[];
+      const cursor = partsRequest.result;
+      if (!cursor) return;
+      parts.push(cursor.value as AudioPart);
+      cursor.continue();
     };
     journalRequest.onsuccess = () => {
       journal = normalizeJournal(journalRequest.result, id);
@@ -1690,13 +2016,57 @@ export async function exportRecording(id: string) {
         reject(new Error("Запись не найдена."));
         return;
       }
-      const chunks = parts
-        .sort((left, right) => left.index - right.index)
-        .map((part) => part.data);
+      if (!parts.length) {
+        reject(new Error("В записи нет сохранённых аудиофрагментов."));
+        return;
+      }
+      parts.sort((left, right) => left.index - right.index);
+      const missingPartIndexes: number[] = [];
+      let missingPartCount = 0;
+      let previousIndex = -1;
+      for (const part of parts) {
+        const gap = Math.max(0, part.index - previousIndex - 1);
+        missingPartCount += gap;
+        const sampleCount = Math.min(gap, 50 - missingPartIndexes.length);
+        for (let offset = 1; offset <= sampleCount; offset += 1)
+          missingPartIndexes.push(previousIndex + offset);
+        previousIndex = Math.max(previousIndex, part.index);
+      }
+      const actualSize = parts.reduce((size, part) => size + part.data.size, 0);
+      const actualDuration = parts.reduce(
+        (duration, part) =>
+          Math.max(
+            duration,
+            Number.isFinite(part.endSecond)
+              ? part.endSecond!
+              : (part.index + 1) * 10,
+          ),
+        0,
+      );
+      const audioIntegrity: RecordingAudioIntegrity = {
+        partCount: parts.length,
+        actualSize,
+        actualDuration,
+        missingPartCount,
+        missingPartIndexes,
+        sizeMismatch: actualSize !== recording.size,
+        durationMismatch: actualDuration !== recording.duration,
+        isIncomplete:
+          missingPartCount > 0 ||
+          actualSize !== recording.size ||
+          actualDuration !== recording.duration,
+      };
+      const chunks = parts.map((part) => part.data);
       resolve({
         recording,
-        blob: new Blob(chunks, { type: chunks[0]?.type || "audio/webm" }),
+        blob: new Blob(chunks, {
+          type:
+            chunks.find((chunk) => chunk.type)?.type ||
+            recording.mimeType ||
+            "audio/webm",
+        }),
         journal,
+        audioIntegrity,
       });
     };
     tx.onerror = () => {

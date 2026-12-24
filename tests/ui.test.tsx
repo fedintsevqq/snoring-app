@@ -599,7 +599,8 @@ test("sleep trends show diary device context and cautious medical guidance", asy
       ),
     );
     assert.ok(screen.getByText("Капа, подобранная стоматологом / врачом"));
-    assert.ok(screen.getByText(/Модельные метки\/час записи: 0\.1/));
+    const markerRate = screen.getByText(/Модельные метки\/час записи:/);
+    assert.match(markerRate.textContent ?? "", /0\.1/);
     assert.ok(screen.getByText(/не подтверждают храп|не подтверждают апноэ/));
   } finally {
     view.unmount();
@@ -1013,7 +1014,13 @@ test("an open night closes and releases its audio URL when another tab deletes i
   const { act } = await import("@testing-library/react");
   const { render, screen, waitFor, userEvent, Home, store } = await ui();
   const night = makeNight("deleted-in-another-tab", Date.now(), "ready");
-  await store.createRecording(night);
+  await store.createRecording({ ...night, status: "recording" });
+  await store.savePart(
+    night.id,
+    0,
+    new Blob(["synthetic-night-audio"], { type: night.mimeType }),
+  );
+  await store.finishRecording({ ...night, status: "ready" });
   const revoked: string[] = [];
   const originalRevoke = URL.revokeObjectURL;
   URL.revokeObjectURL = (url: string) => revoked.push(url);
@@ -1228,12 +1235,14 @@ test("history shows model-marked events and plays only their nearby audio interv
       },
     ],
   };
-  await store.createRecording(night);
+  await store.createRecording({ ...night, status: "recording" });
   await store.savePart(
     night.id,
     0,
     new Blob(["mock-night-audio"], { type: night.mimeType }),
   );
+  await store.finishRecording({ ...night, status: "ready" });
+  assert.equal((await store.getRecording(night.id))?.samples.length, 1);
   let playCalls = 0;
   let pauseCalls = 0;
   let deferMetadata = false;
@@ -1258,10 +1267,12 @@ test("history shows model-marked events and plays only their nearby audio interv
     await waitForStorageInit(screen, waitFor);
     await user.click(screen.getByRole("button", { name: "Открыть запись" }));
     await screen.findByRole("dialog");
-    assert.equal(
-      document.querySelectorAll(".waveform .wave-has-data").length,
-      1,
-      "samples beyond the saved duration must not distort the waveform timeline",
+    await waitFor(() =>
+      assert.equal(
+        document.querySelectorAll(".waveform .wave-has-data").length,
+        1,
+        "samples beyond the saved duration must not distort the waveform timeline",
+      ),
     );
     const axe = (await import("axe-core")).default;
     const accessibility = await axe.run(document);
@@ -1894,6 +1905,12 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     await user.click(screen.getByRole("button", { name: /Продолжить/ }));
     await screen.findByText("Ночь под наблюдением");
     await waitFor(() => assert.equal(wakeLockRequests, 3));
+    for (let cycle = 0; cycle < 30; cycle += 1) {
+      await user.click(screen.getByRole("button", { name: /Пауза/ }));
+      await screen.findByText("Запись приостановлена");
+      await user.click(screen.getByRole("button", { name: /Продолжить/ }));
+      await screen.findByText("Ночь под наблюдением");
+    }
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 1_100));
     });
@@ -1919,6 +1936,11 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
       await (await store.getRecordingBlob(night.id)).text(),
       "night-audio",
     );
+    const audioExport = await store.exportRecording(night.id);
+    assert.equal(audioExport.audioIntegrity.sizeMismatch, false);
+    assert.equal(audioExport.audioIntegrity.durationMismatch, false);
+    assert.equal(audioExport.audioIntegrity.missingPartCount, 0);
+    assert.ok(night.duration >= 0);
     assert.equal(stoppedTracks, 1);
   } finally {
     Object.defineProperty(dom.window.navigator, "storage", {

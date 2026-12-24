@@ -140,3 +140,24 @@ test("active preparation and finalization keep recording leases fresh without an
   assert.equal(shouldRefreshRecordingLease("recording", "inactive"), false);
   assert.equal(shouldRefreshRecordingLease("idle", "inactive"), false);
 });
+
+test("50 pause/resume cycles preserve active elapsed time and never produce negative segments", () => {
+  let activeSeconds = 0;
+  let segmentStartedAt = 1_000;
+  for (let cycle = 0; cycle < 50; cycle += 1) {
+    const pausedAt = segmentStartedAt + 7_500;
+    activeSeconds += elapsedSegmentSeconds(segmentStartedAt, pausedAt);
+    assert.equal(elapsedSegmentSeconds(pausedAt, segmentStartedAt), 0);
+    segmentStartedAt = pausedAt + 90_000;
+  }
+  const stoppedAt = segmentStartedAt + 2_500;
+  const total = elapsedAtStop(
+    activeSeconds,
+    segmentStartedAt,
+    stoppedAt,
+    false,
+  );
+  assert.equal(total, 377.5);
+  assert.ok(total >= activeSeconds);
+  assert.equal(elapsedAtStop(total, stoppedAt, stoppedAt - 1, false), total);
+});

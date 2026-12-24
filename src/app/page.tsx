@@ -1015,7 +1015,15 @@ export default function Home() {
   };
 
   const persistNightAutomation = async (version: number) => {
-    const saved = await persistSettings(settingsRef.current, false, false);
+    // Keep this background save scoped to its own section. Other settings may
+    // have uncommitted drafts in the shared settings object and must not be
+    // persisted merely because night automation changed.
+    const persisted = persistedSettingsRef.current;
+    const next = {
+      ...persisted,
+      nightAutomation: settingsRef.current.nightAutomation,
+    };
+    const saved = await persistSettings(next, false, false);
     if (version === nightAutomationSaveVersionRef.current)
       setNightAutomationSaveState(saved ? "saved" : "error");
   };

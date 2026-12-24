@@ -2147,15 +2147,31 @@ test("night automation edits autosave locally and show a saved confirmation", as
   try {
     await waitForStorageInit(screen, waitFor);
     await user.click(screen.getByRole("button", { name: "Настройки" }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Качество аудио" }),
+      "32000",
+    );
     await user.click(
       screen.getByRole("checkbox", {
         name: "Минимальный тёмный экран во время записи",
       }),
     );
     await screen.findByText("✓ Настройки сохранены на этом устройстве");
+    const persisted = await store.getSettings();
+    assert.equal(persisted.nightAutomation.nightModeEnabled, true);
     assert.equal(
-      (await store.getSettings()).nightAutomation.nightModeEnabled,
-      true,
+      persisted.bitrate,
+      store.DEFAULT_SETTINGS.bitrate,
+      "night automation autosave must not commit a separate unsaved audio-quality draft",
+    );
+    assert.equal(
+      (
+        screen.getByRole("combobox", {
+          name: "Качество аудио",
+        }) as HTMLSelectElement
+      ).value,
+      "32000",
+      "the separate unsaved draft should remain visible after the night settings save",
     );
   } finally {
     view.unmount();

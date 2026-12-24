@@ -6,7 +6,7 @@ The MCP server communicates with Codex over **stdio**. It exposes repository QA 
 ~/Library/Application Support/net.xrapa.hrapanet/mcp/control.sock
 ```
 
-The socket is created with owner-only permissions (`0600`) and is removed/re-created when the app starts. The app must be running and fully open for app-control tools; repository QA tools work without it. The app-control bridge becomes ready only after the UI registers its MCP event listener; requests before that receive an immediate readiness error instead of timing out. Listener registration and response failures are logged to the app's WebView console. The MCP server accepts only the named tools below and never accepts arbitrary shell commands.
+The socket is created with owner-only permissions (`0600`) and is removed/re-created when the app starts. The app must be running and fully open for app-control tools; repository QA tools work without it. The app-control bridge becomes ready only after the UI registers its MCP event listener; requests before that receive an immediate readiness error instead of timing out. Listener registration failures are recorded by the native bridge and returned as diagnostic errors; response failures are logged to the app's WebView console. The MCP server accepts only the named tools below and never accepts arbitrary shell commands.
 
 ## Codex configuration
 

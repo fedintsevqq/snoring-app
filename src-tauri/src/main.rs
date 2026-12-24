@@ -502,6 +502,7 @@ fn open_filevault_settings() -> Result<(), String> {
 struct McpBroker {
     pending: Mutex<HashMap<String, SyncSender<serde_json::Value>>>,
     frontend_ready: AtomicBool,
+    frontend_error: Mutex<Option<String>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -514,7 +515,18 @@ struct McpSocketRequest {
 
 #[tauri::command]
 fn mcp_frontend_ready(broker: State<'_, McpBroker>) {
+    if let Ok(mut error) = broker.frontend_error.lock() {
+        *error = None;
+    }
     broker.frontend_ready.store(true, Ordering::Release);
+}
+
+#[tauri::command]
+fn mcp_frontend_failed(error: String, broker: State<'_, McpBroker>) {
+    if let Ok(mut last_error) = broker.frontend_error.lock() {
+        *last_error = Some(error.chars().take(500).collect());
+    }
+    broker.frontend_ready.store(false, Ordering::Release);
 }
 
 #[tauri::command]
@@ -585,9 +597,17 @@ fn handle_mcp_client(
     if request.id.is_empty() || request.id.len() > 128 || request.method.len() > 80 { return; }
     let broker_state = broker.state::<McpBroker>();
     if !broker_state.frontend_ready.load(Ordering::Acquire) {
+        let listener_error = broker_state
+            .frontend_error
+            .lock()
+            .ok()
+            .and_then(|error| error.clone());
+        let message = listener_error.unwrap_or_else(|| {
+            "App UI MCP listener is not ready. Keep the app open and retry after its interface finishes loading.".to_string()
+        });
         let response = serde_json::json!({
             "id": request.id,
-            "error": "App UI MCP listener is not ready. Keep the app open and retry after its interface finishes loading."
+            "error": message
         });
         let _ = serde_json::to_writer(&mut stream, &response);
         let _ = stream.write_all(b"\n");
@@ -661,6 +681,7 @@ fn main() {
             delete_recording_mirror,
             clear_recording_mirrors,
             mcp_frontend_ready,
+            mcp_frontend_failed,
             mcp_respond,
             write_export_chunk,
             finish_export_file,

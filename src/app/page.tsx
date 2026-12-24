@@ -3750,7 +3750,10 @@ export default function Home() {
   });
 
   useEffect(() => {
-    if (!isTauri()) return;
+    const hasTauriRuntime =
+      typeof window !== "undefined" &&
+      (isTauri() || "__TAURI_INTERNALS__" in window);
+    if (!hasTauriRuntime) return;
     let active = true;
     let unlisten: (() => void) | undefined;
     const registerMcpListener = async () => {
@@ -3789,7 +3792,16 @@ export default function Home() {
       await invoke("mcp_frontend_ready");
     };
     void registerMcpListener().catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
       console.error("Не удалось зарегистрировать MCP-обработчик:", error);
+      void invoke("mcp_frontend_failed", { error: message }).catch(
+        (reportError: unknown) => {
+          console.error(
+            "Не удалось передать ошибку MCP в нативную часть:",
+            reportError,
+          );
+        },
+      );
     });
     return () => {
       active = false;

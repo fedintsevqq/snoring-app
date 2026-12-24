@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { testCounter } from "./qa-output.mjs";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, writeFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { createConnection } from "node:net";
+import { callRunningApp } from "./app-bridge.mjs";
 import { homedir } from "node:os";
-import { randomUUID } from "node:crypto";
+
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -34,63 +36,6 @@ const appSocketPath =
     "control.sock",
   );
 
-function callRunningApp(method, params = {}) {
-  return new Promise((resolve, reject) => {
-    const request = { id: randomUUID(), method, params };
-    const frame = JSON.stringify(request) + "\n";
-    if (Buffer.byteLength(frame) > 1_000_000) {
-      reject(new Error("Слишком большой запрос к ХрапаНет."));
-      return;
-    }
-    const socket = createConnection(appSocketPath);
-    socket.setEncoding("utf8");
-    let output = "";
-    let responseBytes = 0;
-    let settled = false;
-    const finish = (error, value) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      if (error) reject(error);
-      else resolve(value);
-    };
-    socket.setTimeout(50_000, () =>
-      finish(new Error("Timed out waiting for ХрапаНет.")),
-    );
-    socket.once("connect", () => socket.write(frame));
-    socket.on("data", (chunk) => {
-      output += chunk;
-      responseBytes += Buffer.byteLength(chunk);
-      if (responseBytes > 1_000_000) {
-        finish(new Error("ХрапаНет вернула слишком большой ответ."));
-        return;
-      }
-      const newline = output.indexOf("\n");
-      if (newline < 0) return;
-      try {
-        const response = JSON.parse(output.slice(0, newline));
-        if (response.id !== request.id)
-          throw new Error("Ответ MCP относится к другому запросу.");
-        if (response.error) throw new Error(response.error);
-        if (response.result?.error) throw new Error(response.result.error);
-        finish(null, response.result);
-      } catch (error) {
-        finish(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
-    socket.once("error", (error) =>
-      finish(
-        new Error(
-          `Не удалось подключиться к приложению ХрапаНет (${error.message}). Откройте приложение Mac и повторите запрос.`,
-        ),
-      ),
-    );
-    socket.once("end", () => {
-      if (!settled) finish(new Error("ХрапаНет закрыла MCP-соединение."));
-    });
-  });
-}
-
 function registerAppTool(
   name,
   title,
@@ -102,11 +47,16 @@ function registerAppTool(
   server.registerTool(
     name,
     { title, description, inputSchema },
-    async (args) => {
+    async (args, extra) => {
       try {
-        const result = await callRunningApp(method, mapArgs(args));
+        const result = await callRunningApp(
+          appSocketPath,
+          method,
+          mapArgs(args),
+          extra.signal,
+        );
         return {
-          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+          content: [{ type: "text", text: JSON.stringify(result) }],
         };
       } catch (error) {
         return {
@@ -132,14 +82,22 @@ function runCommand(script) {
       shell: process.platform === "win32",
       windowsHide: true,
     });
+    const counts = script === "test" ? testCounter() : null;
     let output = "";
     const append = (chunk) => {
       output = (output + chunk.toString()).slice(-25_000);
     };
-    child.stdout.on("data", append);
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      counts?.append(chunk);
+      append(chunk);
+    });
     child.stderr.on("data", append);
+    let timedOut = false;
     const timeout = setTimeout(
       () => {
+        timedOut = true;
         child.kill("SIGTERM");
       },
       10 * 60 * 1000,
@@ -160,7 +118,10 @@ function runCommand(script) {
         script,
         startedAt,
         durationMs: Math.max(0, Date.now() - new Date(startedAt).getTime()),
-        exitCode: code ?? (signal ? 1 : 0),
+        exitCode: timedOut ? 124 : (code ?? 1),
+        signal,
+        timedOut,
+        testCounts: counts?.finish(),
         output,
       });
     });
@@ -229,7 +190,17 @@ server.registerTool(
         results,
       };
       await mkdir(reportDirectory, { recursive: true });
-      await writeFile(reportPath, JSON.stringify(report, null, 2), "utf8");
+      const temporaryPath = path.join(reportDirectory, randomUUID() + ".tmp");
+      try {
+        await writeFile(temporaryPath, JSON.stringify(report, null, 2), {
+          encoding: "utf8",
+          flag: "wx",
+          mode: 0o600,
+        });
+        await rename(temporaryPath, reportPath);
+      } finally {
+        await unlink(temporaryPath).catch(() => undefined);
+      }
       const text = results
         .map(
           (item) =>
@@ -261,8 +232,24 @@ server.registerTool(
   async () => {
     try {
       const report = await readFile(reportPath, "utf8");
+      const parsed = JSON.parse(report);
+      if (
+        !Array.isArray(parsed?.results) ||
+        typeof parsed.success !== "boolean"
+      )
+        throw new Error("Invalid report");
       return { content: [{ type: "text", text: report }] };
-    } catch {
+    } catch (error) {
+      if (error.code !== "ENOENT")
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "Cannot read or validate .qa/last-report.json.",
+            },
+          ],
+        };
       return {
         content: [
           {
@@ -293,7 +280,13 @@ registerAppTool(
   "get_recording",
   "Read a recording and journal entry",
   "Reads one recording's metadata, snore markers, measurements, and journal data from this Mac.",
-  { id: z.string().min(1).max(128) },
+  {
+    id: z
+      .string()
+      .min(1)
+      .max(128)
+      .refine((value) => value.trim().length > 0),
+  },
   "recordings.get",
   ({ id }) => ({ id }),
 );
@@ -301,7 +294,14 @@ registerAppTool(
   "read_recording_audio_part",
   "Read a local audio segment",
   "Returns one original compressed MediaRecorder audio part as base64. Parts are typically about ten seconds; audio remains on this Mac and is returned to the MCP client only when explicitly requested.",
-  { id: z.string().min(1).max(128), index: z.number().int().min(0) },
+  {
+    id: z
+      .string()
+      .min(1)
+      .max(128)
+      .refine((value) => value.trim().length > 0),
+    index: z.number().int().min(0),
+  },
   "recordings.audio_part",
   ({ id, index }) => ({ id, index }),
 );
@@ -355,7 +355,13 @@ registerAppTool(
   "delete_recording",
   "Delete a local recording",
   "Permanently deletes the selected recording, associated journal, audio, and its Mac filesystem mirror. This action cannot be undone.",
-  { id: z.string().min(1).max(128) },
+  {
+    id: z
+      .string()
+      .min(1)
+      .max(128)
+      .refine((value) => value.trim().length > 0),
+  },
   "recordings.delete",
   ({ id }) => ({ id }),
 );

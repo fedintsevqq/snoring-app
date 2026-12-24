@@ -3054,6 +3054,19 @@ button {
   }
 }
 @media (max-width: 760px) {
+  .main-area {
+    width: 100%;
+    margin-left: 0;
+  }
+  .breadcrumb {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-right {
+    flex-shrink: 0;
+  }
+
   .history-tools {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
@@ -3110,4 +3123,31 @@ button {
   color: #95a2bf;
   font-size: 11px;
   line-height: 1.5;
+}
+
+.sidebar {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sidebar > * {
+  flex-shrink: 0;
+}
+html:has([aria-modal="true"]),
+html:has(.sidebar-open) {
+  overflow: hidden;
+}
+
+@media (max-width: 540px) {
+  .topbar .top-date {
+    display: none;
+  }
+  .breadcrumb {
+    font-size: 0;
+  }
+  .breadcrumb > span {
+    display: none;
+  }
+  .breadcrumb b {
+    font-size: 13px;
+  }
 }

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { uiTestNames, uiPassed } from "./ui-test-cases.mjs";
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -7,10 +8,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const testFile = path.join(root, "tests/ui.test.tsx");
 const source = await readFile(testFile, "utf8");
-const testCases = [...source.matchAll(/\btest\(\s*"([^"]+)"/g)].map(
-  (match) => match[1],
-);
-
+const testCases = uiTestNames(source);
 if (testCases.length === 0) {
   console.error("No named UI tests found in tests/ui.test.tsx.");
   process.exit(1);
@@ -23,6 +21,7 @@ for (const [index, name] of testCases.entries()) {
     "--max-old-space-size=512",
     path.join(root, "node_modules/tsx/dist/cli.mjs"),
     "--test",
+    "--test-reporter=tap",
     "--test-concurrency=1",
     "--test-name-pattern",
     `^${escapeRegExp(name)}$`,
@@ -44,13 +43,13 @@ for (const [index, name] of testCases.entries()) {
       timeout: 120_000,
     });
   }
-  const passed = result.status === 0;
+  const passed = uiPassed(result, name);
   console.log(
     `${String(index + 1).padStart(2, "0")}/${testCases.length} ${passed ? "PASS" : "FAIL"} ${name}`,
   );
   if (!passed) {
     failures += 1;
-    process.stdout.write(result.stdout ?? "");
+    process.stderr.write(result.stdout ?? "");
     process.stderr.write(result.stderr ?? "");
     if (result.error) console.error(result.error.message);
   }

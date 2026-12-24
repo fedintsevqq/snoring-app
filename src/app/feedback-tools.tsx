@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { X } from "lucide-react";
 import { buildSupportReport } from "@/lib/feedback";
 import { isTopmostModalEscape, useModalFocus } from "./modal-focus";
@@ -9,6 +9,8 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
   const dialogRef = useModalFocus();
   const [description, setDescription] = useState("");
   const [steps, setSteps] = useState("");
+  const revision = useRef(0);
+  const [copying, setCopying] = useState(false);
   const [status, setStatus] = useState("");
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -31,14 +33,20 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
   );
 
   const copyReport = async () => {
-    if (!report) return;
+    if (!report || copying) return;
+    const version = revision.current;
+    setCopying(true);
     try {
       await navigator.clipboard.writeText(report);
+      if (version !== revision.current) return;
       setStatus("Отчёт скопирован. Вы сами решаете, куда его отправить.");
     } catch {
+      if (version !== revision.current) return;
       setStatus(
         "Не удалось скопировать автоматически. Выделите и скопируйте текст отчёта ниже.",
       );
+    } finally {
+      setCopying(false);
     }
   };
 
@@ -86,13 +94,14 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
         <label>
           Описание проблемы
           <textarea
-            autoFocus
+            data-initial-focus
             required
             maxLength={3000}
             rows={4}
             value={description}
             onChange={(event) => {
               setDescription(event.target.value);
+              revision.current++;
               setStatus("");
             }}
             placeholder="Что вы ожидали и что произошло? Не добавляйте личные или медицинские сведения."
@@ -106,6 +115,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
             value={steps}
             onChange={(event) => {
               setSteps(event.target.value);
+              revision.current++;
               setStatus("");
             }}
             placeholder="1. Открыл раздел… 2. Нажал…"
@@ -131,7 +141,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
           <button
             className="button-primary small"
             type="button"
-            disabled={!description.trim()}
+            disabled={!description.trim() || copying}
             onClick={() => void copyReport()}
           >
             Скопировать отчёт

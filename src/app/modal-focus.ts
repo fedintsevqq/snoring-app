@@ -1,92 +1,98 @@
 import { useEffect, useRef } from "react";
 
 const focusableSelector =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]';
+const stack: HTMLElement[] = [];
+function topDialog() {
+  return stack.findLast((element) => element.isConnected);
+}
 
 export function isTopmostModalEscape(
   event: KeyboardEvent,
   dialog: HTMLElement | null,
 ) {
-  const focusedModal =
-    document.activeElement instanceof HTMLElement
-      ? document.activeElement.closest<HTMLElement>('[aria-modal="true"]')
-      : null;
   if (
     event.key !== "Escape" ||
+    event.isComposing ||
+    event.defaultPrevented ||
     !dialog ||
-    focusedModal !== dialog ||
-    !dialog.contains(document.activeElement)
+    topDialog() !== dialog
   )
     return false;
   event.stopImmediatePropagation();
   return true;
 }
 
+function controls(dialog: HTMLElement) {
+  return Array.from(
+    dialog.querySelectorAll<HTMLElement>(focusableSelector),
+  ).filter((element) => {
+    if (
+      element.tabIndex < 0 ||
+      element.matches(':disabled, input[type="hidden"]') ||
+      element.closest('[hidden],[inert],[aria-hidden="true"]')
+    )
+      return false;
+    for (
+      let node: HTMLElement | null = element;
+      node && node !== dialog;
+      node = node.parentElement
+    ) {
+      const style = window.getComputedStyle(node);
+      if (style.display === "none" || style.visibility === "hidden")
+        return false;
+    }
+    return true;
+  });
+}
+
 export function useModalFocus<T extends HTMLElement>(active = true) {
   const dialogRef = useRef<T>(null);
-
   useEffect(() => {
-    if (!active) return;
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!active || !dialog) return;
     const previous =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    const focusables = () =>
-      Array.from(
-        dialog.querySelectorAll<HTMLElement>(focusableSelector),
-      ).filter(
-        (element) =>
-          !element.matches(":disabled") &&
-          !element.closest('[hidden], [inert], [aria-hidden="true"]'),
-      );
-    const first =
-      dialog.querySelector<HTMLElement>("[autofocus]") ?? focusables()[0];
-    (first ?? dialog).focus();
-
+    stack.push(dialog);
+    if (!dialog.hasAttribute("tabindex")) dialog.tabIndex = -1;
+    const items = controls(dialog);
+    (
+      items.find((el) => el.hasAttribute("data-initial-focus")) ??
+      items[0] ??
+      dialog
+    ).focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Tab") return;
-      const focusedModal =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement.closest<HTMLElement>('[aria-modal="true"]')
-          : null;
-      if (focusedModal && focusedModal !== dialog) return;
-      const topModal = Array.from(
-        document.querySelectorAll<HTMLElement>('[aria-modal="true"]'),
-      ).at(-1);
-      if (!focusedModal && topModal !== dialog) return;
-      const elements = focusables();
-      if (!elements.length) {
-        event.preventDefault();
-        dialog.focus();
-        return;
-      }
-      const firstElement = elements[0];
-      const lastElement = elements[elements.length - 1];
-      const focusIsOutside =
-        !dialog.contains(document.activeElement) ||
-        document.activeElement === dialog;
       if (
-        event.shiftKey &&
-        (focusIsOutside || document.activeElement === firstElement)
+        event.key !== "Tab" ||
+        event.defaultPrevented ||
+        topDialog() !== dialog
+      )
+        return;
+      const elements = controls(dialog);
+      const current = document.activeElement;
+      const outside = !elements.some((el) => el === current);
+      if (
+        outside ||
+        current === (event.shiftKey ? elements[0] : elements.at(-1))
       ) {
         event.preventDefault();
-        lastElement.focus();
-      } else if (
-        !event.shiftKey &&
-        (focusIsOutside || document.activeElement === lastElement)
-      ) {
-        event.preventDefault();
-        firstElement.focus();
+        ((event.shiftKey ? elements.at(-1) : elements[0]) ?? dialog).focus();
       }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      if (previous?.isConnected) previous.focus();
+      const wasTop = stack.at(-1) === dialog;
+      const index = stack.lastIndexOf(dialog);
+      if (index !== -1) stack.splice(index, 1);
+      if (!wasTop) return;
+      const parent = topDialog();
+      if (previous?.isConnected && (!parent || parent.contains(previous)))
+        previous.focus({ preventScroll: true });
+      else parent?.focus({ preventScroll: true });
     };
   }, [active]);
-
   return dialogRef;
 }

@@ -32,7 +32,7 @@ Open the macOS desktop app before calling its app-control tools. If needed, over
 - `run_qa_suite` — run `tests`, `typecheck`, `lint`, `format`, `build`, or `all`.
 - `get_last_qa_report` — retrieve the latest bounded output and exit status.
 
-Reports are written to `.qa/last-report.json`, which is git-ignored. Test/build logs contain compiler and test output, not app profile or audio data.
+The test step includes aggregate `testCounts` for UI, alarm and core tests even when the console log is truncated. Reports are written to `.qa/last-report.json`, which is git-ignored. Test/build logs contain compiler and test output, not app profile or audio data.
 
 ## Running app tools (macOS)
 
@@ -47,6 +47,6 @@ Reports are written to `.qa/last-report.json`, which is git-ignored. Test/build 
 
 App tools intentionally provide the broad local access requested by the owner. Responses can contain sensitive sleep, health, profile, journal, or raw audio data and are passed to the connected MCP client. `delete_recording` and `clear_app_data` are destructive and cannot be undone. Audio is transferred only when `read_recording_audio_part` is explicitly called. The MCP transport is local-only and has no authentication beyond the current macOS user's socket permissions; do not share the socket or MCP process with untrusted users.
 
-Requests and replies are limited to 1,000,000 UTF-8 bytes per frame, including the newline. Restart the local MCP server after updating its script.
+Requests and compact replies are limited to 1,000,000 UTF-8 bytes per frame including the newline. For compatibility with older apps, only status and settings commands accept up to 21 MiB from the local socket before stripping embedded alarm audio. The bridge enforces a 50-second deadline. Restart the local MCP server after updating its script.
 
 The QA commands use isolated fixtures. App-control tools operate on the real local app and its real IndexedDB, so avoid using them for destructive test runs with personal data. For end-to-end smoke tests, create a separate macOS user/profile with disposable test data.

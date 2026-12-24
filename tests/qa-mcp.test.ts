@@ -68,7 +68,7 @@ test("app tools relay a request through the configured local socket", async () =
         JSON.stringify({
           id: request.method === "navigation.go" ? "wrong-id" : request.id,
           result: {
-            method: request.method,
+            page: "overview",
             mode: "idle",
             loaded: true,
             label: "Я",
@@ -103,16 +103,21 @@ test("app tools relay a request through the configured local socket", async () =
     const content = result.content as Array<{ type: string; text?: string }>;
     assert.equal(content[0]?.type, "text");
     const payload = JSON.parse(content[0]?.text ?? "null") as {
-      method: string;
+      page: string;
       mode: string;
       loaded: boolean;
     };
     assert.deepEqual(payload, {
-      method: "app.status",
+      page: "overview",
       mode: "idle",
       loaded: true,
-      label: "Я",
+      desktop: false,
+      paused: false,
+      microphoneMeterAvailable: false,
+      hasActiveRecording: false,
     });
+    const splitText = await client.callTool({ name: "list_recordings" });
+    assert.match(JSON.stringify(splitText.content), /Я/);
     const mismatch = await client.callTool({
       name: "navigate_app",
       arguments: { page: "overview" },

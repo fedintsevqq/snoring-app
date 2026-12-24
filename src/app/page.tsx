@@ -276,8 +276,29 @@ export default function Home() {
     isTauri(),
     typeof navigator === "undefined" ? undefined : navigator.platform,
   );
-  const [page, setPage] = useState<Page>("overview");
+  const [page, selectPage] = useState<Page>("overview");
+  const setPage = useCallback((next: Page) => {
+    selectPage(next);
+    const root = document.scrollingElement ?? document.documentElement;
+    if (root.scrollTo) root.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    else {
+      root.scrollTop = 0;
+      root.scrollLeft = 0;
+    }
+  }, []);
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia?.("(max-width: 760px)");
+    if (!query) return;
+    const update = () => {
+      setNarrow(query.matches);
+      if (!query.matches) setMobileMenu(false);
+    };
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileSidebarRef = useRef<HTMLElement>(null);
   const [historySearch, setHistorySearch] = useState("");
@@ -444,7 +465,12 @@ export default function Home() {
   useEffect(() => {
     if (!mobileMenu) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeMobileMenu();
+      if (
+        event.key === "Escape" &&
+        !event.isComposing &&
+        !document.querySelector('[aria-modal="true"]')
+      )
+        closeMobileMenu();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -467,7 +493,8 @@ export default function Home() {
     const elements = focusables();
     (elements[0] ?? sidebar).focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Tab") return;
+      if (event.key !== "Tab" || document.querySelector('[aria-modal="true"]'))
+        return;
       const current = focusables();
       if (!current.length) {
         event.preventDefault();
@@ -3837,6 +3864,7 @@ export default function Home() {
     <main className="app-shell" id="home">
       <aside
         ref={mobileSidebarRef}
+        inert={narrow && !mobileMenu}
         tabIndex={-1}
         className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}
         aria-label="Боковая панель"
@@ -3871,7 +3899,10 @@ export default function Home() {
             <button
               className="icon-button"
               aria-label="Справка и обратная связь"
-              onClick={() => setShowFeedback(true)}
+              onClick={(event) => {
+                event.currentTarget.focus({ preventScroll: true });
+                setShowFeedback(true);
+              }}
             >
               <CircleHelp size={17} />
             </button>
@@ -3953,6 +3984,7 @@ export default function Home() {
         <button
           aria-label="Закрыть меню"
           className="mobile-backdrop"
+          tabIndex={-1}
           onClick={closeMobileMenu}
         />
       )}

@@ -232,6 +232,9 @@ test("Escape closes only the topmost dialog when multiple modals are open", asyn
   );
   try {
     assert.equal(screen.getAllByRole("dialog").length, 2);
+    fireEvent.keyDown(window, { key: "Escape", isComposing: true });
+    assert.deepEqual(closed, []);
+    (document.activeElement as HTMLElement)?.blur();
     fireEvent.keyDown(window, { key: "Escape" });
     assert.deepEqual(
       closed,
@@ -626,6 +629,10 @@ test("support form previews and copies a local report without attaching profile 
       screen.getByRole("button", { name: "Справка и обратная связь" }),
     );
     await screen.findByRole("dialog", { name: "Справка и обратная связь" });
+    assert.equal(
+      document.activeElement,
+      screen.getByLabelText("Описание проблемы"),
+    );
     await user.type(
       screen.getByLabelText("Описание проблемы"),
       "Экспорт не открывает окно",
@@ -657,6 +664,10 @@ test("support form previews and copies a local report without attaching profile 
     );
     await user.keyboard("{Escape}");
     await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+    assert.equal(
+      document.activeElement,
+      screen.getByRole("button", { name: "Справка и обратная связь" }),
+    );
   } finally {
     view.unmount();
     await clearTestDatabase();
@@ -1980,7 +1991,9 @@ test("MCP confirms six rendered pages and rejects navigation under a dialog", as
       "journal",
       "settings",
     ]) {
+      document.documentElement.scrollTop = 720;
       assert.deepEqual(await go(page), { page });
+      assert.equal(document.documentElement.scrollTop, 0);
       assert.equal(
         document.querySelector(".page-content")?.getAttribute("data-page"),
         page,
@@ -2004,4 +2017,38 @@ test("MCP confirms six rendered pages and rejects navigation under a dialog", as
     Reflect.deleteProperty(dom.window, "__TAURI_EVENT_PLUGIN_INTERNALS__");
   }
   assert.equal(ready, false);
+});
+
+test("editing feedback during a pending copy prevents a stale success message", async () => {
+  const { render, screen, userEvent, act } = await ui();
+  const { FeedbackDialog } = await import("../src/app/feedback-tools");
+  const user = userEvent.setup();
+  const view = render(<FeedbackDialog onClose={() => undefined} />);
+  const saved = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: () => pending },
+  });
+  try {
+    const input = screen.getByLabelText("Описание проблемы");
+    await user.type(input, "Описание");
+    const button = screen.getByRole("button", { name: "Скопировать отчёт" });
+    await user.click(button);
+    assert.ok(button.hasAttribute("disabled"));
+    await user.type(input, " изменилось");
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    assert.equal(screen.queryByRole("status"), null);
+    assert.equal(button.hasAttribute("disabled"), false);
+  } finally {
+    if (saved) Object.defineProperty(navigator, "clipboard", saved);
+    else Reflect.deleteProperty(navigator, "clipboard");
+    view.unmount();
+  }
 });

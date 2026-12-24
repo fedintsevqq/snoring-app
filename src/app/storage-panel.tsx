@@ -153,7 +153,16 @@ export function StoragePanel({
       sortStorageRecords(filterStorageRecords(rows, filter), sort, direction),
     [rows, filter, sort, direction],
   );
-  const selectedBytes = sumSelectedAudioBytes(rows, selected);
+  const selectedForDeletion = selected.filter((id) =>
+    rows.some(
+      (row) =>
+        row.recording.id === id &&
+        row.audio.hasAudio &&
+        row.recording.status !== "recording" &&
+        id !== openRecordingId,
+    ),
+  );
+  const selectedBytes = sumSelectedAudioBytes(rows, selectedForDeletion);
   const audioBytes = rows.reduce((sum, row) => sum + row.audio.audioBytes, 0);
   const analyticsBytes = snapshot
     ? (serializedBytes({
@@ -217,32 +226,23 @@ export function StoragePanel({
         ? current.filter((item) => item !== id)
         : [...current, id],
     );
+  const selectableVisible = visible.filter(
+    (row) =>
+      row.audio.hasAudio &&
+      row.recording.status !== "recording" &&
+      row.recording.id !== openRecordingId,
+  );
   const toggleAllVisible = () =>
-    setSelected((current) =>
-      visible
-        .filter(
-          (row) => row.audio.hasAudio && row.recording.status !== "recording",
-        )
-        .every((row) => current.includes(row.recording.id))
-        ? current.filter(
-            (id) => !visible.some((row) => row.recording.id === id),
-          )
-        : Array.from(
-            new Set([
-              ...current,
-              ...visible
-                .filter(
-                  (row) =>
-                    row.audio.hasAudio && row.recording.status !== "recording",
-                )
-                .map((row) => row.recording.id),
-            ]),
-          ),
-    );
+    setSelected((current) => {
+      const ids = selectableVisible.map((row) => row.recording.id);
+      const allSelected =
+        ids.length > 0 && ids.every((id) => current.includes(id));
+      return allSelected
+        ? current.filter((id) => !ids.includes(id))
+        : Array.from(new Set([...current, ...ids]));
+    });
   const confirmDelete = async () => {
-    const ids = selected.filter((id) =>
-      rows.some((row) => row.recording.id === id && row.audio.hasAudio),
-    );
+    const ids = selectedForDeletion;
     if (!ids.length) return;
     if (ids.some((id) => id === openRecordingId)) {
       setError(
@@ -508,7 +508,7 @@ export function StoragePanel({
             <button
               className="outline-button"
               onClick={toggleAllVisible}
-              disabled={!visible.length}
+              disabled={!selectableVisible.length}
             >
               Выбрать/снять видимые
             </button>
@@ -594,7 +594,7 @@ export function StoragePanel({
           )}
           <div className="storage-bulk">
             <p>
-              Выбрано: {selected.length}; доступно для очистки аудио:{" "}
+              Выбрано для очистки: {selectedForDeletion.length}; объём аудио:{" "}
               {formatBytes(selectedBytes)}.
             </p>
             <button

@@ -520,10 +520,15 @@ export function TrendAnalytics({
             <div
               key={hour}
               style={{
-                opacity:
+                backgroundColor:
                   cell.rate === null
-                    ? 0.25
-                    : 0.25 + (0.75 * cell.rate) / (maxHeat || 1),
+                    ? "#20283a"
+                    : `hsl(170 58% ${35 + (30 * cell.rate) / (maxHeat || 1)}%)`,
+                color:
+                  cell.rate !== null &&
+                  35 + (30 * cell.rate) / (maxHeat || 1) > 48
+                    ? "#071521"
+                    : "#f3f6ff",
               }}
             >
               <span>{String(hour).padStart(2, "0")}</span>

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, LockKeyhole, Plus, X } from "lucide-react";
 import { isTopmostModalEscape, useModalFocus } from "./modal-focus";
+import { RemedyUsePicker } from "./remedy-use-picker";
+import type { ExperimentPreferences } from "@/lib/experiments";
 import {
   SLEEP_DEVICE_OPTIONS,
   type NightJournal,
@@ -22,11 +24,15 @@ export function JournalEditor({
   initial,
   onClose,
   onSave,
+  remedyOptions = { remedies: [], lastUsed: [] },
+  onPreferencesChange = async () => undefined,
 }: {
   night: Recording;
   initial: NightJournal;
   onClose: () => void;
   onSave: (journal: NightJournal) => Promise<void>;
+  remedyOptions?: ExperimentPreferences;
+  onPreferencesChange?: (preferences: ExperimentPreferences) => Promise<void>;
 }) {
   const dialogRef = useModalFocus<HTMLElement>();
   const [journal, setJournal] = useState(initial);
@@ -54,7 +60,7 @@ export function JournalEditor({
     setSaving(true);
     setSaveError("");
     try {
-      await onSave(journal);
+      await onSave({ ...journal, factorDataVersion: 1 });
     } catch (error) {
       setSaveError(
         error instanceof Error
@@ -73,25 +79,37 @@ export function JournalEditor({
       | "congestion"
       | "nicotine"
       | "eveningExercise"
+      | "cold"
+      | "openWindow"
+      | "humidifier"
+      | "highPillow"
       | "witnessedBreathingPause"
       | "gaspingOrChoking"
       | "daytimeSleepiness"
       | "morningHeadache",
     label: string,
   ) => (
-    <button
-      key={key}
-      type="button"
-      className={`journal-flag ${journal[key] ? "checked" : ""}`}
-      disabled={saving}
-      aria-pressed={Boolean(journal[key])}
-      onClick={() =>
-        setJournal((current) => ({ ...current, [key]: !current[key] }))
-      }
-    >
-      {journal[key] ? <Check size={14} /> : <Plus size={14} />}
-      {label}
-    </button>
+    <label className="journal-factor-field" key={key}>
+      <span>{label}</span>
+      <select
+        disabled={saving}
+        aria-label={label}
+        value={journal[key] === undefined ? "" : journal[key] ? "yes" : "no"}
+        onChange={(event) =>
+          setJournal((current) => ({
+            ...current,
+            [key]:
+              event.target.value === ""
+                ? undefined
+                : event.target.value === "yes",
+          }))
+        }
+      >
+        <option value="">Не указано</option>
+        <option value="yes">Да</option>
+        <option value="no">Нет</option>
+      </select>
+    </label>
   );
   return (
     <div
@@ -140,8 +158,6 @@ export function JournalEditor({
               {flag("caffeine", "Кофеин")}
               {flag("lateMeal", "Поздний ужин")}
               {flag("congestion", "Заложенность носа")}
-              {flag("nicotine", "Никотин / курение")}
-              {flag("eveningExercise", "Интенсивный спорт вечером")}
             </span>
           </div>
           <div
@@ -170,6 +186,98 @@ export function JournalEditor({
             повторных паузах дыхания, пробуждениях с удушьем или выраженной
             дневной сонливости обратитесь к врачу или специалисту по сну.
           </p>
+          <details className="journal-extra-context">
+            <summary>Дополнительный контекст — необязательно</summary>
+            <div className="journal-extra-fields">
+              {flag("nicotine", "Курение перед сном")}
+              {flag("eveningExercise", "Физическая активность вечером")}
+              {flag("cold", "Простуда")}
+              {flag("openWindow", "Открытое окно")}
+              {flag("humidifier", "Использование увлажнителя")}
+              {flag("highPillow", "Высокая подушка")}
+              <label className="journal-factor-field">
+                <span>Уровень стресса перед сном, 1–5</span>
+                <select
+                  disabled={saving}
+                  aria-label="Уровень стресса перед сном"
+                  value={journal.stressLevel ?? ""}
+                  onChange={(event) =>
+                    setJournal((current) => ({
+                      ...current,
+                      stressLevel: event.target.value
+                        ? Number(event.target.value)
+                        : undefined,
+                    }))
+                  }
+                >
+                  <option value="">Не указано</option>
+                  {[1, 2, 3, 4, 5].map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="journal-factor-field">
+                <span>Усталость перед сном, 1–5</span>
+                <select
+                  disabled={saving}
+                  aria-label="Усталость перед сном"
+                  value={journal.fatigueBeforeBed ?? ""}
+                  onChange={(event) =>
+                    setJournal((current) => ({
+                      ...current,
+                      fatigueBeforeBed: event.target.value
+                        ? Number(event.target.value)
+                        : undefined,
+                    }))
+                  }
+                >
+                  <option value="">Не указано</option>
+                  {[1, 2, 3, 4, 5].map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="journal-factor-field">
+                <span>Температура спальни, °C</span>
+                <input
+                  disabled={saving}
+                  type="number"
+                  min="-40"
+                  max="60"
+                  step="0.5"
+                  value={journal.bedroomTemperatureC ?? ""}
+                  onChange={(event) =>
+                    setJournal((current) => ({
+                      ...current,
+                      bedroomTemperatureC:
+                        event.target.value === ""
+                          ? undefined
+                          : Number(event.target.value),
+                    }))
+                  }
+                />
+              </label>
+              <label className="journal-factor-field journal-extra-note">
+                <span>Дополнительные заметки</span>
+                <textarea
+                  disabled={saving}
+                  value={journal.additionalNotes ?? ""}
+                  maxLength={2000}
+                  rows={3}
+                  onChange={(event) =>
+                    setJournal((current) => ({
+                      ...current,
+                      additionalNotes: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+            </div>
+          </details>
           <div
             className="journal-flag-group"
             role="group"
@@ -181,7 +289,38 @@ export function JournalEditor({
             >
               Какие устройства использовали этой ночью?
             </span>
+            <p className="device-use-hint">
+              Отсутствие отметки — не то же самое, что «не использовал».
+            </p>
             <span className="journal-flags">
+              <button
+                type="button"
+                className={`journal-flag ${journal.devicesUsed === undefined ? "checked" : ""}`}
+                disabled={saving}
+                aria-pressed={journal.devicesUsed === undefined}
+                onClick={() =>
+                  setJournal((current) => ({
+                    ...current,
+                    devicesUsed: undefined,
+                  }))
+                }
+              >
+                Не указано
+              </button>
+              <button
+                type="button"
+                className={`journal-flag ${journal.devicesUsed !== undefined && journal.devicesUsed.length === 0 ? "checked" : ""}`}
+                disabled={saving}
+                aria-pressed={
+                  journal.devicesUsed !== undefined &&
+                  journal.devicesUsed.length === 0
+                }
+                onClick={() =>
+                  setJournal((current) => ({ ...current, devicesUsed: [] }))
+                }
+              >
+                Не использовал
+              </button>
               {SLEEP_DEVICE_OPTIONS.map(({ id, label }) => {
                 const selected = (journal.devicesUsed ?? []).includes(id);
                 return (
@@ -211,19 +350,26 @@ export function JournalEditor({
             </span>
           </div>
           <label>
-            В какой позе чаще спали?
+            Положение тела (ваша отметка, не измерение устройства)
             <select
               disabled={saving}
-              value={journal.position}
+              value={journal.position ?? ""}
               onChange={(event) => {
                 const position = event.target.value as NightJournal["position"];
-                setJournal((current) => ({ ...current, position }));
+                setJournal((current) => ({
+                  ...current,
+                  position: position || undefined,
+                }));
               }}
             >
+              <option value="">Не указано</option>
               <option value="unknown">Не знаю</option>
-              <option value="side">На боку</option>
               <option value="back">На спине</option>
+              <option value="left-side">На левом боку</option>
+              <option value="right-side">На правом боку</option>
+              <option value="side">На боку, сторона не различается</option>
               <option value="stomach">На животе</option>
+              <option value="mixed">Смешанное положение</option>
             </select>
           </label>
           <label>
@@ -244,28 +390,29 @@ export function JournalEditor({
             />
           </label>
           <label>
-            Насколько отдохнули?{" "}
-            <span className="rating-value">
-              {
-                ["Совсем нет", "Немного", "Средне", "Хорошо", "Отлично"][
-                  journal.rested - 1
-                ]
-              }
-            </span>
-            <input
+            Насколько отдохнули утром? (ваша оценка)
+            <select
               disabled={saving}
-              type="range"
-              min="1"
-              max="5"
-              step="1"
-              value={journal.rested}
+              aria-label="Насколько отдохнули утром"
+              value={journal.rested ?? ""}
               onChange={(event) =>
                 setJournal((current) => ({
                   ...current,
-                  rested: Number(event.target.value),
+                  rested: event.target.value
+                    ? Number(event.target.value)
+                    : undefined,
                 }))
               }
-            />
+            >
+              <option value="">Не указано</option>
+              {["Совсем нет", "Немного", "Средне", "Хорошо", "Отлично"].map(
+                (label, index) => (
+                  <option key={label} value={index + 1}>
+                    {index + 1} — {label}
+                  </option>
+                ),
+              )}
+            </select>
           </label>
           <label>
             Заметка для себя
@@ -284,6 +431,16 @@ export function JournalEditor({
             />
           </label>
         </div>
+        <RemedyUsePicker
+          value={journal.remedyUse ?? { state: "unknown", items: [] }}
+          options={remedyOptions.remedies}
+          lastUsed={remedyOptions.lastUsed}
+          disabled={saving}
+          onChange={(remedyUse) =>
+            setJournal((current) => ({ ...current, remedyUse }))
+          }
+          onPreferencesChange={onPreferencesChange}
+        />
         <p className="journal-privacy">
           <LockKeyhole size={13} /> Заметки хранятся локально и доступны только
           в этом профиле.

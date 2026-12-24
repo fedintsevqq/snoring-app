@@ -1843,6 +1843,12 @@ button:disabled {
 .sound-bars i + i {
   background: linear-gradient(180deg, #b69eff, #5acde8);
 }
+.sound-bars .sound-bar-no-data > span {
+  align-items: center;
+  border-bottom: 1px dashed #454d65;
+  color: #9ba7c0;
+  font-size: 18px;
+}
 .bar-column > span {
   font-size: 10px;
 }

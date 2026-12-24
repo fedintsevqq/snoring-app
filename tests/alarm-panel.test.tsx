@@ -93,6 +93,55 @@ test("browser alarm settings use platform-neutral device wording", async () => {
   }
 });
 
+test("saved alarm summary names each schedule, repeat days, and enabled state", async () => {
+  const { render, screen } = await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const view = render(
+    <AlarmPanel
+      settings={{
+        ...initialSettings,
+        extraSchedules: [
+          {
+            id: "weekday-shift",
+            label: "Рабочие дни",
+            enabled: false,
+            time: "06:30",
+            bedtime: "22:00",
+            repeatDays: [1, 2, 3, 4, 5],
+            wakeWindowMinutes: 0,
+          },
+        ],
+      }}
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => true}
+    />,
+  );
+  try {
+    const list = screen.getByRole("list", { name: "Расписание будильников" });
+    const rows = screen.getAllByRole("listitem");
+    assert.equal(rows.length, 2);
+    assert.match(rows[0].textContent ?? "", /07:01.*Основной будильник/);
+    assert.match(rows[0].textContent ?? "", /Включён/);
+    assert.match(rows[1].textContent ?? "", /06:30.*Рабочие дни/);
+    assert.match(rows[1].textContent ?? "", /Пн · Вт · Ср · Чт · Пт/);
+    assert.match(rows[1].textContent ?? "", /Выключен/);
+    assert.equal(list.contains(rows[0]), true);
+    assert.equal(list.contains(rows[1]), true);
+  } finally {
+    view.unmount();
+  }
+});
+
 test("saving the alarm persists it and reports that it was saved", async () => {
   const { render, screen, act, fireEvent, waitFor } =
     await import("@testing-library/react");
@@ -134,6 +183,7 @@ test("saving the alarm persists it and reports that it was saved", async () => {
     assert.ok(screen.getByText(/Сохранено на этом устройстве/));
     assert.ok(screen.getByRole("heading", { name: "Сохранённые будильники" }));
     assert.ok(screen.getByText("Основной будильник"));
+    assert.ok(screen.getByText(/Это сводка сохранённых расписаний/));
   } finally {
     view.unmount();
   }
@@ -312,7 +362,9 @@ test("a second alarm that becomes due while another is ringing is not skipped", 
     assert.equal(ringCount, 1);
     now += 60_000;
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Остановить" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Остановить будильник" }),
+      );
     });
     await act(async () => callbacks.forEach((callback) => callback()));
     await act(async () => callbacks.forEach((callback) => callback()));
@@ -526,7 +578,9 @@ test("disabling a queued alarm while another rings cancels its old occurrence", 
     now += 3 * 60_000;
     await act(async () => updateSecondAlarm(true));
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Остановить" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Остановить будильник" }),
+      );
     });
     await act(async () => callbacks.forEach((callback) => callback()));
     assert.equal(
@@ -830,13 +884,24 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
       callbacks.forEach((callback) => callback());
     });
     assert.ok(
-      await screen.findByRole("dialog", { name: "Будильник" }),
+      await screen.findByRole("dialog", { name: "Пора просыпаться" }),
       "the ring callback must reveal the alarm dialog even when it was closed",
     );
     assert.equal(
       stopCalls,
       1,
       "a paused but still-active recording session must stop when the alarm rings",
+    );
+    assert.match(
+      screen.getByRole("alert").textContent ?? "",
+      /Будильник звонит/,
+    );
+    assert.ok(document.querySelector(".alarm-panel-fieldset.is-ringing"));
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Остановить будильник" })
+        .classList.contains("button-primary"),
+      true,
     );
     const closeButton = screen.getByRole("button", {
       name: "Закрыть настройки будильника",
@@ -850,6 +915,11 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
     );
     assert.ok(screen.getByRole("button", { name: /Остановить/ }));
     assert.ok(screen.getByRole("button", { name: /Ещё 5 минут/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Остановить будильник" }),
+    );
+    await screen.findByRole("dialog", { name: "Будильник" });
+    assert.equal(screen.queryByRole("alert"), null);
     await user.click(screen.getByRole("button", { name: "Выбрать минуты" }));
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Точная минута будильника" }),
@@ -1181,8 +1251,9 @@ test("a later alarm with an earlier smart-wake window is not skipped", async () 
       1,
       "the schedule whose wake window has opened should be evaluated, even when another alarm has an earlier target time",
     );
-    assert.ok(
-      screen.getByText(/датчик заметил повторные движения/i),
+    assert.match(
+      screen.getByRole("status").textContent ?? "",
+      /датчик заметил повторные движения/i,
       "the earlier active wake window should trigger on valid motion bursts",
     );
   } finally {

@@ -19,39 +19,33 @@ if (testCases.length === 0) {
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 let failures = 0;
 for (const [index, name] of testCases.entries()) {
-  const args = [
-    "--max-old-space-size=512",
-    path.join(root, "node_modules/tsx/dist/cli.mjs"),
-    "--test",
-    "--test-concurrency=1",
-    "--test-name-pattern",
-    `^${escapeRegExp(name)}$`,
-    testFile,
-  ];
-  let result = spawnSync(process.execPath, args, {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 8 * 1024 * 1024,
-    timeout: 120_000,
-  });
-  // A transient runner OOM can kill a child before Node reports test details.
-  // Retry only that signal; ordinary assertion failures remain immediate.
-  if (result.signal === "SIGKILL") {
-    result = spawnSync(process.execPath, args, {
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--max-old-space-size=768",
+      "--import",
+      "tsx",
+      "--test",
+      "--test-concurrency=1",
+      "--test-name-pattern",
+      `^${escapeRegExp(name)}$`,
+      testFile,
+    ],
+    {
       cwd: root,
       encoding: "utf8",
       maxBuffer: 8 * 1024 * 1024,
       timeout: 120_000,
-    });
-  }
+    },
+  );
   const passed = result.status === 0;
   console.log(
     `${String(index + 1).padStart(2, "0")}/${testCases.length} ${passed ? "PASS" : "FAIL"} ${name}`,
   );
   if (!passed) {
     failures += 1;
-    process.stdout.write(result.stdout ?? "");
-    process.stderr.write(result.stderr ?? "");
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
     if (result.error) console.error(result.error.message);
   }
 }

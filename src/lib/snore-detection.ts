@@ -21,6 +21,11 @@ import {
   supportsPersonalizationEmbeddingDimensions,
   type PersonalLayer,
 } from "./personalization";
+import {
+  AudioWindowBuffer,
+  expectedAudioWindowCount,
+} from "./audio-window-buffer";
+import { WorkerRequestRegistry } from "./worker-request-registry";
 
 export const YAMNET_RATE = 16_000;
 export const YAMNET_WINDOW_SAMPLES = 15_600;
@@ -40,6 +45,9 @@ export const DEFAULT_SNORE_DETECTION_CONFIG: Readonly<SnoreDetectionConfig> = {
 export const YAMNET_MODEL_VERSION = "approved-snore-head-v4";
 export const YAMNET_BASE_MODEL_VERSION = "yamnet-tfjs-v1";
 export const SNORE_HEAD_ARTIFACT_URL = "/models/snore-head-v4.json";
+export const MODEL_HEAD_TIMEOUT_MS = 30_000;
+export const WORKER_INIT_TIMEOUT_MS = 60_000;
+export const WORKER_INFERENCE_TIMEOUT_MS = 30_000;
 
 export async function hasV6OnnxBundle(
   origin = typeof window === "undefined"
@@ -530,6 +538,7 @@ export class AstSnoreHysteresisTracker {
 export type SnoreDetectionSession = {
   stop: (expectedDurationSeconds?: number) => Promise<void>;
   readonly coverage: number;
+  readonly modelVersion: string;
 };
 
 export function startWorkletPort(
@@ -569,6 +578,7 @@ export async function attachSnoreDetection(
   options: {
     onReviewCandidate?: (candidate: SnoreReviewCandidate) => void;
     onRespiratoryPattern?: (event: RespiratoryAcousticEvent) => void;
+    onAnalyzedWindow?: (startSecond: number, endSecond: number) => void;
     mode?: SnoreGateMode;
     breathingCycle?: Partial<BreathingCycleConfig>;
     encoder?: AudioEncoderConfig;
@@ -600,25 +610,37 @@ export async function attachSnoreDetection(
     embeddingDimensions: number;
   };
   let inferenceId = 0;
-  const workerRequests = new Map<
-    number,
-    {
-      resolve: (result: {
-        embedding: Float32Array;
-        snoreProbability?: number;
-      }) => void;
-      reject: (error: Error) => void;
-    }
-  >();
+  const workerRequests = new WorkerRequestRegistry<{
+    embedding: Float32Array;
+    snoreProbability?: number;
+  }>(WORKER_INFERENCE_TIMEOUT_MS);
   let rejectWorkerInitialization: ((error: Error) => void) | null = null;
+  let workerReadyTimeout: ReturnType<typeof setTimeout> | undefined;
   const worker = new Worker(
     new URL("./snore-inference.worker.ts", import.meta.url),
     {
       type: "module",
     },
   );
+  const clearWorkerReadyTimeout = () => {
+    if (workerReadyTimeout !== undefined) {
+      clearTimeout(workerReadyTimeout);
+      workerReadyTimeout = undefined;
+    }
+  };
+  const failWorkerInitialization = (error: Error) => {
+    const reject = rejectWorkerInitialization;
+    rejectWorkerInitialization = null;
+    clearWorkerReadyTimeout();
+    reject?.(error);
+  };
   const workerReady = new Promise<WorkerInfo>((resolve, reject) => {
     rejectWorkerInitialization = reject;
+    workerReadyTimeout = setTimeout(() => {
+      failWorkerInitialization(
+        new Error("Загрузка локальной модели превысила лимит времени."),
+      );
+    }, WORKER_INIT_TIMEOUT_MS);
     worker.addEventListener("message", (event: MessageEvent) => {
       const message = event.data as {
         type?: string;
@@ -632,47 +654,85 @@ export async function attachSnoreDetection(
         snoreProbability?: number;
       };
       if (message.type === "ready") {
+        const info = {
+          windowSeconds: message.windowSeconds,
+          windowSamples: message.windowSamples,
+          hopSamples: message.hopSamples,
+          embeddingDimensions: message.embeddingDimensions,
+        };
+        if (
+          !Number.isFinite(info.windowSeconds) ||
+          info.windowSeconds! <= 0 ||
+          !Number.isSafeInteger(info.windowSamples) ||
+          info.windowSamples !==
+            Math.round(YAMNET_RATE * info.windowSeconds!) ||
+          !Number.isSafeInteger(info.hopSamples) ||
+          info.hopSamples! <= 0 ||
+          info.hopSamples! > info.windowSamples! ||
+          !Number.isInteger(info.embeddingDimensions) ||
+          info.embeddingDimensions! < 1 ||
+          info.embeddingDimensions! > 4_096
+        ) {
+          failWorkerInitialization(
+            new Error("Worker сообщил несовместимые размеры окон модели."),
+          );
+          return;
+        }
+        clearWorkerReadyTimeout();
         rejectWorkerInitialization = null;
-        resolve({
-          windowSeconds: message.windowSeconds!,
-          windowSamples: message.windowSamples!,
-          hopSamples: message.hopSamples!,
-          embeddingDimensions: message.embeddingDimensions!,
-        });
+        resolve(info as WorkerInfo);
       } else if (message.type === "error") {
         const error = new Error(
           message.message || "Ошибка локального анализа.",
         );
-        if (message.id === null) rejectWorkerInitialization?.(error);
-        else if (typeof message.id === "number") {
-          const pending = workerRequests.get(message.id);
-          workerRequests.delete(message.id);
-          pending?.reject(error);
-        }
+        if (message.id === null) failWorkerInitialization(error);
+        else if (typeof message.id === "number")
+          workerRequests.reject(message.id, error);
       } else if (message.type === "result" && typeof message.id === "number") {
-        const pending = workerRequests.get(message.id);
-        workerRequests.delete(message.id);
-        if (pending && message.embedding)
-          pending.resolve({
-            embedding: message.embedding,
-            snoreProbability: message.snoreProbability,
-          });
+        if (!message.embedding) {
+          workerRequests.reject(
+            message.id,
+            new Error("Worker вернул результат без эмбеддинга."),
+          );
+          return;
+        }
+        workerRequests.resolve(message.id, {
+          embedding: message.embedding,
+          snoreProbability: message.snoreProbability,
+        });
       }
     });
-    worker.addEventListener("error", (event) => {
+    const failWorker = (message: string) => {
       const error = new Error(
-        event.message || "Локальная модель завершилась с ошибкой.",
+        message || "Локальная модель завершилась с ошибкой.",
       );
-      rejectWorkerInitialization?.(error);
-      for (const pending of workerRequests.values()) pending.reject(error);
-      workerRequests.clear();
-    });
+      failWorkerInitialization(error);
+      workerRequests.rejectAll(error);
+    };
+    worker.addEventListener("error", (event) => failWorker(event.message));
+    worker.addEventListener("messageerror", () =>
+      failWorker("Не удалось прочитать ответ локальной модели."),
+    );
   });
-  worker.postMessage({ type: "init", config: encoderConfig });
+  // Attach a rejection handler immediately; head fetch may still be in flight
+  // when the worker fails or its initialization deadline expires.
+  void workerReady.catch(() => undefined);
+  try {
+    worker.postMessage({ type: "init", config: encoderConfig });
+  } catch (error) {
+    failWorkerInitialization(
+      error instanceof Error ? error : new Error(String(error)),
+    );
+  }
   let loadedHead: LoadedAudioHeads | null = null;
   let headLoadError: unknown;
+  const headController = new AbortController();
+  const headLoadTimeout = setTimeout(
+    () => headController.abort(),
+    MODEL_HEAD_TIMEOUT_MS,
+  );
   try {
-    const response = await fetch(headUrl);
+    const response = await fetch(headUrl, { signal: headController.signal });
     if (!response.ok)
       throw new Error(
         "Не удалось загрузить локальную модель звуковых паттернов.",
@@ -680,11 +740,16 @@ export async function attachSnoreDetection(
     loadedHead = parseYamnetHeadArtifact(await response.json());
   } catch (error) {
     headLoadError = error;
+  } finally {
+    clearTimeout(headLoadTimeout);
   }
   let workerInfo: WorkerInfo;
   try {
     workerInfo = await workerReady;
   } catch (error) {
+    workerRequests.rejectAll(
+      error instanceof Error ? error : new Error(String(error)),
+    );
     worker.terminate();
     throw error;
   }
@@ -710,16 +775,14 @@ export async function attachSnoreDetection(
       "Размерность ONNX/YAMNet эмбеддинга не совпадает с файлом головы.",
     );
   }
-  const runInference = (samples: Float32Array) =>
-    new Promise<{ embedding: Float32Array; snoreProbability?: number }>(
-      (resolve, reject) => {
-        const id = ++inferenceId;
-        workerRequests.set(id, { resolve, reject });
-        worker.postMessage({ type: "infer", id, samples }, [
-          samples.buffer as ArrayBuffer,
-        ]);
-      },
+  const runInference = (samples: Float32Array) => {
+    const id = ++inferenceId;
+    return workerRequests.request(id, () =>
+      worker.postMessage({ type: "infer", id, samples }, [
+        samples.buffer as ArrayBuffer,
+      ]),
     );
+  };
   let personalLayer: PersonalLayer | null = null;
   try {
     personalLayer = await getPersonalLayer();
@@ -748,7 +811,7 @@ export async function attachSnoreDetection(
   const cleanupGraph = () => {
     disconnectGraph();
     worker.terminate();
-    workerRequests.clear();
+    workerRequests.rejectAll(new Error("Локальный анализ остановлен."));
   };
   try {
     const workletUrl = new URL(
@@ -777,8 +840,10 @@ export async function attachSnoreDetection(
   }
 
   const resampler = new StreamingResampler(context.sampleRate);
-  let buffered: number[] = [];
-  let bufferStart = 0;
+  const audioWindows = new AudioWindowBuffer(
+    workerInfo.windowSamples,
+    workerInfo.hopSamples,
+  );
   const inferenceQueue: Array<{ samples: Float32Array; startSample: number }> =
     [];
   const maxPendingWindows = 2;
@@ -867,6 +932,14 @@ export async function attachSnoreDetection(
       respiratoryTracker.add(patternScore, startSecond);
     }
     completedCount += 1;
+    try {
+      options.onAnalyzedWindow?.(
+        startSecond,
+        (startSample + workerInfo.windowSamples) / YAMNET_RATE,
+      );
+    } catch {
+      // Coverage annotation must never interrupt the detector or recording.
+    }
   };
 
   const processNextWindow = () => {
@@ -894,52 +967,36 @@ export async function attachSnoreDetection(
       });
   };
 
+  const enqueueWindow = (
+    window: { samples: Float32Array; startSample: number },
+    preserveBacklog = false,
+  ) => {
+    windowCount += 1;
+    if (inferenceFailed) return;
+    if (!preserveBacklog && inferenceQueue.length >= maxPendingWindows) {
+      // Stay close to live audio if inference is slower than capture. The
+      // oldest not-yet-scored window is discarded; coverage reflects it.
+      inferenceQueue.shift();
+    }
+    inferenceQueue.push(window);
+    processNextWindow();
+  };
+
   const onMessage = (message: MessageEvent<Float32Array>) => {
     if (disposed) return;
     const resampled = resampler.process(message.data);
-    for (const sample of resampled) buffered.push(sample);
-    while (buffered.length >= workerInfo.windowSamples) {
-      const startSample = bufferStart;
-      const window = Float32Array.from(
-        buffered.slice(0, workerInfo.windowSamples),
-      );
-      buffered = buffered.slice(workerInfo.hopSamples);
-      bufferStart += workerInfo.hopSamples;
-      windowCount += 1;
-      if (!inferenceFailed) {
-        if (inferenceQueue.length >= maxPendingWindows) {
-          // Stay close to live audio if inference is slower than capture. The
-          // oldest not-yet-scored window is discarded; coverage reflects it.
-          inferenceQueue.shift();
-        }
-        inferenceQueue.push({ samples: window, startSample });
-        processNextWindow();
-      }
-    }
+    for (const window of audioWindows.push(resampled)) enqueueWindow(window);
   };
   startWorkletPort(worklet!, onMessage, cleanupGraph);
 
   return {
+    modelVersion: headArtifact.modelVersion,
     get coverage() {
       const total = expectedWindowCount ?? windowCount;
       return total ? Math.min(1, completedCount / total) : 0;
     },
     async stop(expectedDurationSeconds) {
       if (disposed) return;
-      if (
-        expectedDurationSeconds !== undefined &&
-        expectedDurationSeconds > 0
-      ) {
-        const samples = Math.floor(expectedDurationSeconds * YAMNET_RATE);
-        expectedWindowCount = Math.max(
-          1,
-          Math.floor(
-            Math.max(0, samples - workerInfo.windowSamples) /
-              workerInfo.hopSamples,
-          ) + 1,
-        );
-      }
-      disposed = true;
       try {
         worklet?.port.removeEventListener("message", onMessage);
       } catch {
@@ -950,6 +1007,19 @@ export async function attachSnoreDetection(
       } catch {
         // Continue releasing the audio graph if the port is already closed.
       }
+      for (const window of audioWindows.flush()) enqueueWindow(window, true);
+      const expectedSamples =
+        Number.isFinite(expectedDurationSeconds) &&
+        expectedDurationSeconds !== undefined &&
+        expectedDurationSeconds > 0
+          ? Math.floor(expectedDurationSeconds * YAMNET_RATE)
+          : audioWindows.receivedSamples;
+      expectedWindowCount = expectedAudioWindowCount(
+        Math.max(audioWindows.receivedSamples, expectedSamples),
+        workerInfo.windowSamples,
+        workerInfo.hopSamples,
+      );
+      disposed = true;
       disconnectGraph();
       while (pendingInference || inferenceQueue.length > 0) {
         if (!pendingInference) processNextWindow();
@@ -960,7 +1030,7 @@ export async function attachSnoreDetection(
       respiratoryTracker?.flush();
       try {
         worker.terminate();
-        workerRequests.clear();
+        workerRequests.rejectAll(new Error("Локальный анализ остановлен."));
       } catch {
         // Stopping the session should complete even if the runtime already disposed the model.
       }

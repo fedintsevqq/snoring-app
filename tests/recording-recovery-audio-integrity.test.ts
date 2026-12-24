@@ -77,6 +77,82 @@ test("export keeps available chunks, diagnoses gaps, and uses the recording MIME
   });
 });
 
+test("export does not let a generic part MIME mask the audio container", async () => {
+  const store = await import("../src/lib/recordings");
+  const metadataMimeNight = makeRecording("metadata-audio-mime");
+  await store.createRecording(metadataMimeNight);
+  await store.savePart(
+    metadataMimeNight.id,
+    0,
+    new Blob(["audio"], { type: "application/octet-stream" }),
+    10,
+  );
+  await store.finishRecording({
+    ...metadataMimeNight,
+    status: "ready",
+    duration: 10,
+    size: 5,
+  });
+  assert.equal(
+    (await store.exportRecording(metadataMimeNight.id)).blob.type,
+    "audio/mp4",
+  );
+
+  const partMimeNight = makeRecording("part-audio-mime", {
+    mimeType: "application/octet-stream",
+  });
+  await store.createRecording(partMimeNight);
+  await store.savePart(
+    partMimeNight.id,
+    0,
+    new Blob(["audio"], { type: "audio/webm;codecs=opus" }),
+    10,
+  );
+  await store.finishRecording({
+    ...partMimeNight,
+    status: "ready",
+    duration: 10,
+    size: 5,
+  });
+  assert.equal(
+    (await store.exportRecording(partMimeNight.id)).blob.type,
+    "audio/webm;codecs=opus",
+  );
+});
+
+test("export counts and identifies missing trailing chunks without deleting available audio", async () => {
+  const store = await import("../src/lib/recordings");
+  const night = makeRecording("missing-trailing-audio", {
+    duration: 20,
+    status: "recording",
+  });
+  await store.createRecording(night);
+  await store.savePart(night.id, 0, new Blob(["first"]), 10);
+  await store.savePart(night.id, 1, new Blob(["last"]), 20);
+  await store.finishRecording({ ...night, status: "ready", duration: 20 });
+
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 2);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction("parts", "readwrite");
+    tx.objectStore("parts").delete(`${night.id}:1`);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+  db.close();
+
+  const exported = await store.exportRecording(night.id);
+  assert.equal(await exported.blob.text(), "first");
+  assert.equal(exported.audioIntegrity.isIncomplete, true);
+  assert.equal(exported.audioIntegrity.missingPartCount, 1);
+  assert.deepEqual(exported.audioIntegrity.missingPartIndexes, [1]);
+  assert.equal((await store.getRecordingBlob(night.id)).size, 5);
+});
+
 test("savePart cannot mutate a finalized recording but a pending recovery may resume", async () => {
   const store = await import("../src/lib/recordings");
   const ready = makeRecording("immutable-ready", { status: "ready" });

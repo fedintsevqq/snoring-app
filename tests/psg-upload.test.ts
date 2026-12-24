@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,6 +47,124 @@ test("archive uploads are disabled by default", async () => {
   });
   assert.equal(response.status, 404);
   assert.match((await response.json()).error, /disabled/);
+});
+
+test("a server restart removes incomplete upload parts whose in-memory sessions were lost", async () => {
+  const root = await mkdtemp(join(tmpdir(), "psg-upload-restart-test-"));
+  roots.push(root);
+  const staticRoot = join(root, "static");
+  const dataRoot = join(root, "training-data");
+  await mkdir(staticRoot);
+  const firstServer = await createStaticServer(staticRoot, dataRoot, {
+    enableArchiveUploads: true,
+  });
+  servers.push(firstServer);
+  await new Promise<void>((resolve) =>
+    firstServer.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const firstAddress = firstServer.address();
+  assert.ok(firstAddress && typeof firstAddress !== "string");
+  const firstOrigin = `http://127.0.0.1:${firstAddress.port}`;
+  const startResponse = await fetch(`${firstOrigin}/api/psg-upload/start`, {
+    method: "POST",
+    headers: { Origin: firstOrigin, "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: "night.zip", size: 22 }),
+  });
+  assert.equal(startResponse.status, 201);
+  const { uploadId } = (await startResponse.json()) as { uploadId: string };
+  await firstServer.closeAllConnections();
+  await new Promise<void>((resolve) => firstServer.close(() => resolve()));
+  await mkdir(dataRoot, { recursive: true });
+  const finalizationTemp = join(
+    dataRoot,
+    ".psg-upload-00000000-0000-0000-0000-000000000000.zip.part",
+  );
+  await writeFile(finalizationTemp, "partial archive");
+
+  const restartedServer = await createStaticServer(staticRoot, dataRoot, {
+    enableArchiveUploads: true,
+  });
+  servers.push(restartedServer);
+  await new Promise<void>((resolve) =>
+    restartedServer.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const restartedAddress = restartedServer.address();
+  assert.ok(restartedAddress && typeof restartedAddress !== "string");
+  const restartedOrigin = `http://127.0.0.1:${restartedAddress.port}`;
+  await assert.rejects(readFile(finalizationTemp), { code: "ENOENT" });
+  const staleChunk = await fetch(
+    `${restartedOrigin}/api/psg-upload/chunk?uploadId=${uploadId}&index=0`,
+    {
+      method: "POST",
+      headers: {
+        Origin: restartedOrigin,
+        "Content-Type": "application/octet-stream",
+      },
+      body: Buffer.alloc(22),
+    },
+  );
+  assert.equal(staleChunk.status, 404);
+});
+
+test("a second tab cannot silently abort an active archive upload", async () => {
+  const root = await mkdtemp(join(tmpdir(), "psg-upload-concurrent-test-"));
+  roots.push(root);
+  const staticRoot = join(root, "static");
+  const dataRoot = join(root, "training-data");
+  await mkdir(staticRoot);
+  const server = await createStaticServer(staticRoot, dataRoot, {
+    enableArchiveUploads: true,
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const start = () =>
+    fetch(`${origin}/api/psg-upload/start`, {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: "night.zip", size: 22 }),
+    });
+  const [firstStart, concurrentStart] = await Promise.all([start(), start()]);
+  const starts = [firstStart, concurrentStart];
+  assert.deepEqual(
+    starts.map((response) => response.status).sort(),
+    [201, 409],
+  );
+  const activeStart = starts.find((response) => response.status === 201)!;
+  const { uploadId } = (await activeStart.json()) as { uploadId: string };
+
+  const secondStart = await start();
+  assert.equal(secondStart.status, 409);
+  assert.match((await secondStart.json()).error, /already in progress/);
+
+  const zip = Buffer.concat([
+    Buffer.from("504b0304", "hex"),
+    Buffer.alloc(14),
+    Buffer.from("504b0506", "hex"),
+  ]);
+  const chunkResponse = await fetch(
+    `${origin}/api/psg-upload/chunk?uploadId=${uploadId}&index=0`,
+    {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/octet-stream" },
+      body: zip,
+    },
+  );
+  assert.equal(chunkResponse.status, 200);
+  const finishResponse = await fetch(
+    `${origin}/api/psg-upload/finish?uploadId=${uploadId}`,
+    {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: "{}",
+    },
+  );
+  assert.equal(finishResponse.status, 200);
+  assert.deepEqual(await readFile(join(dataRoot, "psg-prepared.zip")), zip);
 });
 
 test("PSG upload API accepts a same-origin ZIP and saves it only in the data directory", async () => {

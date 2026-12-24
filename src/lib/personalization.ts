@@ -370,6 +370,72 @@ export async function savePersonalExample(
   }
 }
 
+export async function deletePersonalExamplesForRecording(
+  recordingId: string,
+): Promise<number> {
+  if (!recordingId) throw new Error("Не указана удаляемая запись.");
+  const db = await openPersonalDb();
+  try {
+    return await new Promise<number>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      const store = tx.objectStore(STORE);
+      let removed = 0;
+      let failure: Error | undefined;
+      const request = store.getAll();
+      request.onsuccess = () => {
+        try {
+          const entries = request.result as Array<
+            PersonalExample | { id: string; layer: PersonalLayer }
+          >;
+          const examples = entries.filter(
+            (entry): entry is PersonalExample =>
+              entry.id !== "__personal_layer__" &&
+              typeof (entry as PersonalExample).recordingId === "string" &&
+              isValidPersonalEmbedding((entry as PersonalExample).embedding),
+          );
+          const removedIds = entries
+            .filter(
+              (entry) =>
+                entry.id !== "__personal_layer__" &&
+                (entry as PersonalExample).recordingId === recordingId,
+            )
+            .map(({ id }) => id);
+          removed = removedIds.length;
+          for (const id of removedIds) store.delete(id);
+          if (!removed) return;
+          const remaining = examples.filter(
+            (example) => example.recordingId !== recordingId,
+          );
+          const layer = trainPersonalLayer(remaining);
+          if (layer) store.put({ id: "__personal_layer__", layer });
+          else store.delete("__personal_layer__");
+        } catch (error) {
+          failure =
+            error instanceof Error
+              ? error
+              : new Error("Не удалось пересчитать персональную оценку.");
+          try {
+            tx.abort();
+          } catch {
+            // The transaction may already have aborted because of a request error.
+          }
+        }
+      };
+      request.onerror = () => {
+        failure = request.error ?? new Error("Не удалось проверить примеры.");
+        tx.abort();
+      };
+      tx.oncomplete = () => resolve(removed);
+      tx.onerror = () =>
+        reject(failure ?? tx.error ?? new Error("Не удалось удалить примеры."));
+      tx.onabort = () =>
+        reject(failure ?? tx.error ?? new Error("Удаление примеров прервано."));
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export async function getPersonalLayer(): Promise<PersonalLayer | null> {
   const db = await openPersonalDb();
   try {
@@ -388,6 +454,109 @@ export async function getPersonalLayer(): Promise<PersonalLayer | null> {
           request.error ?? new Error("Не удалось прочитать персональный слой."),
         );
     });
+  } finally {
+    db.close();
+  }
+}
+
+export async function getPersonalBackupData() {
+  return {
+    examples: await getPersonalExamples(),
+    layer: await getPersonalLayer(),
+  };
+}
+
+export async function mergePersonalBackupData(bundle: {
+  examples?: unknown[];
+  layer?: unknown;
+}) {
+  const db = await openPersonalDb();
+  try {
+    return await new Promise<{ added: number; conflicts: number }>(
+      (resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        const store = tx.objectStore(STORE);
+        const request = store.getAll();
+        let result: { added: number; conflicts: number } | undefined;
+        request.onsuccess = () => {
+          try {
+            const current = (
+              request.result as Array<
+                PersonalExample | { id: string; layer: PersonalLayer }
+              >
+            ).filter(
+              (item): item is PersonalExample =>
+                item.id !== "__personal_layer__" &&
+                isValidPersonalEmbedding((item as PersonalExample).embedding),
+            );
+            const existing = new Map(current.map((item) => [item.id, item]));
+            let added = 0;
+            let conflicts = 0;
+            for (const raw of bundle.examples ?? []) {
+              if (!raw || typeof raw !== "object") {
+                conflicts++;
+                continue;
+              }
+              const item = raw as PersonalExample;
+              if (
+                !isValidPersonalEmbedding(item.embedding) ||
+                (item.label !== "sounds_like_snore" &&
+                  item.label !== "other_sound") ||
+                !Number.isFinite(item.createdAt) ||
+                !Number.isFinite(item.score) ||
+                item.score < PERSONAL_MIN_SCORE ||
+                item.score > PERSONAL_MAX_SCORE ||
+                typeof item.id !== "string" ||
+                typeof item.recordingId !== "string"
+              ) {
+                conflicts++;
+                continue;
+              }
+              if (existing.has(item.id)) {
+                conflicts++;
+                continue;
+              }
+              existing.set(item.id, {
+                ...item,
+                embedding: [...item.embedding],
+              });
+              added++;
+            }
+            const merged = [...existing.values()]
+              .sort((a, b) => a.createdAt - b.createdAt)
+              .slice(-PERSONAL_MAX_EXAMPLES);
+            for (const item of merged) store.put(item);
+            const layer = trainPersonalLayer(merged);
+            if (layer) store.put({ id: "__personal_layer__", layer });
+            else if (!current.length && isValidPersonalLayer(bundle.layer))
+              store.put({ id: "__personal_layer__", layer: bundle.layer });
+            result = { added, conflicts };
+          } catch (error) {
+            try {
+              tx.abort();
+            } catch {}
+            reject(error);
+          }
+        };
+        request.onerror = () => {
+          tx.abort();
+          reject(
+            request.error ??
+              new Error("Не удалось прочитать локальные примеры."),
+          );
+        };
+        tx.oncomplete = () =>
+          result
+            ? resolve(result)
+            : reject(new Error("Импорт личных примеров не завершился."));
+        tx.onerror = () =>
+          reject(
+            tx.error ?? new Error("Не удалось импортировать личные примеры."),
+          );
+        tx.onabort = () =>
+          reject(tx.error ?? new Error("Импорт личных примеров прерван."));
+      },
+    );
   } finally {
     db.close();
   }

@@ -6,6 +6,8 @@ import {
   calculateBmi,
   canUseAcousticWakeWindow,
   chooseQuietWakeDelay,
+  formatCandidateSoundSummary,
+  getCandidateSoundRateComparison,
   getCandidateSoundTrend,
   getReviewedSnoreTrend,
   getNightAudioMetrics,
@@ -625,4 +627,102 @@ test("compares only fully user-reviewed candidate markers across equal periods",
   assert.equal(trend.currentConfirmedMarkersPerRecordedHour, 2);
   assert.equal(trend.previousConfirmedMarkersPerRecordedHour, 1);
   assert.equal(trend.nightsWithBreathingConcern, 0);
+});
+
+test("candidate trend summary distinguishes unavailable analysis from a completed zero-marker result", () => {
+  assert.deepEqual(
+    formatCandidateSoundSummary({
+      analyzedNights: 0,
+      partialNights: 0,
+      eventCount: 0,
+      estimatedEventMinutes: 0,
+      timingBuckets: Array(9).fill(0),
+      nights: [],
+    }),
+    { markerCount: "—", markedDuration: "—" },
+  );
+  assert.deepEqual(
+    formatCandidateSoundSummary({
+      analyzedNights: 1,
+      partialNights: 0,
+      eventCount: 0,
+      estimatedEventMinutes: 0,
+      timingBuckets: Array(9).fill(0),
+      nights: [],
+    }),
+    { markerCount: "0", markedDuration: "0,0 с" },
+  );
+  assert.deepEqual(
+    formatCandidateSoundSummary({
+      analyzedNights: 1,
+      partialNights: 0,
+      eventCount: 2,
+      estimatedEventMinutes: 1.5,
+      timingBuckets: Array(9).fill(0),
+      nights: [],
+    }),
+    { markerCount: "2", markedDuration: "1,5 мин" },
+  );
+});
+
+test("candidate marker comparison refuses a directional claim until both periods contain two high-coverage ready nights", () => {
+  const make = (
+    id: string,
+    duration: number,
+    markers: number,
+    coverage: number,
+    status: Recording["status"] = "ready",
+  ): Recording => ({
+    ...baseRecording,
+    id,
+    duration,
+    status,
+    snoreAnalysisCoverage: coverage,
+    snoreEventCount: markers,
+    snoreEvents: [],
+  });
+  const none = getCandidateSoundRateComparison([], []);
+  assert.equal(none.change, "insufficient");
+  assert.equal(none.currentMarkersPerHour, null);
+  const onePerPeriod = getCandidateSoundRateComparison(
+    [make("current-one", 10_800, 9, 1)],
+    [make("previous-one", 10_800, 3, 1)],
+  );
+  assert.equal(onePerPeriod.change, "insufficient");
+  assert.equal(onePerPeriod.currentNights, 1);
+  assert.equal(onePerPeriod.previousNights, 1);
+});
+
+test("candidate marker rate comparison normalizes different recording exposure and excludes partial and interrupted nights", () => {
+  const make = (
+    id: string,
+    duration: number,
+    markers: number,
+    coverage = 1,
+    status: Recording["status"] = "ready",
+  ): Recording => ({
+    ...baseRecording,
+    id,
+    duration,
+    status,
+    snoreAnalysisCoverage: coverage,
+    snoreEventCount: markers,
+    snoreEvents: [],
+  });
+  const current = [
+    make("current-a", 10_800, 6),
+    make("current-b", 10_800, 6),
+    make("current-partial", 86_400, 100, 0.7),
+    make("current-interrupted", 86_400, 100, 1, "interrupted"),
+  ];
+  const previous = [
+    make("previous-a", 36_000, 10),
+    make("previous-b", 36_000, 10),
+  ];
+  const comparison = getCandidateSoundRateComparison(current, previous);
+  assert.equal(comparison.currentNights, 2);
+  assert.equal(comparison.previousNights, 2);
+  assert.equal(comparison.currentMarkersPerHour, 2);
+  assert.equal(comparison.previousMarkersPerHour, 1);
+  assert.equal(comparison.change, "higher");
 });

@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import React from "react";
+import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
+
+const testRequire = createRequire(import.meta.url);
+testRequire.extensions[".css"] = () => undefined;
 import { IDBKeyRange, indexedDB } from "fake-indexeddb";
 
 const dom = new JSDOM(
   '<!doctype html><html lang="ru"><head></head><body></body></html>',
   { pretendToBeVisual: true, url: "https://desktop.test/" },
 );
+Object.defineProperty(dom.window, "__TAURI_EVENT_PLUGIN_INTERNALS__", {
+  configurable: true,
+  value: { unregisterListener: () => undefined },
+});
 Object.assign(globalThis, {
   window: dom.window,
   document: dom.window.document,
@@ -147,7 +155,11 @@ test("Mac recording does not confuse browser storage persistence with FileVault"
   });
   Object.defineProperty(dom.window, "__TAURI_INTERNALS__", {
     configurable: true,
-    value: { invoke: async () => null },
+    value: {
+      transformCallback: () => 1,
+      invoke: async (command: string) =>
+        command === "plugin:event|listen" ? 1 : null,
+    },
   });
   const user = userEvent.setup();
   const view = render(React.createElement(Home));
@@ -197,10 +209,10 @@ test("Mac security help opens FileVault and audio export uses native save-dialog
   const night = {
     id: "desktop-export-night",
     startedAt: Date.now() - 86_400_000,
-    duration: 60,
-    size: 16,
+    duration: 10,
+    size: 0,
     mimeType: "audio/webm",
-    status: "ready" as const,
+    status: "recording" as const,
     samples: [],
     snoreEvents: [],
   };
@@ -209,7 +221,9 @@ test("Mac security help opens FileVault and audio export uses native save-dialog
     night.id,
     0,
     new Blob(["local-audio"], { type: "audio/webm" }),
+    10,
   );
+  await store.finishRecording({ ...night, status: "ready" });
 
   const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
   let cancelNextExport = false;
@@ -218,7 +232,9 @@ test("Mac security help opens FileVault and audio export uses native save-dialog
   Object.defineProperty(dom.window, "__TAURI_INTERNALS__", {
     configurable: true,
     value: {
+      transformCallback: () => 1,
       invoke: async (command: string, args: Record<string, unknown> = {}) => {
+        if (command === "plugin:event|listen") return 1;
         calls.push({ command, args });
         if (command === "begin_export_file") {
           if (cancelNextExport) {
@@ -284,6 +300,7 @@ test("Mac security help opens FileVault and audio export uses native save-dialog
       ...night,
       id: "added-after-ui-refresh",
       startedAt: Date.now(),
+      status: "ready" as const,
     };
     await store.createRecording(addedAfterRefresh);
     await store.saveJournal({
@@ -325,6 +342,7 @@ test("Mac security help opens FileVault and audio export uses native save-dialog
     await screen.findByRole("dialog");
     const audioExportStart = calls.length;
     await user.click(screen.getByRole("button", { name: "Скачать аудио" }));
+    await screen.findByText("Аудиофайл сохранён в выбранную папку.");
     await waitFor(() =>
       assert.ok(
         calls
@@ -344,7 +362,6 @@ test("Mac security help opens FileVault and audio export uses native save-dialog
       ),
       /\.webm$/,
     );
-    assert.ok(screen.getByText("Аудиофайл сохранён в выбранную папку."));
   } finally {
     view.unmount();
     await clearDatabase(store);
@@ -364,10 +381,10 @@ test("Windows desktop exports use a browser download instead of Mac-only IPC", a
   const night = {
     id: "windows-export-night",
     startedAt: Date.now() - 86_400_000,
-    duration: 60,
-    size: 16,
+    duration: 10,
+    size: 0,
     mimeType: "audio/webm",
-    status: "ready" as const,
+    status: "recording" as const,
     samples: [],
     snoreEvents: [],
   };
@@ -376,7 +393,9 @@ test("Windows desktop exports use a browser download instead of Mac-only IPC", a
     night.id,
     0,
     new Blob(["local-audio"], { type: "audio/webm" }),
+    10,
   );
+  await store.finishRecording({ ...night, status: "ready" });
 
   const calls: string[] = [];
   Object.defineProperty(dom.window.navigator, "platform", {
@@ -386,7 +405,9 @@ test("Windows desktop exports use a browser download instead of Mac-only IPC", a
   Object.defineProperty(dom.window, "__TAURI_INTERNALS__", {
     configurable: true,
     value: {
+      transformCallback: () => 1,
       invoke: async (command: string) => {
+        if (command === "plugin:event|listen") return 1;
         calls.push(command);
         return null;
       },
@@ -407,7 +428,11 @@ test("Windows desktop exports use a browser download instead of Mac-only IPC", a
     await screen.findByText(
       "Скачивание аудиофайла начато; папку сохранения определяет браузер.",
     );
-    assert.deepEqual(calls, []);
+    assert.equal(
+      calls.some((command) => /export_file/.test(command)),
+      false,
+      "Windows must use the browser download path rather than Mac save-dialog IPC",
+    );
   } finally {
     view.unmount();
     await clearDatabase(store);
@@ -420,3 +445,5 @@ test("Windows desktop exports use a browser download instead of Mac-only IPC", a
     Reflect.deleteProperty(globalThis, "isTauri");
   }
 });
+
+after(() => dom.window.close());

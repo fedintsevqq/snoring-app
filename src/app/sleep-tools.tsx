@@ -977,7 +977,7 @@ export function AlarmPanel({
           <X size={19} />
         </button>
         <fieldset
-          className="alarm-panel-fieldset"
+          className={`alarm-panel-fieldset ${ringing ? "is-ringing" : ""}`}
           aria-label="Настройки будильника"
           aria-busy={saving}
           disabled={saving}
@@ -987,537 +987,575 @@ export function AlarmPanel({
               <Bell size={18} />
             </div>
             <div>
-              <h2 id="alarm-title">Будильник</h2>
+              <h2 id="alarm-title">
+                {ringing ? "Пора просыпаться" : "Будильник"}
+              </h2>
               <p>
-                Локальный будильник с настраиваемым звуком и мягким нарастанием
-                громкости.
+                {ringing
+                  ? "Будильник звонит. Остановите сигнал кнопкой ниже."
+                  : "Локальный будильник с настраиваемым звуком и мягким нарастанием громкости."}
               </p>
             </div>
           </div>
-          <section
-            className="alarm-installed-list"
-            aria-labelledby="installed-alarms-title"
-          >
-            <div className="alarm-installed-heading">
-              <h3 id="installed-alarms-title">Сохранённые будильники</h3>
-              <span>{installedSchedules.length}</span>
-            </div>
-            <ul>
-              {installedSchedules.map((schedule) => (
-                <li
-                  key={schedule.id}
-                  className={!schedule.enabled ? "is-disabled" : ""}
+          {ringing && (
+            <div className="alarm-ringing-banner">
+              {scheduleMessage && (
+                <p
+                  className="alarm-ringing-detail"
+                  role="status"
+                  aria-live="polite"
                 >
-                  <span className="alarm-installed-time">{schedule.time}</span>
-                  <span className="alarm-installed-description">
-                    <b>{schedule.label}</b>
-                    <small>
-                      {(schedule.repeatDays ?? [])
-                        .map(
-                          (day) =>
-                            weekDays.find((item) => item.value === day)?.label,
-                        )
-                        .filter(Boolean)
-                        .join(" · ") || "Повтор не задан"}
-                    </small>
-                  </span>
-                  <span className="alarm-installed-state">
-                    {schedule.enabled ? "Включён" : "Выключен"}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
-          <label className="alarm-enabled">
-            <input
-              type="checkbox"
-              checked={draft.enabled}
-              onChange={(event) => {
-                const enabled = event.target.checked;
-                setDraft((current) => ({ ...current, enabled }));
-              }}
-            />
-            Включить будильник{" "}
-            {macNativeServices ? "на этом Mac" : "на этом устройстве"}
-          </label>
-          <div className="alarm-time-grid">
-            <div>
-              <span className="alarm-field-title">Время подъёма</span>
-              <ClockPicker
-                value={draft.time}
-                onChange={(time) =>
-                  setDraft((current) => ({ ...current, time }))
-                }
-              />
+                  {scheduleMessage}
+                </p>
+              )}
+              <p
+                className="alarm-ringing-status"
+                role="alert"
+                aria-live="assertive"
+              >
+                Будильник звонит
+              </p>
+              <div className="alarm-actions alarm-ringing-actions">
+                <button
+                  type="button"
+                  className="button-primary alarm-stop-button"
+                  onClick={stopAlarm}
+                >
+                  <Pause size={17} /> Остановить будильник
+                </button>
+                <button className="outline-button" onClick={snooze}>
+                  <Moon size={14} /> Ещё 5 минут
+                </button>
+              </div>
             </div>
-            <label className="settings-control">
-              Время отхода ко сну
-              <input
-                aria-label="Время отхода ко сну"
-                type="time"
-                value={draft.bedtime}
-                onChange={(event) => {
-                  const bedtime = event.target.value;
-                  setDraft((current) => ({ ...current, bedtime }));
-                }}
-              />
-              <small className="alarm-field-hint">
-                Для планирования режима; приложение не будет диагностировать
-                фазы сна.
-              </small>
-            </label>
-          </div>
-          <div className="alarm-repeat">
-            <span className="alarm-field-title">Повторять</span>
-            <div
-              className="alarm-day-picker"
-              role="group"
-              aria-label="Дни повтора будильника"
+          )}
+          <div inert={ringing} aria-hidden={ringing}>
+            <section
+              className="alarm-installed-list"
+              aria-labelledby="installed-alarms-title"
             >
-              {weekDays.map(({ label, value }) => {
-                const active = (draft.repeatDays ?? []).includes(value);
-                return (
-                  <button
-                    type="button"
-                    key={value}
-                    className={active ? "selected" : ""}
-                    aria-pressed={active}
-                    onClick={() => {
-                      setDraft((current) => {
-                        if (
-                          active &&
-                          current.repeatDays.length === 1 &&
-                          current.repeatDays.includes(value)
-                        )
-                          return current;
-                        const repeatDays = current.repeatDays.includes(value)
-                          ? current.repeatDays.filter((day) => day !== value)
-                          : [...current.repeatDays, value].sort(
-                              (a, b) => a - b,
-                            );
-                        return { ...current, repeatDays };
-                      });
-                    }}
+              <div className="alarm-installed-heading">
+                <h3 id="installed-alarms-title">Сохранённые будильники</h3>
+                <span>{installedSchedules.length}</span>
+              </div>
+              <p className="alarm-installed-help">
+                Это сводка сохранённых расписаний. Основной будильник изменяется
+                ниже, дополнительные — в разделе «Другие расписания».
+              </p>
+              <ul aria-label="Расписание будильников">
+                {installedSchedules.map((schedule) => (
+                  <li
+                    key={schedule.id}
+                    className={!schedule.enabled ? "is-disabled" : ""}
                   >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-            <small className="alarm-field-hint">
-              Выберите дни повтора; должен оставаться выбран хотя бы один день.
-            </small>
-          </div>
-          <section
-            className="alarm-extra-schedules"
-            aria-labelledby="extra-alarm-title"
-          >
-            <div className="alarm-extra-heading">
+                    <span className="alarm-installed-time">
+                      {schedule.time}
+                    </span>
+                    <span className="alarm-installed-description">
+                      <b>{schedule.label}</b>
+                      <small>
+                        {(schedule.repeatDays ?? [])
+                          .map(
+                            (day) =>
+                              weekDays.find((item) => item.value === day)
+                                ?.label,
+                          )
+                          .filter(Boolean)
+                          .join(" · ") || "Повтор не задан"}
+                      </small>
+                    </span>
+                    <span className="alarm-installed-state">
+                      {schedule.enabled ? "Включён" : "Выключен"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <label className="alarm-enabled">
+              <input
+                type="checkbox"
+                checked={draft.enabled}
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  setDraft((current) => ({ ...current, enabled }));
+                }}
+              />
+              Включить будильник{" "}
+              {macNativeServices ? "на этом Mac" : "на этом устройстве"}
+            </label>
+            <div className="alarm-time-grid">
               <div>
-                <span id="extra-alarm-title" className="alarm-field-title">
-                  Другие расписания
-                </span>
+                <span className="alarm-field-title">Время подъёма</span>
+                <ClockPicker
+                  value={draft.time}
+                  onChange={(time) =>
+                    setDraft((current) => ({ ...current, time }))
+                  }
+                />
+              </div>
+              <label className="settings-control">
+                Время отхода ко сну
+                <input
+                  aria-label="Время отхода ко сну"
+                  type="time"
+                  value={draft.bedtime}
+                  onChange={(event) => {
+                    const bedtime = event.target.value;
+                    setDraft((current) => ({ ...current, bedtime }));
+                  }}
+                />
                 <small className="alarm-field-hint">
-                  Добавьте отдельный подъём с собственными днями недели.
+                  Для планирования режима; приложение не будет диагностировать
+                  фазы сна.
                 </small>
-              </div>
-              <button
-                type="button"
-                className="outline-button"
-                onClick={addExtraSchedule}
-              >
-                <Plus size={14} /> Добавить
-              </button>
+              </label>
             </div>
-            {(draft.extraSchedules ?? []).map((schedule) => (
-              <div className="alarm-extra-card" key={schedule.id}>
-                <div className="alarm-extra-card-top">
-                  <label className="alarm-extra-toggle">
-                    <input
-                      type="checkbox"
-                      checked={schedule.enabled}
-                      onChange={(event) =>
-                        updateExtraSchedule(schedule.id, {
-                          enabled: event.target.checked,
-                        })
-                      }
-                    />
-                    <span>Активен</span>
-                  </label>
-                  <input
-                    aria-label={`Название ${schedule.label}`}
-                    className="alarm-extra-name"
-                    value={schedule.label}
-                    maxLength={32}
-                    onChange={(event) =>
-                      updateExtraSchedule(schedule.id, {
-                        label: event.target.value || "Будильник",
-                      })
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="alarm-remove"
-                    aria-label={`Удалить ${schedule.label}`}
-                    onClick={() =>
-                      setDraft((current) => ({
-                        ...current,
-                        extraSchedules: (current.extraSchedules ?? []).filter(
-                          (item) => item.id !== schedule.id,
-                        ),
-                      }))
-                    }
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
-                <div className="alarm-extra-times">
-                  <label className="settings-control">
-                    Время подъёма
-                    <input
-                      aria-label={`Время подъёма ${schedule.label}`}
-                      type="time"
-                      value={schedule.time}
-                      onChange={(event) =>
-                        updateExtraSchedule(schedule.id, {
-                          time: event.target.value,
-                        })
-                      }
-                    />
-                  </label>
-                  <label className="settings-control">
-                    Время отбоя
-                    <input
-                      aria-label={`Время отбоя ${schedule.label}`}
-                      type="time"
-                      value={schedule.bedtime}
-                      onChange={(event) =>
-                        updateExtraSchedule(schedule.id, {
-                          bedtime: event.target.value,
-                        })
-                      }
-                    />
-                  </label>
-                </div>
-                <div
-                  className="alarm-day-picker"
-                  role="group"
-                  aria-label={`Дни повтора ${schedule.label}`}
-                >
-                  {weekDays.map(({ label, value }) => {
-                    const active = schedule.repeatDays.includes(value);
-                    return (
-                      <button
-                        type="button"
-                        key={value}
-                        className={active ? "selected" : ""}
-                        aria-pressed={active}
-                        onClick={() => {
-                          if (active && schedule.repeatDays.length === 1)
-                            return;
-                          updateExtraSchedule(schedule.id, {
-                            repeatDays: active
-                              ? schedule.repeatDays.filter(
-                                  (day) => day !== value,
-                                )
-                              : [...schedule.repeatDays, value].sort(
-                                  (a, b) => a - b,
-                                ),
-                          });
-                        }}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </section>
-          <div className="profile-grid alarm-options-grid">
-            <label className="settings-control">
-              Звук будильника
-              <select
-                aria-label="Звук будильника"
-                value={draft.sound}
-                onChange={(event) => {
-                  customAudioReadRef.current += 1;
-                  setCustomAudioReading(false);
-                  const sound = event.target.value as AlarmSound;
-                  setDraft((current) => ({ ...current, sound }));
-                }}
+            <div className="alarm-repeat">
+              <span className="alarm-field-title">Повторять</span>
+              <div
+                className="alarm-day-picker"
+                role="group"
+                aria-label="Дни повтора будильника"
               >
-                <option value="soft-chime">Мягкие колокольчики</option>
-                <option value="wood-bird">Лесные переливы</option>
-                <option value="warm-bell">Тёплый звон</option>
-                <option value="ocean">Прибой</option>
-                <option value="rain">Дождь и ветер</option>
-                <option value="piano">Утреннее пиано</option>
-                {draft.customAudioData && (
-                  <option value="custom">
-                    Моя аудиозапись — {draft.customAudioName || "файл"}
-                  </option>
-                )}
-              </select>
-            </label>
-            <label className="settings-control">
-              Плавное нарастание
-              <select
-                aria-label="Плавное нарастание громкости"
-                value={draft.fadeSeconds}
-                onChange={(event) => {
-                  const fadeSeconds = Number(event.target.value);
-                  setDraft((current) => ({ ...current, fadeSeconds }));
-                }}
-              >
-                <option value={5}>5 секунд</option>
-                <option value={15}>15 секунд</option>
-                <option value={30}>30 секунд</option>
-                <option value={60}>60 секунд</option>
-              </select>
-            </label>
-            <label className="settings-control">
-              Умное пробуждение до выбранного времени
-              <select
-                aria-label="Окно умного пробуждения"
-                value={draft.wakeWindowMinutes}
-                onChange={(event) => {
-                  const wakeWindowMinutes = Number(event.target.value);
-                  setDraft((current) => ({ ...current, wakeWindowMinutes }));
-                }}
-              >
-                <option value={0}>Выключено — в заданное время</option>
-                <option value={10}>В течение последних 10 минут</option>
-                <option value={20}>В течение последних 20 минут</option>
-                <option value={30}>В течение последних 30 минут</option>
-              </select>
-              <small className="alarm-field-hint">
-                Экспериментально: динамики подают тихий высокочастотный сигнал,
-                микрофон отслеживает отражения. Два всплеска движения за минуту
-                в выбранном окне могут запустить будильник. Если датчик не
-                удаётся откалибровать, используется резервный тихий интервал;
-                иначе без признаков активности — заданное время. Это не
-                распознавание фаз; если сигнал слышен или мешает, выключите
-                режим.
-              </small>
-            </label>
-          </div>
-          <label className="alarm-file-picker">
-            <span>Своя мелодия (MP3, M4A, WAV; до 15 МБ)</span>
-            <input
-              aria-label="Загрузить свой звук будильника"
-              type="file"
-              accept="audio/mpeg,audio/mp3,audio/mp4,audio/wav,audio/*"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (!file) return;
-                const requestId = ++customAudioReadRef.current;
-                setScheduleMessage("");
-                if (file.size > 15 * 1024 * 1024) {
-                  setCustomAudioReading(false);
-                  setScheduleMessage(
-                    "Файл больше 15 МБ. Выберите более короткую мелодию.",
+                {weekDays.map(({ label, value }) => {
+                  const active = (draft.repeatDays ?? []).includes(value);
+                  return (
+                    <button
+                      type="button"
+                      key={value}
+                      className={active ? "selected" : ""}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setDraft((current) => {
+                          if (
+                            active &&
+                            current.repeatDays.length === 1 &&
+                            current.repeatDays.includes(value)
+                          )
+                            return current;
+                          const repeatDays = current.repeatDays.includes(value)
+                            ? current.repeatDays.filter((day) => day !== value)
+                            : [...current.repeatDays, value].sort(
+                                (a, b) => a - b,
+                              );
+                          return { ...current, repeatDays };
+                        });
+                      }}
+                    >
+                      {label}
+                    </button>
                   );
-                  event.target.value = "";
-                  return;
-                }
-                setCustomAudioReading(true);
-                const reader = new FileReader();
-                reader.onload = () => {
-                  if (requestId !== customAudioReadRef.current) return;
-                  void (async () => {
-                    try {
-                      const dataUrl = String(reader.result ?? "");
-                      const separator = dataUrl.indexOf(",");
-                      if (separator < 0)
-                        throw new Error("Некорректный аудиофайл.");
-                      const binary = atob(dataUrl.slice(separator + 1));
-                      if (!binary.length) throw new Error("Аудиофайл пустой.");
-                      let probedDuration: number | null = null;
-                      try {
-                        probedDuration = await probeCustomAlarmDuration(file);
-                      } catch {
-                        // The Web Audio decoder below is the authoritative fallback.
-                      }
-                      if (
-                        probedDuration !== null &&
-                        Number.isFinite(probedDuration) &&
-                        probedDuration > 0
-                      )
-                        validateCustomAlarmDuration(probedDuration);
-                      const bytes = Uint8Array.from(binary, (char) =>
-                        char.charCodeAt(0),
-                      );
-                      const context =
-                        audioContextRef.current ?? new AudioContext();
-                      audioContextRef.current = context;
-                      const decoded = await context.decodeAudioData(
-                        bytes.buffer.slice(
-                          bytes.byteOffset,
-                          bytes.byteOffset + bytes.byteLength,
-                        ),
-                      );
-                      validateCustomAlarmDuration(decoded.duration);
-                      if (requestId !== customAudioReadRef.current) return;
-                      setDraft((current) => ({
-                        ...current,
-                        sound: "custom",
-                        customAudioData: dataUrl,
-                        customAudioName: file.name,
-                      }));
-                    } catch (error) {
-                      if (requestId === customAudioReadRef.current)
-                        setScheduleMessage(
-                          error instanceof Error &&
-                            error.message.includes("10 минут")
-                            ? error.message
-                            : "Не удалось декодировать аудио. Выберите файл MP3, M4A или WAV, поддерживаемый этим устройством.",
-                        );
-                    } finally {
-                      if (requestId === customAudioReadRef.current)
-                        setCustomAudioReading(false);
-                    }
-                  })();
-                };
-                reader.onerror = () => {
-                  if (requestId === customAudioReadRef.current) {
-                    setCustomAudioReading(false);
-                    setScheduleMessage("Не удалось прочитать аудиофайл.");
-                  }
-                };
-                reader.onabort = () => {
-                  if (requestId === customAudioReadRef.current) {
-                    setCustomAudioReading(false);
-                    setScheduleMessage("Чтение аудиофайла было отменено.");
-                  }
-                };
-                reader.readAsDataURL(file);
-                event.target.value = "";
-              }}
-            />
-            {customAudioReading ? (
-              <small role="status">Загружаем мелодию…</small>
-            ) : (
-              draft.customAudioName && (
-                <small>Выбрано: {draft.customAudioName}</small>
-              )
-            )}
-          </label>
-          <label className="alarm-volume">
-            <span>
-              <Volume2 size={15} /> Громкость: {Math.round(draft.volume * 100)}%
-            </span>
-            <input
-              type="range"
-              min="0.1"
-              max="1"
-              step="0.05"
-              value={draft.volume}
-              onChange={(event) =>
-                setDraft((current) => ({
-                  ...current,
-                  volume: Number(event.target.value),
-                }))
-              }
-            />
-          </label>
-          <label className="alarm-stop-recording">
-            <input
-              type="checkbox"
-              checked={draft.stopRecordingAtAlarm}
-              onChange={(event) =>
-                setDraft((current) => ({
-                  ...current,
-                  stopRecordingAtAlarm: event.target.checked,
-                }))
-              }
-            />
-            <span>
-              <b>Завершать запись, когда будильник сработает</b>
-              <small>
-                Отключите, если нужно оставить микрофон включённым после
-                подъёма.
+                })}
+              </div>
+              <small className="alarm-field-hint">
+                Выберите дни повтора; должен оставаться выбран хотя бы один
+                день.
               </small>
-            </span>
-          </label>
-          <p className="sleep-safety-note">
-            Датчик движения — экспериментальная оценка активности по отражённому
-            звуковому сигналу, а не определение лёгкой/глубокой стадии или REM.
-            Движение партнёра или питомца может повлиять на результат. Если
-            датчик не откалибруется, будет использован резервный акустический
-            интервал; если активности не обнаружится — фиксированное время.
-            Приложение должно оставаться открытым, а Mac — бодрствовать; после
-            закрытия приложения или выключения устройства будильник не
-            гарантирован.
-          </p>
-          {recordingActive &&
-            ((settings.enabled && settings.wakeWindowMinutes > 0) ||
-              settings.extraSchedules?.some(
-                (schedule) =>
-                  schedule.enabled && schedule.wakeWindowMinutes > 0,
-              )) && (
-              <p className="alarm-status" role="status" aria-live="polite">
-                {motionSensorStatus === "ready"
-                  ? "Датчик движения работает локально; ждём возможный момент пробуждения в заданном окне."
-                  : motionSensorStatus === "calibrating"
-                    ? "Проверяем сигнал движения. Для лучшего результата расположите Mac рядом с кроватью, направив к ней микрофон и динамики."
-                    : "Датчик движения недоступен; резервный режим или фиксированное время."}
-              </p>
+            </div>
+            <section
+              className="alarm-extra-schedules"
+              aria-labelledby="extra-alarm-title"
+            >
+              <div className="alarm-extra-heading">
+                <div>
+                  <span id="extra-alarm-title" className="alarm-field-title">
+                    Другие расписания
+                  </span>
+                  <small className="alarm-field-hint">
+                    Добавьте отдельный подъём с собственными днями недели.
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={addExtraSchedule}
+                >
+                  <Plus size={14} /> Добавить
+                </button>
+              </div>
+              {(draft.extraSchedules ?? []).map((schedule) => (
+                <div className="alarm-extra-card" key={schedule.id}>
+                  <div className="alarm-extra-card-top">
+                    <label className="alarm-extra-toggle">
+                      <input
+                        type="checkbox"
+                        checked={schedule.enabled}
+                        onChange={(event) =>
+                          updateExtraSchedule(schedule.id, {
+                            enabled: event.target.checked,
+                          })
+                        }
+                      />
+                      <span>Активен</span>
+                    </label>
+                    <input
+                      aria-label={`Название ${schedule.label}`}
+                      className="alarm-extra-name"
+                      value={schedule.label}
+                      maxLength={32}
+                      onChange={(event) =>
+                        updateExtraSchedule(schedule.id, {
+                          label: event.target.value || "Будильник",
+                        })
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="alarm-remove"
+                      aria-label={`Удалить ${schedule.label}`}
+                      onClick={() =>
+                        setDraft((current) => ({
+                          ...current,
+                          extraSchedules: (current.extraSchedules ?? []).filter(
+                            (item) => item.id !== schedule.id,
+                          ),
+                        }))
+                      }
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <div className="alarm-extra-times">
+                    <label className="settings-control">
+                      Время подъёма
+                      <input
+                        aria-label={`Время подъёма ${schedule.label}`}
+                        type="time"
+                        value={schedule.time}
+                        onChange={(event) =>
+                          updateExtraSchedule(schedule.id, {
+                            time: event.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="settings-control">
+                      Время отбоя
+                      <input
+                        aria-label={`Время отбоя ${schedule.label}`}
+                        type="time"
+                        value={schedule.bedtime}
+                        onChange={(event) =>
+                          updateExtraSchedule(schedule.id, {
+                            bedtime: event.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div
+                    className="alarm-day-picker"
+                    role="group"
+                    aria-label={`Дни повтора ${schedule.label}`}
+                  >
+                    {weekDays.map(({ label, value }) => {
+                      const active = schedule.repeatDays.includes(value);
+                      return (
+                        <button
+                          type="button"
+                          key={value}
+                          className={active ? "selected" : ""}
+                          aria-pressed={active}
+                          onClick={() => {
+                            if (active && schedule.repeatDays.length === 1)
+                              return;
+                            updateExtraSchedule(schedule.id, {
+                              repeatDays: active
+                                ? schedule.repeatDays.filter(
+                                    (day) => day !== value,
+                                  )
+                                : [...schedule.repeatDays, value].sort(
+                                    (a, b) => a - b,
+                                  ),
+                            });
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </section>
+            <div className="profile-grid alarm-options-grid">
+              <label className="settings-control">
+                Звук будильника
+                <select
+                  aria-label="Звук будильника"
+                  value={draft.sound}
+                  onChange={(event) => {
+                    customAudioReadRef.current += 1;
+                    setCustomAudioReading(false);
+                    const sound = event.target.value as AlarmSound;
+                    setDraft((current) => ({ ...current, sound }));
+                  }}
+                >
+                  <option value="soft-chime">Мягкие колокольчики</option>
+                  <option value="wood-bird">Лесные переливы</option>
+                  <option value="warm-bell">Тёплый звон</option>
+                  <option value="ocean">Прибой</option>
+                  <option value="rain">Дождь и ветер</option>
+                  <option value="piano">Утреннее пиано</option>
+                  {draft.customAudioData && (
+                    <option value="custom">
+                      Моя аудиозапись — {draft.customAudioName || "файл"}
+                    </option>
+                  )}
+                </select>
+              </label>
+              <label className="settings-control">
+                Плавное нарастание
+                <select
+                  aria-label="Плавное нарастание громкости"
+                  value={draft.fadeSeconds}
+                  onChange={(event) => {
+                    const fadeSeconds = Number(event.target.value);
+                    setDraft((current) => ({ ...current, fadeSeconds }));
+                  }}
+                >
+                  <option value={5}>5 секунд</option>
+                  <option value={15}>15 секунд</option>
+                  <option value={30}>30 секунд</option>
+                  <option value={60}>60 секунд</option>
+                </select>
+              </label>
+              <label className="settings-control">
+                Умное пробуждение до выбранного времени
+                <select
+                  aria-label="Окно умного пробуждения"
+                  value={draft.wakeWindowMinutes}
+                  onChange={(event) => {
+                    const wakeWindowMinutes = Number(event.target.value);
+                    setDraft((current) => ({ ...current, wakeWindowMinutes }));
+                  }}
+                >
+                  <option value={0}>Выключено — в заданное время</option>
+                  <option value={10}>В течение последних 10 минут</option>
+                  <option value={20}>В течение последних 20 минут</option>
+                  <option value={30}>В течение последних 30 минут</option>
+                </select>
+                <small className="alarm-field-hint">
+                  Экспериментально: динамики подают тихий высокочастотный
+                  сигнал, микрофон отслеживает отражения. Два всплеска движения
+                  за минуту в выбранном окне могут запустить будильник. Если
+                  датчик не удаётся откалибровать, используется резервный тихий
+                  интервал; иначе без признаков активности — заданное время. Это
+                  не распознавание фаз; если сигнал слышен или мешает, выключите
+                  режим.
+                </small>
+              </label>
+            </div>
+            <label className="alarm-file-picker">
+              <span>Своя мелодия (MP3, M4A, WAV; до 15 МБ)</span>
+              <input
+                aria-label="Загрузить свой звук будильника"
+                type="file"
+                accept="audio/mpeg,audio/mp3,audio/mp4,audio/wav,audio/*"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (!file) return;
+                  const requestId = ++customAudioReadRef.current;
+                  setScheduleMessage("");
+                  if (file.size > 15 * 1024 * 1024) {
+                    setCustomAudioReading(false);
+                    setScheduleMessage(
+                      "Файл больше 15 МБ. Выберите более короткую мелодию.",
+                    );
+                    event.target.value = "";
+                    return;
+                  }
+                  setCustomAudioReading(true);
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (requestId !== customAudioReadRef.current) return;
+                    void (async () => {
+                      try {
+                        const dataUrl = String(reader.result ?? "");
+                        const separator = dataUrl.indexOf(",");
+                        if (separator < 0)
+                          throw new Error("Некорректный аудиофайл.");
+                        const binary = atob(dataUrl.slice(separator + 1));
+                        if (!binary.length)
+                          throw new Error("Аудиофайл пустой.");
+                        let probedDuration: number | null = null;
+                        try {
+                          probedDuration = await probeCustomAlarmDuration(file);
+                        } catch {
+                          // The Web Audio decoder below is the authoritative fallback.
+                        }
+                        if (
+                          probedDuration !== null &&
+                          Number.isFinite(probedDuration) &&
+                          probedDuration > 0
+                        )
+                          validateCustomAlarmDuration(probedDuration);
+                        const bytes = Uint8Array.from(binary, (char) =>
+                          char.charCodeAt(0),
+                        );
+                        const context =
+                          audioContextRef.current ?? new AudioContext();
+                        audioContextRef.current = context;
+                        const decoded = await context.decodeAudioData(
+                          bytes.buffer.slice(
+                            bytes.byteOffset,
+                            bytes.byteOffset + bytes.byteLength,
+                          ),
+                        );
+                        validateCustomAlarmDuration(decoded.duration);
+                        if (requestId !== customAudioReadRef.current) return;
+                        setDraft((current) => ({
+                          ...current,
+                          sound: "custom",
+                          customAudioData: dataUrl,
+                          customAudioName: file.name,
+                        }));
+                      } catch (error) {
+                        if (requestId === customAudioReadRef.current)
+                          setScheduleMessage(
+                            error instanceof Error &&
+                              error.message.includes("10 минут")
+                              ? error.message
+                              : "Не удалось декодировать аудио. Выберите файл MP3, M4A или WAV, поддерживаемый этим устройством.",
+                          );
+                      } finally {
+                        if (requestId === customAudioReadRef.current)
+                          setCustomAudioReading(false);
+                      }
+                    })();
+                  };
+                  reader.onerror = () => {
+                    if (requestId === customAudioReadRef.current) {
+                      setCustomAudioReading(false);
+                      setScheduleMessage("Не удалось прочитать аудиофайл.");
+                    }
+                  };
+                  reader.onabort = () => {
+                    if (requestId === customAudioReadRef.current) {
+                      setCustomAudioReading(false);
+                      setScheduleMessage("Чтение аудиофайла было отменено.");
+                    }
+                  };
+                  reader.readAsDataURL(file);
+                  event.target.value = "";
+                }}
+              />
+              {customAudioReading ? (
+                <small role="status">Загружаем мелодию…</small>
+              ) : (
+                draft.customAudioName && (
+                  <small>Выбрано: {draft.customAudioName}</small>
+                )
+              )}
+            </label>
+            <label className="alarm-volume">
+              <span>
+                <Volume2 size={15} /> Громкость:{" "}
+                {Math.round(draft.volume * 100)}%
+              </span>
+              <input
+                type="range"
+                min="0.1"
+                max="1"
+                step="0.05"
+                value={draft.volume}
+                onChange={(event) =>
+                  setDraft((current) => ({
+                    ...current,
+                    volume: Number(event.target.value),
+                  }))
+                }
+              />
+            </label>
+            <label className="alarm-stop-recording">
+              <input
+                type="checkbox"
+                checked={draft.stopRecordingAtAlarm}
+                onChange={(event) =>
+                  setDraft((current) => ({
+                    ...current,
+                    stopRecordingAtAlarm: event.target.checked,
+                  }))
+                }
+              />
+              <span>
+                <b>Завершать запись, когда будильник сработает</b>
+                <small>
+                  Отключите, если нужно оставить микрофон включённым после
+                  подъёма.
+                </small>
+              </span>
+            </label>
+            <p className="sleep-safety-note">
+              Датчик движения — экспериментальная оценка активности по
+              отражённому звуковому сигналу, а не определение лёгкой/глубокой
+              стадии или REM. Движение партнёра или питомца может повлиять на
+              результат. Если датчик не откалибруется, будет использован
+              резервный акустический интервал; если активности не обнаружится —
+              фиксированное время. Приложение должно оставаться открытым, а Mac
+              — бодрствовать; после закрытия приложения или выключения
+              устройства будильник не гарантирован.
+            </p>
+            {recordingActive &&
+              ((settings.enabled && settings.wakeWindowMinutes > 0) ||
+                settings.extraSchedules?.some(
+                  (schedule) =>
+                    schedule.enabled && schedule.wakeWindowMinutes > 0,
+                )) && (
+                <p className="alarm-status" role="status" aria-live="polite">
+                  {motionSensorStatus === "ready"
+                    ? "Датчик движения работает локально; ждём возможный момент пробуждения в заданном окне."
+                    : motionSensorStatus === "calibrating"
+                      ? "Проверяем сигнал движения. Для лучшего результата расположите Mac рядом с кроватью, направив к ней микрофон и динамики."
+                      : "Датчик движения недоступен; резервный режим или фиксированное время."}
+                </p>
+              )}
+            {(settings.enabled ||
+              settings.extraSchedules?.some((schedule) => schedule.enabled)) &&
+              scheduleMessage && (
+                <p className="alarm-status" role="status">
+                  {scheduleMessage}
+                </p>
+              )}
+            {!ringing && (
+              <div className="alarm-actions">
+                <button
+                  className="outline-button"
+                  onClick={() => void playSound(true, draft)}
+                >
+                  <Play size={14} /> Прослушать
+                </button>
+                <button
+                  className={`button-primary small ${isSaved ? "is-saved" : ""}`}
+                  disabled={saving || customAudioReading}
+                  onClick={() => void save()}
+                >
+                  {isSaved ? <Check size={14} /> : <Bell size={14} />}
+                  {isSaved ? "Будильник сохранён" : "Сохранить будильник"}
+                </button>
+              </div>
             )}
-          {(settings.enabled ||
-            settings.extraSchedules?.some((schedule) => schedule.enabled)) &&
-            scheduleMessage && (
-              <p className="alarm-status" role="status">
-                {scheduleMessage}
-              </p>
+            {startAfterSave && !ringing && (
+              <div className="alarm-start-actions">
+                <button
+                  type="button"
+                  className="outline-button"
+                  disabled={saving || customAudioReading}
+                  onClick={onStartRecording}
+                >
+                  Продолжить без изменения будильника
+                </button>
+                <button
+                  type="button"
+                  className="button-primary"
+                  disabled={saving || customAudioReading}
+                  onClick={() => void saveAndStart()}
+                >
+                  <Moon size={15} /> Сохранить выбор и начать запись
+                </button>
+              </div>
             )}
-          {ringing ? (
-            <div className="alarm-actions">
-              <button className="button-primary small" onClick={stopAlarm}>
-                <Pause size={14} /> Остановить
-              </button>
-              <button className="outline-button" onClick={snooze}>
-                <Moon size={14} /> Ещё 5 минут
-              </button>
-            </div>
-          ) : (
-            <div className="alarm-actions">
-              <button
-                className="outline-button"
-                onClick={() => void playSound(true, draft)}
-              >
-                <Play size={14} /> Прослушать
-              </button>
-              <button
-                className={`button-primary small ${isSaved ? "is-saved" : ""}`}
-                disabled={saving || customAudioReading}
-                onClick={() => void save()}
-              >
-                {isSaved ? <Check size={14} /> : <Bell size={14} />}
-                {isSaved ? "Будильник сохранён" : "Сохранить будильник"}
-              </button>
-            </div>
-          )}
-          {startAfterSave && !ringing && (
-            <div className="alarm-start-actions">
-              <button
-                type="button"
-                className="outline-button"
-                disabled={saving || customAudioReading}
-                onClick={onStartRecording}
-              >
-                Продолжить без изменения будильника
-              </button>
-              <button
-                type="button"
-                className="button-primary"
-                disabled={saving || customAudioReading}
-                onClick={() => void saveAndStart()}
-              >
-                <Moon size={15} /> Сохранить выбор и начать запись
-              </button>
-            </div>
-          )}
+          </div>
         </fieldset>
       </section>
     </div>

@@ -80,6 +80,35 @@ test("microphone capture retries with browser-default constraints after overcons
   assert.equal(calls[2].audio, true);
 });
 
+test("a stalled microphone permission request times out and stops any stream granted later", async () => {
+  let resolveCapture!: (stream: MediaStream) => void;
+  const pendingCapture = new Promise<MediaStream>((resolve) => {
+    resolveCapture = resolve;
+  });
+  let stoppedTracks = 0;
+  const lateStream = {
+    getTracks: () => [{ stop: () => stoppedTracks++ }],
+  } as unknown as MediaStream;
+  const capture = requestMicrophoneStream(
+    { getUserMedia: async () => pendingCapture },
+    "",
+    { echoCancellation: false },
+    15,
+  );
+  await assert.rejects(
+    capture,
+    (error: unknown) =>
+      error instanceof DOMException && error.name === "TimeoutError",
+  );
+  resolveCapture(lateStream);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(
+    stoppedTracks,
+    1,
+    "a late permission grant must not leave a microphone track active after startup timed out",
+  );
+});
+
 test("microphone permission failures do not retry with weaker constraints", async () => {
   let calls = 0;
   const denied = new Error("permission denied");

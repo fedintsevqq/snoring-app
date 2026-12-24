@@ -42,13 +42,54 @@ export function shouldFallbackToDefaultMicrophone(
   );
 }
 
+function getUserMediaWithTimeout(
+  mediaDevices: Pick<MediaDevices, "getUserMedia">,
+  constraints: MediaTrackConstraints | true,
+  timeoutMs: number,
+): Promise<MediaStream> {
+  const capture = mediaDevices.getUserMedia({ audio: constraints });
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timeout = setTimeout(() => {
+      settled = true;
+      reject(
+        new DOMException(
+          "Микрофон не ответил вовремя. Проверьте системный запрос разрешения и попробуйте снова.",
+          "TimeoutError",
+        ),
+      );
+    }, timeoutMs);
+    void capture.then(
+      (stream) => {
+        clearTimeout(timeout);
+        if (settled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        settled = true;
+        resolve(stream);
+      },
+      (error: unknown) => {
+        clearTimeout(timeout);
+        if (!settled) {
+          settled = true;
+          reject(error);
+        }
+      },
+    );
+  });
+}
+
 export async function requestMicrophoneStream(
   mediaDevices: Pick<MediaDevices, "getUserMedia">,
   selectedDeviceId: string,
   audioConstraints: MediaTrackConstraints,
+  timeoutMs = 60_000,
 ): Promise<{ stream: MediaStream; usedDefaultMicrophone: boolean }> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
+    throw new Error("Microphone request timeout must be positive and finite.");
   const request = (constraints: MediaTrackConstraints | true) =>
-    mediaDevices.getUserMedia({ audio: constraints });
+    getUserMediaWithTimeout(mediaDevices, constraints, timeoutMs);
   const errorName = (error: unknown) =>
     error instanceof Error && "name" in error ? String(error.name) : "";
 

@@ -1,4 +1,5 @@
 import {
+  hasJournalObservations,
   SLEEP_DEVICE_OPTIONS,
   type NightJournal,
   type Recording,
@@ -204,6 +205,65 @@ export function getNightAudioMetrics(recording: Recording): NightAudioMetrics {
   };
 }
 
+export type CandidateSoundRateComparison = {
+  currentNights: number;
+  previousNights: number;
+  currentMarkersPerHour: number | null;
+  previousMarkersPerHour: number | null;
+  change: "higher" | "lower" | "same" | "insufficient";
+};
+
+/** Compare descriptive model-marker rates only with at least two ready, >=95%-coverage nights in each period. */
+export function getCandidateSoundRateComparison(
+  currentRecordings: Recording[],
+  previousRecordings: Recording[],
+): CandidateSoundRateComparison {
+  const summarize = (recordings: Recording[]) => {
+    const eligible = recordings.filter(
+      (recording) =>
+        recording.status === "ready" &&
+        Number.isFinite(recording.duration) &&
+        recording.duration > 0 &&
+        Number.isFinite(recording.snoreAnalysisCoverage) &&
+        recording.snoreAnalysisCoverage! >= 0.95 &&
+        recording.snoreAnalysisCoverage! <= 1,
+    );
+    const hours = eligible.reduce(
+      (sum, recording) => sum + recording.duration / 3_600,
+      0,
+    );
+    const markers = eligible.reduce((sum, recording) => {
+      const count = recording.snoreEventCount;
+      const validCount =
+        Number.isInteger(count) && count! >= 0
+          ? count!
+          : getValidSnoreEvents(recording).length;
+      return sum + validCount;
+    }, 0);
+    return {
+      nights: eligible.length,
+      markersPerHour: hours > 0 ? markers / hours : null,
+    };
+  };
+  const current = summarize(currentRecordings);
+  const previous = summarize(previousRecordings);
+  const enoughData = current.nights >= 2 && previous.nights >= 2;
+  const change = !enoughData
+    ? "insufficient"
+    : current.markersPerHour! > previous.markersPerHour!
+      ? "higher"
+      : current.markersPerHour! < previous.markersPerHour!
+        ? "lower"
+        : "same";
+  return {
+    currentNights: current.nights,
+    previousNights: previous.nights,
+    currentMarkersPerHour: enoughData ? current.markersPerHour : null,
+    previousMarkersPerHour: enoughData ? previous.markersPerHour : null,
+    change,
+  };
+}
+
 export type CandidateSoundNight = {
   id: string;
   startedAt: number;
@@ -220,6 +280,24 @@ export type CandidateSoundTrend = {
   timingBuckets: number[];
   nights: CandidateSoundNight[];
 };
+
+export function formatCandidateSoundSummary(trend: CandidateSoundTrend) {
+  if (trend.analyzedNights === 0)
+    return { markerCount: "—", markedDuration: "—" };
+  const seconds = trend.estimatedEventMinutes * 60;
+  const decimal = (value: number) =>
+    value.toLocaleString("ru-RU", {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    });
+  return {
+    markerCount: String(trend.eventCount),
+    markedDuration:
+      seconds < 60
+        ? `${decimal(seconds)} с`
+        : `${decimal(trend.estimatedEventMinutes)} мин`,
+  };
+}
 
 /** Aggregate model-marked sound events without implying a clinical result. */
 export function getCandidateSoundTrend(
@@ -357,11 +435,12 @@ export function getSleepDiaryAnalytics(
         recording.status !== "recording" &&
         Number.isFinite(recording.duration) &&
         recording.duration > 0 &&
-        journals[recording.id] !== undefined,
+        hasJournalObservations(journals[recording.id]),
     )
     .map((recording) => ({ recording, journal: journals[recording.id] }));
   const validRestEntries = entries.filter(
     ({ journal }) =>
+      typeof journal.rested === "number" &&
       Number.isInteger(journal.rested) &&
       journal.rested >= 1 &&
       journal.rested <= 5,
@@ -395,7 +474,13 @@ export function getSleepDiaryAnalytics(
     );
     const rested = group
       .map(({ journal }) => journal.rested)
-      .filter((value) => Number.isInteger(value) && value >= 1 && value <= 5);
+      .filter(
+        (value): value is number =>
+          typeof value === "number" &&
+          Number.isInteger(value) &&
+          value >= 1 &&
+          value <= 5,
+      );
     const analyzed = group.filter(
       ({ recording }) =>
         recording.status === "ready" &&
@@ -426,7 +511,7 @@ export function getSleepDiaryAnalytics(
   return {
     journalNights: entries.length,
     averageRested: average(
-      validRestEntries.map(({ journal }) => journal.rested),
+      validRestEntries.map(({ journal }) => journal.rested!),
     ),
     symptomNights,
     nightsWithBreathingConcern: entries.filter(
@@ -461,17 +546,22 @@ export function getReviewedSnoreTrend(
   journals: Record<string, NightJournal>,
   now: number,
   rangeDays: 7 | 14 | 30 | 90,
+  periodOverride?: { current: Recording[]; previous: Recording[] },
 ): ReviewedSnoreTrend {
   const periodStart = now - rangeDays * 86_400_000;
-  const currentRecordings = recordings.filter(
-    (recording) =>
-      recording.startedAt >= periodStart && recording.startedAt <= now,
-  );
-  const previousRecordings = recordings.filter(
-    (recording) =>
-      recording.startedAt >= periodStart - rangeDays * 86_400_000 &&
-      recording.startedAt < periodStart,
-  );
+  const currentRecordings =
+    periodOverride?.current ??
+    recordings.filter(
+      (recording) =>
+        recording.startedAt >= periodStart && recording.startedAt <= now,
+    );
+  const previousRecordings =
+    periodOverride?.previous ??
+    recordings.filter(
+      (recording) =>
+        recording.startedAt >= periodStart - rangeDays * 86_400_000 &&
+        recording.startedAt < periodStart,
+    );
   const summarize = (periodRecordings: Recording[]) => {
     const analyzed = periodRecordings.filter(
       (recording) =>

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
+import { createRequire } from "node:module";
 import React from "react";
+
+const testRequire = createRequire(import.meta.url);
+testRequire.extensions[".css"] = () => undefined;
 import { JSDOM } from "jsdom";
 import { IDBKeyRange, indexedDB } from "fake-indexeddb";
 
@@ -135,6 +139,7 @@ test("journal editor cannot dismiss while its save is pending", async () => {
   const night = makeNight("journal-save", Date.now(), "ready");
   const initial = {
     recordingId: night.id,
+    factorDataVersion: 1 as const,
     alcohol: false,
     caffeine: false,
     lateMeal: false,
@@ -160,21 +165,23 @@ test("journal editor cannot dismiss while its save is pending", async () => {
   try {
     const user = userEvent.setup();
     assert.ok(screen.getByRole("group", { name: "Что было вечером?" }));
-    const alcoholToggle = screen.getByRole("button", { name: "Алкоголь" });
-    assert.equal(alcoholToggle.getAttribute("aria-pressed"), "false");
+    const alcoholField = screen.getByRole("combobox", { name: "Алкоголь" });
+    assert.equal((alcoholField as HTMLSelectElement).value, "no");
     assert.equal(
-      screen
-        .getByRole("button", { name: "Никотин / курение" })
-        .getAttribute("aria-pressed"),
-      "false",
-      "legacy diary fields should be exposed as unpressed toggles to assistive technology",
+      (
+        screen.getByRole("combobox", {
+          name: "Курение перед сном",
+        }) as HTMLSelectElement
+      ).value,
+      "",
+      "unset tri-state diary fields should remain explicitly unknown",
     );
-    await user.click(alcoholToggle);
-    assert.equal(alcoholToggle.getAttribute("aria-pressed"), "true");
+    await user.selectOptions(alcoholField, "yes");
+    assert.equal((alcoholField as HTMLSelectElement).value, "yes");
     await user.click(screen.getByRole("button", { name: "Сохранить заметку" }));
     await screen.findByRole("button", { name: "Сохраняем…" });
     assert.equal(
-      alcoholToggle.hasAttribute("disabled"),
+      alcoholField.hasAttribute("disabled"),
       true,
       "journal controls must not accept edits that would land outside the in-flight save snapshot",
     );
@@ -283,7 +290,7 @@ test("nested modal focus trapping keeps Tab navigation inside the top dialog", a
     await user.tab();
     assert.equal(
       document.activeElement,
-      within(topDialog).getByRole("button", { name: "Алкоголь" }),
+      within(topDialog).getByRole("combobox", { name: "Алкоголь" }),
       "Tab should advance to the next control in the top dialog, not reset to the first control",
     );
   } finally {
@@ -318,8 +325,12 @@ test("batched diary edits to separate flags preserve both values", async () => {
   );
   try {
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Алкоголь" }));
-      fireEvent.click(screen.getByRole("button", { name: "Кофеин" }));
+      fireEvent.change(screen.getByRole("combobox", { name: "Алкоголь" }), {
+        target: { value: "yes" },
+      });
+      fireEvent.change(screen.getByRole("combobox", { name: "Кофеин" }), {
+        target: { value: "yes" },
+      });
     });
     await act(async () => {
       fireEvent.click(
@@ -498,10 +509,12 @@ test("skipping onboarding recovers from an invalid legacy birth date", async () 
   try {
     await screen.findByRole("dialog", { name: "Настроить профиль" });
     await user.click(screen.getByRole("button", { name: "Пропустить" }));
-    await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
-    const saved = await store.getSettings();
-    assert.equal(saved.profile.setupComplete, true);
-    assert.equal(saved.profile.birthDate, "");
+    await waitFor(async () => {
+      const saved = await store.getSettings();
+      assert.equal(saved.profile.setupComplete, true);
+      assert.equal(saved.profile.birthDate, "");
+    });
+    assert.equal(document.querySelector(".profile-onboarding"), null);
   } finally {
     view.unmount();
     await clearTestDatabase();
@@ -1155,10 +1168,14 @@ test("history search, date/status filters and CSV export work together", async (
     const axe = (await import("axe-core")).default;
     const accessibility = await axe.run(document);
     assert.deepEqual(
-      accessibility.violations.map(({ id, impact, help }) => ({
+      accessibility.violations.map(({ id, impact, help, nodes }) => ({
         id,
         impact,
         help,
+        nodes: nodes.map(({ html, failureSummary }) => ({
+          html,
+          failureSummary,
+        })),
       })),
       [],
       "The rendered history view should have no automated WCAG structural violations",
@@ -1197,9 +1214,9 @@ test("history search, date/status filters and CSV export work together", async (
 
     await user.click(screen.getByRole("button", { name: "Дневник" }));
     await screen.findByRole("heading", { name: "Дневник привычек." });
-    assert.ok(screen.getByText("Паузы дыхания"));
-    assert.ok(screen.getByText("Дневная сонливость"));
-    assert.ok(screen.getByText("Головная боль утром"));
+    assert.ok(screen.getByText(/Паузы дыхания: да/));
+    assert.ok(screen.getByText(/Дневная сонливость: да/));
+    assert.ok(screen.getByText(/Головная боль утром: да/));
   } finally {
     view.unmount();
     await clearTestDatabase();
@@ -1208,7 +1225,8 @@ test("history search, date/status filters and CSV export work together", async (
 
 test("history shows model-marked events and plays only their nearby audio interval", async () => {
   await clearTestDatabase();
-  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  const { render, screen, waitFor, userEvent, Home, store, within } =
+    await ui();
   const { act, fireEvent } = await import("@testing-library/react");
   const night = {
     ...makeNight("night-with-events", Date.now() - 86_400_000, "ready"),
@@ -1269,7 +1287,9 @@ test("history shows model-marked events and plays only their nearby audio interv
     await screen.findByRole("dialog");
     await waitFor(() =>
       assert.equal(
-        document.querySelectorAll(".waveform .wave-has-data").length,
+        document.querySelectorAll(
+          ".waveform .waveform-segment.wave-peak, .waveform .waveform-segment.wave-calm",
+        ).length,
         1,
         "samples beyond the saved duration must not distort the waveform timeline",
       ),
@@ -1371,6 +1391,31 @@ test("history shows model-marked events and plays only their nearby audio interv
       pausesBeforeSeek,
       "manual seeking outside an event clip should resume normal full-recording playback",
     );
+    const peakSegment = screen.getByRole("button", {
+      name: /00:10: повышенный уровень сигнала/,
+    });
+    const playsBeforeHover = playCalls;
+    await act(async () => {
+      fireEvent.focus(peakSegment);
+      fireEvent.mouseEnter(peakSegment);
+    });
+    assert.equal(
+      playCalls,
+      playsBeforeHover,
+      "hovering or focusing a waveform segment must not play a private recording",
+    );
+    await user.click(peakSegment);
+    await waitFor(() => assert.equal(playCalls, 5));
+    await waitFor(() => assert.equal(audio.currentTime, 9));
+    await user.click(
+      screen.getByRole("button", { name: "Остановить воспроизведение" }),
+    );
+    assert.equal(audio.currentTime, 0);
+    assert.equal(
+      pauseCalls,
+      pausesBeforeSeek + 1,
+      "the explicit stop control must pause and reset the shared audio element",
+    );
 
     await user.selectOptions(
       screen.getByLabelText("Ваша оценка"),
@@ -1395,20 +1440,24 @@ test("history shows model-marked events and plays only their nearby audio interv
     );
 
     await user.click(screen.getByRole("button", { name: "Закрыть" }));
-    await user.click(screen.getByRole("button", { name: "Динамика" }));
+    await user.click(
+      within(
+        screen.getByRole("navigation", { name: "Основная навигация" }),
+      ).getByRole("button", { name: "Динамика" }),
+    );
     await screen.findByRole("heading", { name: "Динамика." });
     assert.ok(screen.getByText("Модельных меток за период"));
     assert.ok(screen.getByText("Модельные метки по ночам за выбранный период"));
-    assert.ok(screen.getByText("1.5 с"));
+    assert.ok(screen.getAllByText("1,5 с").length > 0);
     assert.ok(screen.getByText("Предыдущие 14 дней:"));
     assert.ok(screen.getByRole("heading", { name: "Календарь анализа" }));
     const trendPeriod = screen.getByRole("combobox", {
       name: "Период динамики звуков",
     });
-    await user.selectOptions(trendPeriod, "7");
+    await user.selectOptions(trendPeriod, "d7");
     assert.ok(screen.getByText("Предыдущие 7 дней:"));
     assert.ok(
-      screen.getByText("В предыдущем периоде нет результатов для сравнения"),
+      screen.getByText(/нужно минимум две готовые ночи с покрытием от 95%/),
     );
     const trendAxe = (await import("axe-core")).default;
     const trendAccessibility = await trendAxe.run(document);
@@ -1615,6 +1664,93 @@ test("microphone preflight captures a live meter then releases the device withou
   }
 });
 
+test("a MediaRecorder start failure releases the microphone and removes its empty placeholder", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, within, Home, store } =
+    await ui();
+  const originalMediaRecorder = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "MediaRecorder",
+  );
+  const originalAudioContext = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "AudioContext",
+  );
+  let stoppedTracks = 0;
+  const track = new dom.window.EventTarget() as MediaStreamTrack;
+  Object.defineProperty(track, "readyState", { value: "live" });
+  track.stop = () => stoppedTracks++;
+  const stream = {
+    getTracks: () => [track],
+    getAudioTracks: () => [track],
+  } as unknown as MediaStream;
+  Object.defineProperty(dom.window.navigator, "mediaDevices", {
+    configurable: true,
+    value: {
+      getUserMedia: async () => stream,
+      enumerateDevices: async () => [],
+    },
+  });
+  Object.defineProperty(globalThis, "MediaRecorder", {
+    configurable: true,
+    value: class {
+      static isTypeSupported() {
+        return true;
+      }
+      mimeType = "audio/webm;codecs=opus";
+      state: RecordingState = "inactive";
+      start() {
+        throw new Error("Injected MediaRecorder start failure");
+      }
+      stop() {
+        this.state = "inactive";
+      }
+    },
+  });
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    value: class {
+      constructor() {
+        throw new Error("Injected audio context unavailable");
+      }
+    },
+  });
+  await prepareSettings(store);
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    const navigation = screen.getByRole("navigation", {
+      name: "Основная навигация",
+    });
+    await userEvent
+      .setup()
+      .click(within(navigation).getByRole("button", { name: /Записать ночь/ }));
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: /Начать запись/ }));
+    await screen.findByRole("dialog", { name: "Будильник" });
+    await userEvent.setup().click(
+      screen.getByRole("button", {
+        name: /Продолжить без изменения будильника/,
+      }),
+    );
+    await screen.findByText("Injected MediaRecorder start failure");
+    await waitFor(async () =>
+      assert.deepEqual(await store.listRecordings(), []),
+    );
+    assert.equal(stoppedTracks, 1);
+  } finally {
+    if (originalMediaRecorder)
+      Object.defineProperty(globalThis, "MediaRecorder", originalMediaRecorder);
+    else Reflect.deleteProperty(globalThis, "MediaRecorder");
+    if (originalAudioContext)
+      Object.defineProperty(globalThis, "AudioContext", originalAudioContext);
+    else Reflect.deleteProperty(globalThis, "AudioContext");
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
 test("microphone permission denial is explained and never creates an empty recording", async () => {
   await clearTestDatabase();
   const { render, screen, waitFor, userEvent, within, Home, store } =
@@ -1678,9 +1814,9 @@ test("microphone permission denial is explained and never creates an empty recor
   }
 });
 
-test("recording can pause, resume, finalize and persist audio locally", async () => {
+test("recording survives 100 pause/resume cycles before finalizing audio locally", async () => {
   await clearTestDatabase();
-  const { render, screen, waitFor, userEvent, within, Home, store } =
+  const { render, screen, waitFor, userEvent, fireEvent, within, Home, store } =
     await ui();
   const { act } = await import("@testing-library/react");
   let stoppedTracks = 0;
@@ -1905,10 +2041,10 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     await user.click(screen.getByRole("button", { name: /Продолжить/ }));
     await screen.findByText("Ночь под наблюдением");
     await waitFor(() => assert.equal(wakeLockRequests, 3));
-    for (let cycle = 0; cycle < 30; cycle += 1) {
-      await user.click(screen.getByRole("button", { name: /Пауза/ }));
+    for (let cycle = 0; cycle < 100; cycle += 1) {
+      fireEvent.click(screen.getByRole("button", { name: /Пауза/ }));
       await screen.findByText("Запись приостановлена");
-      await user.click(screen.getByRole("button", { name: /Продолжить/ }));
+      fireEvent.click(screen.getByRole("button", { name: /Продолжить/ }));
       await screen.findByText("Ночь под наблюдением");
     }
     await act(async () => {
@@ -1952,6 +2088,112 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     else Reflect.deleteProperty(dom.window.navigator, "wakeLock");
     view.unmount();
     await clearTestDatabase();
+  }
+});
+
+test("trends distinguish no detector results and no signal samples from real zero values", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  const noSamples = {
+    ...makeNight("no-signal-samples", Date.now() - 86_400_000, "ready"),
+    samples: [],
+    snoreAnalysisStatus: "unavailable" as const,
+  };
+  const someSamples = {
+    ...makeNight("one-signal-sample", Date.now() - 2 * 86_400_000, "ready"),
+    samples: [{ second: 10, rms: 0.1, peak: 0.2 }],
+    snoreAnalysisStatus: "unavailable" as const,
+  };
+  await store.createRecording(noSamples);
+  await store.createRecording(someSamples);
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(screen.getByRole("button", { name: "Динамика" }));
+    await screen.findByRole("heading", { name: "Динамика." });
+    assert.equal(
+      screen.getByText("Модельных меток за период").parentElement?.textContent,
+      "Модельных меток за период—",
+    );
+    assert.equal(
+      screen.getByText("Отмеченная длительность").parentElement?.textContent,
+      "Отмеченная длительность—",
+    );
+    assert.ok(
+      screen.getByText(/За выбранный период нет ночей с результатом анализа/),
+    );
+    assert.ok(
+      screen.getByTitle(/измерения уровня сигнала не сохранены/),
+      "a recording with no saved signal points must not be drawn as 0% signal",
+    );
+    assert.ok(
+      screen.getByTitle(/активность сигнала 10%/),
+      "the history chart should render the stored transient summary without loading all raw samples",
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("night automation controls persist choices, keep stop mode explicit, and never start microphone capture", async () => {
+  const { render, screen, userEvent, act } = await ui();
+  const { NightAutomationPanel } =
+    await import("../src/app/night-automation-panel");
+  const store = await import("../src/lib/recordings");
+  let current = store.DEFAULT_SETTINGS.nightAutomation;
+  const onChange = (next: typeof current) => {
+    current = next;
+  };
+  const user = userEvent.setup();
+  const props = () => ({
+    settings: current,
+    alarm: store.DEFAULT_SETTINGS.alarm,
+    onChange,
+    onReminder: () => undefined,
+    recordings: [],
+    now: new Date(2026, 5, 12, 20, 0).getTime(),
+  });
+  const view = render(React.createElement(NightAutomationPanel, props()));
+  try {
+    const mode = screen.getByRole("combobox", { name: "Автоостановка" });
+    await user.selectOptions(mode, "duration");
+    assert.equal(current.autoStopMode, "duration");
+    view.rerender(React.createElement(NightAutomationPanel, props()));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Автоостановка" }),
+      "time",
+    );
+    assert.equal(current.autoStopMode, "time");
+    view.rerender(React.createElement(NightAutomationPanel, props()));
+    await user.click(
+      screen.getByLabelText(
+        "Блокировать паузу и второстепенные кнопки во время записи",
+      ),
+    );
+    assert.equal(current.lockControls, true);
+    view.rerender(React.createElement(NightAutomationPanel, props()));
+    await user.click(
+      screen.getByLabelText("Напоминать, пока приложение открыто"),
+    );
+    assert.equal(current.reminderEnabled, true);
+    view.rerender(React.createElement(NightAutomationPanel, props()));
+    await user.click(
+      screen.getByRole("button", { name: "Пропустить сегодня" }),
+    );
+    assert.match(current.skippedReminderDate ?? "", /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(screen.getByText(/Микрофон не запускается автоматически/));
+    assert.ok(
+      screen.getByText(/При закрытом приложении напоминание не гарантируется/),
+    );
+    assert.equal(typeof navigator.mediaDevices?.getUserMedia, "undefined");
+    await act(async () => {
+      await Promise.resolve();
+    });
+  } finally {
+    view.unmount();
   }
 });
 

@@ -571,6 +571,47 @@
   color: #183526;
   font-size: 24px;
 }
+.alarm-panel-fieldset.is-ringing > [inert] {
+  display: none;
+}
+.alarm-ringing-banner {
+  margin: 24px auto 8px;
+  padding: 14px 4px 8px;
+  text-align: center;
+}
+.alarm-ringing-detail {
+  margin: 0 0 10px;
+  color: #6d786d;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.alarm-ringing-status {
+  margin: 12px 0 16px;
+  color: #9d3d31;
+  font-size: 19px;
+  font-weight: 800;
+  text-align: center;
+  animation: alarm-status-pulse 1.6s ease-in-out infinite;
+}
+.alarm-ringing-actions {
+  justify-content: center;
+}
+.alarm-stop-button {
+  min-height: 50px;
+  padding-inline: 28px;
+  font-size: 16px;
+  box-shadow: 0 8px 24px rgba(30, 76, 50, 0.24);
+}
+@keyframes alarm-status-pulse {
+  50% {
+    opacity: 0.58;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .alarm-ringing-status {
+    animation: none;
+  }
+}
 .alarm-modal-card .settings-heading p {
   color: #617166;
   line-height: 1.6;
@@ -995,12 +1036,57 @@
   }
 }
 
-.alarm-installed-list {
+.alarm-panel .alarm-installed-list {
   margin: 1rem 0 1.25rem;
   padding: 0.9rem 1rem;
-  border: 1px solid var(--line, rgba(75, 68, 59, 0.14));
+  border: 1px solid #cbd7c8;
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.48);
+  background: #f1f4ed;
+  color: #263a2f;
+}
+
+.alarm-panel .alarm-installed-heading,
+.alarm-panel .alarm-installed-description b,
+.alarm-panel .alarm-installed-time {
+  color: #263a2f;
+}
+
+.alarm-panel .alarm-installed-help,
+.alarm-panel .alarm-installed-description small,
+.alarm-panel .alarm-installed-state {
+  color: #4d5e50;
+}
+
+.alarm-panel .alarm-installed-list li.is-disabled {
+  opacity: 1;
+  color: #4d5e50;
+}
+
+.alarm-panel .alarm-installed-list li.is-disabled .alarm-installed-time,
+.alarm-panel
+  .alarm-installed-list
+  li.is-disabled
+  .alarm-installed-description
+  b {
+  color: #4d5e50;
+}
+
+.alarm-panel .alarm-installed-state {
+  padding: 0.2rem 0.45rem;
+  border-radius: 999px;
+  background: #e1ebde;
+  font-weight: 700;
+}
+
+.alarm-panel .alarm-installed-list li.is-disabled .alarm-installed-state {
+  background: #e7e9e3;
+}
+
+.alarm-installed-help {
+  margin: 0 0 0.7rem;
+  color: #5d6b60;
+  font-size: 0.74rem;
+  line-height: 1.5;
 }
 
 .alarm-installed-heading {
@@ -1069,7 +1155,7 @@
 
 .alarm-installed-description small,
 .alarm-installed-state {
-  color: var(--muted, #77736d);
+  color: #5d6b60;
   font-size: 0.68rem;
 }
 

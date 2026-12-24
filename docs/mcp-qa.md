@@ -39,12 +39,14 @@ Reports are written to `.qa/last-report.json`, which is git-ignored. Test/build 
 - `app_status` — current screen and recording state plus a bounded alarm summary (never custom alarm audio or schedule labels/times).
 - `list_recordings`, `get_recording` — read local recordings and journals.
 - `read_recording_audio_part` — explicitly fetch one compressed audio part as base64; parts are usually around ten seconds.
-- `get_app_settings`, `update_app_settings` — read or modify local settings, alarm, and profile.
+- `get_app_settings`, `update_app_settings` — read or modify local settings, alarm, and profile. Reads omit custom audio data. Successful updates return only `{ "saved": true }`.
 - `start_recording`, `stop_recording` — control the microphone recorder (the app may request macOS microphone permission).
-- `navigate_app` — open one of the main screens.
+- `navigate_app` — return the page after the UI commits the change. Close open dialogs before navigating.
 - `delete_recording` — permanently remove a selected recording and its journal/audio mirror.
 - `clear_app_data` — permanently delete all local recordings, journals, profile, alarm settings, and personalization data.
 
 App tools intentionally provide the broad local access requested by the owner. Responses can contain sensitive sleep, health, profile, journal, or raw audio data and are passed to the connected MCP client. `delete_recording` and `clear_app_data` are destructive and cannot be undone. Audio is transferred only when `read_recording_audio_part` is explicitly called. The MCP transport is local-only and has no authentication beyond the current macOS user's socket permissions; do not share the socket or MCP process with untrusted users.
+
+Requests and replies are limited to 1,000,000 UTF-8 bytes per frame, including the newline. Restart the local MCP server after updating its script.
 
 The QA commands use isolated fixtures. App-control tools operate on the real local app and its real IndexedDB, so avoid using them for destructive test runs with personal data. For end-to-end smoke tests, create a separate macOS user/profile with disposable test data.

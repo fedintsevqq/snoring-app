@@ -64,12 +64,20 @@ test("app tools relay a request through the configured local socket", async () =
         id: string;
         method: string;
       };
-      socket.end(
-        `${JSON.stringify({
-          id: request.id,
-          result: { method: request.method, mode: "idle", loaded: true },
-        })}\n`,
+      const response = Buffer.from(
+        JSON.stringify({
+          id: request.method === "navigation.go" ? "wrong-id" : request.id,
+          result: {
+            method: request.method,
+            mode: "idle",
+            loaded: true,
+            label: "Я",
+          },
+        }) + "\n",
       );
+      const split = response.indexOf("Я") + 1;
+      socket.write(response.subarray(0, split));
+      setTimeout(() => socket.end(response.subarray(split)), 20);
     });
   });
   await new Promise<void>((resolve, reject) => {
@@ -103,7 +111,20 @@ test("app tools relay a request through the configured local socket", async () =
       method: "app.status",
       mode: "idle",
       loaded: true,
+      label: "Я",
     });
+    const mismatch = await client.callTool({
+      name: "navigate_app",
+      arguments: { page: "overview" },
+    });
+    assert.equal(mismatch.isError, true);
+    assert.match(JSON.stringify(mismatch.content), /другому запросу/);
+    const oversized = await client.callTool({
+      name: "update_app_settings",
+      arguments: { settings: { name: "Я".repeat(510000) } },
+    });
+    assert.equal(oversized.isError, true);
+    assert.match(JSON.stringify(oversized.content), /Слишком большой запрос/);
   } finally {
     await client.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));

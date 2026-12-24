@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -347,9 +347,10 @@ fn recordings_directory(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn safe_recording_id(value: &str) -> bool {
     value.len() == 36
-        && value
-            .chars()
-            .all(|character| character.is_ascii_hexdigit() || character == '-')
+        && value.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
 }
 
 #[tauri::command]
@@ -402,6 +403,28 @@ fn begin_recording_mirror(
     Ok(session_id)
 }
 
+fn mirror_id(name: &str) -> Option<&str> {
+    let (id, extension) = name.strip_prefix("recording-")?.rsplit_once('.')?;
+    if safe_recording_id(id) && matches!(extension, "webm" | "ogg" | "m4a") {
+        Some(id)
+    } else {
+        None
+    }
+}
+
+#[test]
+fn mirror_names_exclude_unrelated_files() {
+    let id = "550e8400-e29b-41d4-a716-446655440000";
+    for ext in ["webm", "ogg", "m4a"] {
+        assert_eq!(mirror_id(&format!("recording-{id}.{ext}")), Some(id));
+    }
+    for name in ["notes.txt", "recording-personal.webm", "other.m4a"] {
+        assert_eq!(mirror_id(name), None);
+    }
+    assert_eq!(mirror_id(&format!("recording-{id}.webm.partial")), None);
+    assert_eq!(mirror_id(&format!("recording-{}.ogg", "a".repeat(36))), None);
+}
+
 #[tauri::command]
 fn list_recording_mirrors(app: AppHandle) -> Result<Vec<String>, String> {
     let directory = recordings_directory(&app)?;
@@ -414,13 +437,7 @@ fn list_recording_mirrors(app: AppHandle) -> Result<Vec<String>, String> {
         let Some(name) = entry.file_name().to_str().map(str::to_string) else {
             continue;
         };
-        let Some(stem) = name.strip_prefix("recording-") else {
-            continue;
-        };
-        let Some((id, extension)) = stem.rsplit_once('.') else {
-            continue;
-        };
-        if safe_recording_id(id) && ["webm", "ogg", "m4a"].contains(&extension) {
+        if let Some(id) = mirror_id(&name) {
             ids.push(id.to_string());
         }
     }
@@ -470,7 +487,10 @@ fn clear_recording_mirrors(app: AppHandle) -> Result<(), String> {
     let directory = recordings_directory(&app)?;
     for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
-        if entry.file_type().map_err(|error| error.to_string())?.is_file() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue; };
+        let base = name.strip_suffix(".partial").unwrap_or(name);
+        if mirror_id(base).is_some() && entry.file_type().map_err(|error| error.to_string())?.is_file() {
             fs::remove_file(entry.path())
                 .map_err(|error| format!("Не удалось удалить файл аудиозаписи: {error}"))?;
         }
@@ -587,9 +607,11 @@ fn handle_mcp_client(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(50)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let Ok(reader_stream) = stream.try_clone() else { return; };
-    let mut reader = BufReader::new(reader_stream);
+    let mut reader = BufReader::new(reader_stream).take(1_000_001);
     let mut line = String::new();
-    if reader.read_line(&mut line).is_err() || line.len() > 1_000_000 { return; }
+    if reader.read_line(&mut line).is_err() || line.len() > 1_000_000 || !line.ends_with('\n') {
+        return;
+    }
     let request: McpSocketRequest = match serde_json::from_str(&line) {
         Ok(request) => request,
         Err(_) => return,

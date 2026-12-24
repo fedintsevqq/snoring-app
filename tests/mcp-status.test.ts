@@ -43,3 +43,42 @@ test("MCP app-status alarm summary omits custom audio payload and private schedu
     /private-alarm-sound|schedule-private-id|audio\/wav/,
   );
 });
+
+import { settingsForMcp, startForMcp, stopForMcp } from "@/lib/mcp-status";
+import { DEFAULT_SETTINGS } from "@/lib/recordings";
+import { writeMirrorChunks } from "@/lib/desktop-platform";
+
+test("MCP settings omit large audio without changing stored settings", () => {
+  const customAudioData = "a".repeat(2000000);
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    alarm: { ...DEFAULT_SETTINGS.alarm, customAudioData },
+  };
+  const result = settingsForMcp(settings);
+  assert.equal("customAudioData" in result.alarm, false);
+  assert.equal(settings.alarm.customAudioData, customAudioData);
+  assert.ok(JSON.stringify(result).length < 5000);
+});
+test("MCP rejects refused starts and inactive stops", async () => {
+  await assert.rejects(
+    startForMcp(async () => false),
+    /начать запись/,
+  );
+  assert.throws(() => stopForMcp(() => false), /Нет активной/);
+  assert.equal((await startForMcp(async () => true)).status, "recording");
+  assert.equal(stopForMcp(() => true).stopping, true);
+});
+test("mirror preserves order and splits delayed chunks at the native limit", async () => {
+  const data = Buffer.alloc(1024 * 1024 + 5);
+  data[524288] = 1;
+  data[data.length - 1] = 2;
+  const parts: Buffer[] = [];
+  await writeMirrorChunks(new Blob([data]), async (bytes) => {
+    parts.push(Buffer.from(bytes));
+  });
+  assert.deepEqual(
+    parts.map((p) => p.length),
+    [524288, 524288, 5],
+  );
+  assert.deepEqual(Buffer.concat(parts), data);
+});

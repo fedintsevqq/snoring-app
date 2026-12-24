@@ -51,7 +51,14 @@ import { createAsyncLock } from "@/lib/async-lock";
 import { ProfileSetupDialog } from "@/app/profile-setup-dialog";
 import { JournalEditor } from "@/app/journal-editor";
 import { usesMacNativeServices } from "@/lib/desktop-platform";
-import { summarizeAlarmForMcp } from "@/lib/mcp-status";
+import { flushSync } from "react-dom";
+import { writeMirrorChunks } from "@/lib/desktop-platform";
+import {
+  settingsForMcp,
+  startForMcp,
+  stopForMcp,
+  summarizeAlarmForMcp,
+} from "@/lib/mcp-status";
 import { createSingleFlight } from "@/lib/single-flight";
 import {
   getClockSnapshot,
@@ -1168,13 +1175,12 @@ export default function Home() {
           nativeMirrorWriteChainRef.current = nativeMirrorWriteChainRef.current
             .then(async () => {
               if (nativeMirrorFailedRef.current) return;
-              const bytes = Array.from(
-                new Uint8Array(await event.data.arrayBuffer()),
+              await writeMirrorChunks(event.data, (bytes) =>
+                invoke<void>("write_export_chunk", {
+                  sessionId: mirrorSession,
+                  bytes,
+                }),
               );
-              await invoke("write_export_chunk", {
-                sessionId: mirrorSession,
-                bytes,
-              });
             })
             .catch(async () => {
               nativeMirrorFailedRef.current = true;
@@ -1663,7 +1669,7 @@ export default function Home() {
 
   const stopRecording = useCallback(() => {
     const recorder = recorderRef.current;
-    if (!recorder || recorder.state === "inactive") return;
+    if (!recorder || recorder.state === "inactive") return false;
     elapsedRef.current = elapsedAtStop(
       elapsedRef.current,
       startAtRef.current,
@@ -1686,6 +1692,7 @@ export default function Home() {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     void audioContextRef.current?.close().catch(() => undefined);
     releaseAwakeRef.current();
+    return true;
   }, []);
   useEffect(() => {
     stopRecordingRef.current = stopRecording;
@@ -3293,22 +3300,12 @@ export default function Home() {
                           },
                         );
                         try {
-                          const chunkSize = 512 * 1024;
-                          for (
-                            let offset = 0;
-                            offset < exported.blob.size;
-                            offset += chunkSize
-                          ) {
-                            const bytes = new Uint8Array(
-                              await exported.blob
-                                .slice(offset, offset + chunkSize)
-                                .arrayBuffer(),
-                            );
-                            await invoke("write_export_chunk", {
+                          await writeMirrorChunks(exported.blob, (bytes) =>
+                            invoke<void>("write_export_chunk", {
                               sessionId,
-                              bytes: Array.from(bytes),
-                            });
-                          }
+                              bytes,
+                            }),
+                          );
                           await invoke("finish_export_file", { sessionId });
                         } catch (error) {
                           await invoke("cancel_export_file", {
@@ -3671,7 +3668,7 @@ export default function Home() {
           };
         }
         case "settings.get":
-          return settingsRef.current;
+          return settingsForMcp(settingsRef.current);
         case "settings.update": {
           const update = params.settings;
           if (!update || typeof update !== "object" || Array.isArray(update))
@@ -3689,14 +3686,13 @@ export default function Home() {
               : current.alarm,
           };
           const saved = await persistSettings(next, Boolean(patch.profile));
-          return { saved, settings: settingsRef.current };
+          if (!saved) throw new Error("Не удалось сохранить настройки.");
+          return { saved };
         }
         case "recording.start":
-          void startRecording().catch(() => undefined);
-          return { starting: true, status: mode };
+          return startForMcp(startRecording);
         case "recording.stop":
-          stopRecording();
-          return { stopping: true };
+          return stopForMcp(stopRecording);
         case "navigation.go": {
           const destination = params.page;
           if (
@@ -3708,8 +3704,21 @@ export default function Home() {
             destination !== "settings"
           )
             throw new Error("Неизвестный раздел приложения.");
-          setPage(destination);
-          return { page: destination };
+          if (
+            document.querySelector(
+              '[role="dialog"], [role="alertdialog"], dialog[open]',
+            )
+          )
+            throw new Error("Закройте диалог перед переходом.");
+          flushSync(() => {
+            setPage(destination);
+            if (mobileMenu) closeMobileMenu();
+          });
+          const rendered =
+            document.querySelector<HTMLElement>(".page-content")?.dataset.page;
+          if (rendered !== destination)
+            throw new Error("Переход не подтверждён интерфейсом.");
+          return { page: rendered };
         }
         case "recordings.delete": {
           const id = typeof params.id === "string" ? params.id : "";
@@ -3793,6 +3802,7 @@ export default function Home() {
       await invoke("mcp_frontend_ready");
     };
     void registerMcpListener().catch((error: unknown) => {
+      if (!active) return;
       const message = error instanceof Error ? error.message : String(error);
       console.error("Не удалось зарегистрировать MCP-обработчик:", error);
       void invoke("mcp_frontend_failed", { error: message }).catch(
@@ -3806,7 +3816,12 @@ export default function Home() {
     });
     return () => {
       active = false;
-      unlisten?.();
+      if (unlisten) {
+        void invoke("mcp_frontend_failed", {
+          error: "App UI MCP listener disconnected.",
+        }).catch(() => undefined);
+        unlisten();
+      }
     };
   }, []);
 
@@ -3862,7 +3877,7 @@ export default function Home() {
             </button>
           </div>
         </header>
-        <div className="page-content">
+        <div className="page-content" data-page={page}>
           {notice && (
             <div className={`notice notice-${notice.tone}`} role="status">
               <span>

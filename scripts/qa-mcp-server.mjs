@@ -36,9 +36,16 @@ const appSocketPath =
 
 function callRunningApp(method, params = {}) {
   return new Promise((resolve, reject) => {
-    const socket = createConnection(appSocketPath);
     const request = { id: randomUUID(), method, params };
+    const frame = JSON.stringify(request) + "\n";
+    if (Buffer.byteLength(frame) > 1_000_000) {
+      reject(new Error("Слишком большой запрос к ХрапаНет."));
+      return;
+    }
+    const socket = createConnection(appSocketPath);
+    socket.setEncoding("utf8");
     let output = "";
+    let responseBytes = 0;
     let settled = false;
     const finish = (error, value) => {
       if (settled) return;
@@ -50,10 +57,11 @@ function callRunningApp(method, params = {}) {
     socket.setTimeout(50_000, () =>
       finish(new Error("Timed out waiting for ХрапаНет.")),
     );
-    socket.once("connect", () => socket.write(`${JSON.stringify(request)}\n`));
+    socket.once("connect", () => socket.write(frame));
     socket.on("data", (chunk) => {
-      output += chunk.toString("utf8");
-      if (output.length > 1_000_000) {
+      output += chunk;
+      responseBytes += Buffer.byteLength(chunk);
+      if (responseBytes > 1_000_000) {
         finish(new Error("ХрапаНет вернула слишком большой ответ."));
         return;
       }
@@ -61,6 +69,8 @@ function callRunningApp(method, params = {}) {
       if (newline < 0) return;
       try {
         const response = JSON.parse(output.slice(0, newline));
+        if (response.id !== request.id)
+          throw new Error("Ответ MCP относится к другому запросу.");
         if (response.error) throw new Error(response.error);
         if (response.result?.error) throw new Error(response.result.error);
         finish(null, response.result);
@@ -298,14 +308,14 @@ registerAppTool(
 registerAppTool(
   "get_app_settings",
   "Read app settings",
-  "Reads all local settings, including the profile and alarm configuration. Treat the response as private personal data.",
+  "Reads local settings including the profile and alarm configuration, excluding custom audio data. Treat the response as private personal data.",
   {},
   "settings.get",
 );
 registerAppTool(
   "update_app_settings",
   "Change app settings",
-  "Updates local app settings. Provide a partial settings object; profile and alarm objects are merged. Changes are persisted to this Mac.",
+  "Updates local app settings. Provide a partial settings object; profile and alarm objects are merged. Changes are persisted to this Mac. Returns only the save acknowledgement.",
   { settings: z.record(z.string(), z.unknown()) },
   "settings.update",
   ({ settings }) => ({ settings }),
@@ -313,7 +323,7 @@ registerAppTool(
 registerAppTool(
   "start_recording",
   "Start a night recording",
-  "Requests microphone recording and local snore analysis to start in the background. The app may request microphone permission and the room audio will be saved locally; poll app_status to observe preparation and recording state.",
+  "Waits for microphone recording to start. The app may request microphone permission and the room audio will be saved locally; poll app_status to observe preparation and recording state.",
   {},
   "recording.start",
 );

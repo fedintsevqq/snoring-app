@@ -1934,3 +1934,74 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
 });
 
 after(() => dom.window.close());
+
+test("MCP confirms six rendered pages and rejects navigation under a dialog", async () => {
+  const { render, waitFor, Home, store, act } = await ui();
+  await clearTestDatabase();
+  await prepareSettings(store);
+  type Handler = (event: {
+    payload: { id: string; method: string; params: { page: string } };
+  }) => Promise<void>;
+  let receive: Handler | undefined;
+  let ready = false;
+  const responses: unknown[] = [];
+  Object.assign(dom.window, {
+    __TAURI_INTERNALS__: {
+      transformCallback(handler: Handler) {
+        receive = handler;
+        return 1;
+      },
+      async invoke(command: string, args: { result?: unknown } = {}) {
+        if (command === "plugin:event|listen") return 1;
+        if (command === "mcp_frontend_ready") ready = true;
+        if (command === "mcp_frontend_failed") ready = false;
+        if (command === "mcp_respond") responses.push(args.result);
+      },
+    },
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+  });
+  const view = render(<Home />);
+  try {
+    await waitForStorageInit((await ui()).screen, waitFor);
+    await waitFor(() => assert.ok(ready));
+    const go = async (page: string) => {
+      await act(async () => {
+        await receive!({
+          payload: { id: "test", method: "navigation.go", params: { page } },
+        });
+      });
+      return responses.shift();
+    };
+    for (const page of [
+      "overview",
+      "record",
+      "nights",
+      "trends",
+      "journal",
+      "settings",
+    ]) {
+      assert.deepEqual(await go(page), { page });
+      assert.equal(
+        document.querySelector(".page-content")?.getAttribute("data-page"),
+        page,
+      );
+    }
+    const modal = document.createElement("div");
+    modal.setAttribute("role", "dialog");
+    document.body.append(modal);
+    try {
+      assert.match(JSON.stringify(await go("overview")), /диалог/);
+      assert.equal(
+        document.querySelector(".page-content")?.getAttribute("data-page"),
+        "settings",
+      );
+    } finally {
+      modal.remove();
+    }
+  } finally {
+    view.unmount();
+    Reflect.deleteProperty(dom.window, "__TAURI_INTERNALS__");
+    Reflect.deleteProperty(dom.window, "__TAURI_EVENT_PLUGIN_INTERNALS__");
+  }
+  assert.equal(ready, false);
+});

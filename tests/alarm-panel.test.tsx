@@ -1103,14 +1103,14 @@ test("a later alarm with an earlier smart-wake window is not skipped", async () 
       },
     ],
   };
-  const view = render(
+  const panel = (motionEvents: number[]) => (
     <AlarmPanel
       settings={settings}
       recordingActive
       currentLevel={0.5}
       audioMeterAvailable={false}
       motionSensorStatus="ready"
-      motionEvents={[start + 45_000, start + 60_000]}
+      motionEvents={motionEvents}
       open
       startAfterSave={false}
       onClose={() => undefined}
@@ -1120,9 +1120,17 @@ test("a later alarm with an earlier smart-wake window is not skipped", async () 
         ringCount += 1;
       }}
       onSave={async () => true}
-    />,
+    />
   );
+  const view = render(panel([]));
   try {
+    const timerIds = [...callbacks.keys()];
+    view.rerender(panel([start + 45_000, start + 60_000]));
+    assert.deepEqual(
+      [...callbacks.keys()],
+      timerIds,
+      "motion updates must not restart the alarm timer",
+    );
     now += 60_000;
     await act(async () => {
       callbacks.forEach((callback) => callback());

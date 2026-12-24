@@ -16,7 +16,7 @@
     "train:snore": "node --max-old-space-size=4096 node_modules/tsx/dist/cli.mjs scripts/snore-training/train.ts",
     "model:fetch": "node scripts/fetch-snore-model.mjs",
     "model:eval:v6": "node --max-old-space-size=4096 node_modules/tsx/dist/cli.mjs scripts/snore-training/evaluate-v6-esc50.ts",
-    "test": "node scripts/run-ui-tests.mjs && node --max-old-space-size=512 node_modules/tsx/dist/cli.mjs --test --test-concurrency=1 tests/alarm-panel.test.tsx && node --max-old-space-size=512 node_modules/tsx/dist/cli.mjs --test --test-concurrency=1 tests/*.test.ts",
+    "test": "node scripts/run-ui-tests.mjs && node --max-old-space-size=512 node_modules/tsx/dist/cli.mjs --test --test-concurrency=1 tests/alarm-panel.test.tsx && node --max-old-space-size=512 node_modules/tsx/dist/cli.mjs --test --test-concurrency=1 tests/morning-report-ui.test.tsx && node --max-old-space-size=512 node_modules/tsx/dist/cli.mjs --test --test-concurrency=1 tests/bedtime-scene.test.tsx && node --max-old-space-size=512 node_modules/tsx/dist/cli.mjs --test --test-concurrency=1 tests/desktop-actions.test.tsx && node --max-old-space-size=512 node_modules/tsx/dist/cli.mjs --test --test-concurrency=1 tests/modal-focus.test.tsx && node --max-old-space-size=512 node_modules/tsx/dist/cli.mjs --test --test-concurrency=1 tests/*.test.ts && node scripts/verify-stage17-regression-scenarios.mjs",
     "qa:mcp": "node scripts/qa-mcp-server.mjs",
     "mcp:mac-user": "node scripts/mac-user-mcp-server.mjs",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"src-tauri/**/*.json\" \"scripts/**/*.{mjs,ts}\" \"tests/*.test.{ts,tsx}\" \".github/workflows/*.yml\" .github/dependabot.yml \".github/ISSUE_TEMPLATE/*.yml\" .github/PULL_REQUEST_TEMPLATE.md eslint.config.mjs package.json next.config.ts tsconfig.json README.md CONTRIBUTING.md SECURITY.md CHANGELOG.md \"docs/**/*.md\" scripts/snore-training/README-v6.md"
@@ -26,6 +26,7 @@
     "@fontsource-variable/manrope": "^5.3.2",
     "@tauri-apps/api": "^2.8.0",
     "@tensorflow/tfjs": "^4.22.0",
+    "fflate": "^0.8.4",
     "lucide-react": "^0.468.0",
     "next": "^16.5.3",
     "onnxruntime-web": "^1.31.1",

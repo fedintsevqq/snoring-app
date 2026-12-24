@@ -48,6 +48,8 @@ import {
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createAsyncLock } from "@/lib/async-lock";
+import { createBoundedWriteQueue } from "@/lib/bounded-write-queue";
+import { getDailyMotivationalQuote } from "@/lib/daily-quote";
 import { ProfileSetupDialog } from "@/app/profile-setup-dialog";
 import { JournalEditor } from "@/app/journal-editor";
 import { usesMacNativeServices } from "@/lib/desktop-platform";
@@ -91,10 +93,11 @@ import {
   getPersistentStorageStatus,
   getRecording,
   getRecordingAudioPart,
+  getRecordingHistory,
+  hasRecordingAudio,
   getSettings,
   getStorageEstimate,
   DEFAULT_SETTINGS,
-  listRecordings,
   recoverInterruptedRecordings,
   removeRecording,
   requestPersistentStorage,
@@ -108,10 +111,12 @@ import {
   touchRecording,
   updateSnoreAnalysisStatus,
   type AppSettings,
+  type MorningCheckIn,
   type NightJournal,
+  type RemedyUse,
+  type SnoreAnalysisInterval,
   SLEEP_DEVICE_OPTIONS,
   type Recording,
-  type RecordingStatus,
   type RespiratoryAcousticEvent,
   type SleepDeviceId,
   type SnoreAnalysisStatus,
@@ -157,14 +162,52 @@ import {
 } from "@/lib/export-names";
 import { AlarmPanel, BedtimeScene } from "./sleep-tools";
 import { CandidateSoundTrend, SleepDiaryAnalyticsPanel } from "./trend-tools";
+import { TrendAnalytics } from "./trend-analytics";
+import { PersonalInsightsPanel } from "./personal-insights-panel";
+import { RemedyUsePicker } from "./remedy-use-picker";
+import { ExperimentsPanel } from "./experiments-panel";
+import {
+  getExperimentPreferences,
+  saveExperimentPreferences,
+  type ExperimentPreferences,
+} from "@/lib/experiments";
+import { PdfReportPanel } from "./pdf-report-panel";
+import { BackupPanel } from "./backup-panel";
+import { StoragePanel } from "./storage-panel";
+import { NightAutomationPanel } from "./night-automation-panel";
+import { evaluateAutoStop, resolveNextAutoStopTarget } from "@/lib/auto-stop";
+import {
+  filterAnalyticsPeriod,
+  getPeriodBounds,
+  localDateKey as analyticsLocalDateKey,
+  type AnalyticsPeriod,
+} from "@/lib/analytics-stage9";
 import { FeedbackDialog } from "./feedback-tools";
+import { MorningReport } from "./morning-report";
 import { isTopmostModalEscape, useModalFocus } from "./modal-focus";
+import {
+  filterRecordingHistory,
+  type HistoryRange,
+  type HistoryStatus,
+} from "@/lib/history-filter";
+import { getLatestFinishedRecording } from "@/lib/morning-report";
 
-type HistoryStatus = RecordingStatus | "all";
 type Page =
-  "overview" | "record" | "nights" | "trends" | "journal" | "settings";
+  | "overview"
+  | "record"
+  | "nights"
+  | "trends"
+  | "journal"
+  | "experiments"
+  | "reports"
+  | "settings";
 type RecordMode = "idle" | "preparing" | "recording" | "saving";
 type MicDevice = { deviceId: string; label: string };
+const MAX_PENDING_AUDIO_BYTES = 16 * 1024 * 1024;
+const MAX_PENDING_MIRROR_BYTES = 16 * 1024 * 1024;
+const MAX_PENDING_ANALYSIS_BYTES = 4 * 1024 * 1024;
+const MAX_SESSION_SNORE_EVENTS = 2_000;
+const MAX_SESSION_RESPIRATORY_EVENTS = 500;
 const pad = (value: number) => String(value).padStart(2, "0");
 const elapsedLabel = (value: number) =>
   `${pad(Math.floor(Math.max(0, value) / 3600))}:${pad(Math.floor((Math.max(0, value) % 3600) / 60))}:${pad(Math.floor(Math.max(0, value) % 60))}`;
@@ -226,19 +269,7 @@ const subscribeEmbeddedPreview = () => () => undefined;
 const getIsEmbeddedPreview = () => window.self !== window.top;
 const blankJournal = (recordingId: string): NightJournal => ({
   recordingId,
-  alcohol: false,
-  caffeine: false,
-  lateMeal: false,
-  congestion: false,
-  nicotine: false,
-  eveningExercise: false,
-  witnessedBreathingPause: false,
-  gaspingOrChoking: false,
-  daytimeSleepiness: false,
-  morningHeadache: false,
-  position: "unknown",
-  devicesUsed: [],
-  rested: 3,
+  factorDataVersion: 1,
   note: "",
   updatedAt: Date.now(),
 });
@@ -254,6 +285,13 @@ const navItems: {
   { id: "nights", label: "История ночей", icon: Moon, group: "АНАЛИЗ" },
   { id: "trends", label: "Динамика", icon: BarChart3, group: "АНАЛИЗ" },
   { id: "journal", label: "Дневник", icon: BookOpen, group: "АНАЛИЗ" },
+  {
+    id: "experiments",
+    label: "Мои эксперименты",
+    icon: Sparkles,
+    group: "АНАЛИЗ",
+  },
+  { id: "reports", label: "Отчёт PDF", icon: FileText, group: "АНАЛИЗ" },
   { id: "settings", label: "Настройки", icon: Settings2, group: "ПРИЛОЖЕНИЕ" },
 ];
 
@@ -302,9 +340,11 @@ export default function Home() {
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileSidebarRef = useRef<HTMLElement>(null);
   const [historySearch, setHistorySearch] = useState("");
-  const [historyRange, setHistoryRange] = useState("all");
+  const [historyRange, setHistoryRange] = useState<HistoryRange>("all");
   const [historyStatus, setHistoryStatus] = useState<HistoryStatus>("all");
   const [trendRangeDays, setTrendRangeDays] = useState<7 | 14 | 30 | 90>(14);
+  const [trendAnalyticsPeriod, setTrendAnalyticsPeriod] =
+    useState<AnalyticsPeriod>({ kind: "days", value: 14 });
   const [mode, setMode] = useState<RecordMode>("idle");
   const [paused, setPaused] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -317,6 +357,10 @@ export default function Home() {
   const [snoreEventCount, setSnoreEventCount] = useState(0);
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [journals, setJournals] = useState<Record<string, NightJournal>>({});
+  const [morningReportRecording, setMorningReportRecording] =
+    useState<Recording | null>(null);
+  const [morningReportAudioAvailable, setMorningReportAudioAvailable] =
+    useState<boolean | null>(null);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [setupRequired, setSetupRequired] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -325,15 +369,26 @@ export default function Home() {
   >("idle");
   const [persistentRequesting, setPersistentRequesting] = useState(false);
   const [recordingMirrorSyncing, setRecordingMirrorSyncing] = useState(false);
-  const [eveningDevices, setEveningDevices] = useState<SleepDeviceId[]>([]);
-  const [eveningContext, setEveningContext] = useState({
-    alcohol: false,
-    caffeine: false,
-    lateMeal: false,
-    congestion: false,
-    nicotine: false,
-    eveningExercise: false,
+  const [eveningDevices, setEveningDevices] = useState<
+    SleepDeviceId[] | undefined
+  >();
+  const [remedyUse, setRemedyUse] = useState<RemedyUse>({
+    state: "unknown",
+    items: [],
   });
+  const [experimentPreferences, setExperimentPreferencesState] =
+    useState<ExperimentPreferences>({ remedies: [], lastUsed: [] });
+  const [eveningContext, setEveningContext] = useState<
+    Pick<
+      NightJournal,
+      | "alcohol"
+      | "caffeine"
+      | "lateMeal"
+      | "congestion"
+      | "nicotine"
+      | "eveningExercise"
+    >
+  >({});
   const [showBedtimeScene, setShowBedtimeScene] = useState(false);
   const [showAlarmPanel, setShowAlarmPanel] = useState(false);
   const [showMacSecurityHelp, setShowMacSecurityHelp] = useState(false);
@@ -353,9 +408,19 @@ export default function Home() {
     tone: "info" | "success" | "warning" | "error";
   } | null>(null);
   const [selectedNight, setSelectedNight] = useState<Recording | null>(null);
+  const [selectedEventTarget, setSelectedEventTarget] = useState<{
+    recordingId: string;
+    eventId: string;
+    mode: "play" | "jump";
+  } | null>(null);
   const [playerUrl, setPlayerUrl] = useState<string | null>(null);
   const [journalNight, setJournalNight] = useState<Recording | null>(null);
   const now = useSyncExternalStore(subscribeClock, getClockSnapshot, () => 0);
+  useEffect(() => {
+    void getExperimentPreferences()
+      .then(setExperimentPreferencesState)
+      .catch(() => undefined);
+  }, []);
   const firstEnabledExtraAlarm = settings.alarm.extraSchedules?.find(
     (schedule) => schedule.enabled,
   );
@@ -393,6 +458,7 @@ export default function Home() {
   );
   const recorderRef = useRef<MediaRecorder | null>(null);
   const activeRecordingIdRef = useRef<string | null>(null);
+  const autoStopTargetRef = useRef<number | null>(null);
   const startRecordingGateRef = useRef(createSingleFlight(false));
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -401,6 +467,7 @@ export default function Home() {
   const keepMotionSensorRef = useRef(false);
   const snoreStopRef = useRef<Promise<void> | null>(null);
   const snoreEventsRef = useRef<SnoreEvent[]>([]);
+  const snoreAnalysisIntervalsRef = useRef<SnoreAnalysisInterval[]>([]);
   const snoreReviewCandidatesRef = useRef<SnoreReviewCandidate[]>([]);
   const respiratoryAcousticEventsRef = useRef<RespiratoryAcousticEvent[]>([]);
   const snoreAnalysisStatusRef = useRef<SnoreAnalysisStatus>("unavailable");
@@ -415,10 +482,20 @@ export default function Home() {
   const chunkNoRef = useRef(0);
   const savedBytesRef = useRef(0);
   const savedDurationRef = useRef(0);
-  const writeChainRef = useRef<Promise<void>>(Promise.resolve());
+  const writeQueueRef = useRef(
+    createBoundedWriteQueue(MAX_PENDING_AUDIO_BYTES),
+  );
+  const analysisWriteQueueRef = useRef(
+    createBoundedWriteQueue(MAX_PENDING_ANALYSIS_BYTES),
+  );
   const nativeMirrorSessionRef = useRef<string | null>(null);
-  const nativeMirrorWriteChainRef = useRef<Promise<void>>(Promise.resolve());
+  const nativeMirrorWriteQueueRef = useRef(
+    createBoundedWriteQueue(MAX_PENDING_MIRROR_BYTES),
+  );
   const nativeMirrorFailedRef = useRef(false);
+  const audioTrackEndedRef = useRef(false);
+  const trackSilenceTimerRef = useRef<number | undefined>(undefined);
+  const analysisEventOverflowRef = useRef(false);
   const stopRecordingRef = useRef<() => void>(() => undefined);
   const samplerRef = useRef<() => void>(() => undefined);
   const writeFailedRef = useRef(false);
@@ -525,17 +602,12 @@ export default function Home() {
   const refresh = useCallback(async () => {
     const requestId = ++refreshRequestRef.current;
     try {
-      const [rows, estimate] = await Promise.all([
-        listRecordings(),
+      const [history, estimate] = await Promise.all([
+        getRecordingHistory(),
         getStorageEstimate().catch(() => ({ used: null, quota: null })),
       ]);
-      const nextJournals: Record<string, NightJournal> = {};
-      await Promise.all(
-        rows.map(async (row) => {
-          const journal = await getJournal(row.id);
-          if (journal) nextJournals[row.id] = journal;
-        }),
-      );
+      const rows = history.recordings;
+      const nextJournals = history.journals;
       if (requestId !== refreshRequestRef.current) return;
       const openNight = selectedNightRef.current;
       if (openNight && !rows.some((row) => row.id === openNight.id)) {
@@ -569,6 +641,33 @@ export default function Home() {
       });
     }
   }, []);
+
+  const latestReportCandidate = useMemo(
+    () => getLatestFinishedRecording(recordings),
+    [recordings],
+  );
+  useEffect(() => {
+    if (!latestReportCandidate) return;
+    let active = true;
+    void Promise.all([
+      getRecording(latestReportCandidate.id),
+      hasRecordingAudio(latestReportCandidate.id),
+    ]).then(
+      ([recording, audioAvailable]) => {
+        if (!active) return;
+        setMorningReportRecording(recording ?? latestReportCandidate);
+        setMorningReportAudioAvailable(audioAvailable);
+      },
+      () => {
+        if (!active) return;
+        setMorningReportRecording(latestReportCandidate);
+        setMorningReportAudioAvailable(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [latestReportCandidate]);
 
   const refreshSettingsWhenForegrounded = useCallback(async () => {
     if (document.visibilityState !== "visible") return;
@@ -725,26 +824,16 @@ export default function Home() {
       ? done.reduce((sum, row) => sum + row.duration, 0) / done.length
       : 0;
   }, [recordings]);
-  const filteredRecordings = useMemo(() => {
-    const query = historySearch.trim().toLocaleLowerCase("ru-RU");
-    const rangeDays = historyRange === "all" ? null : Number(historyRange);
-    const cutoff = rangeDays === null ? 0 : now - rangeDays * 86_400_000;
-    return recordings.filter((recording) => {
-      if (historyStatus !== "all" && recording.status !== historyStatus)
-        return false;
-      if (cutoff && recording.startedAt < cutoff) return false;
-      if (!query) return true;
-      const journalNote = journals[recording.id]?.note ?? "";
-      return [
-        dateLong(recording.startedAt),
-        dateShort(recording.startedAt),
-        journalNote,
-      ]
-        .join(" ")
-        .toLocaleLowerCase("ru-RU")
-        .includes(query);
-    });
-  }, [historyRange, historySearch, historyStatus, journals, now, recordings]);
+  const filteredRecordings = useMemo(
+    () =>
+      filterRecordingHistory(recordings, journals, {
+        search: historySearch,
+        range: historyRange,
+        status: historyStatus,
+        now,
+      }),
+    [historyRange, historySearch, historyStatus, journals, now, recordings],
+  );
   const filteredRecordedSeconds = filteredRecordings.reduce(
     (sum, item) => sum + (item.status !== "recording" ? item.duration : 0),
     0,
@@ -763,6 +852,10 @@ export default function Home() {
       : currentHour < 18
         ? "Добрый день"
         : "Добрый вечер";
+  const dailyQuote = getDailyMotivationalQuote(
+    localDateKey(now),
+    settings.profile,
+  );
 
   const ensureWakeLock = useCallback(async () => {
     if (
@@ -985,6 +1078,7 @@ export default function Home() {
     setMotionSensorStatus("unavailable");
     setMotionEvents([]);
     let pendingMeta: Recording | null = null;
+    let recorderStartSucceeded = false;
     let usedDefaultMicrophone = false;
     let audioTrackEnded = false;
     setNotice(null);
@@ -1064,26 +1158,38 @@ export default function Home() {
           .catch(() => undefined);
       }
       streamRef.current = stream;
-      stream.getAudioTracks().forEach((track) =>
-        track.addEventListener(
-          "ended",
-          () => {
-            audioTrackEnded = true;
-            if (
-              recorderRef.current?.state === "recording" ||
-              recorderRef.current?.state === "paused"
-            ) {
-              writeFailedRef.current = true;
-              setNotice({
-                text: "Микрофон отключился. Сохраняем уже записанную часть ночи.",
-                tone: "warning",
-              });
-              window.setTimeout(() => stopRecordingRef.current(), 0);
-            }
-          },
-          { once: true },
-        ),
-      );
+      stream.getAudioTracks().forEach((track) => {
+        const stopForUnavailableTrack = () => {
+          audioTrackEnded = true;
+          audioTrackEndedRef.current = true;
+          if (
+            recorderRef.current?.state === "recording" ||
+            recorderRef.current?.state === "paused"
+          ) {
+            setNotice({
+              text: "Микрофон отключился или перестал передавать звук. Сохраняем уже записанную часть ночи.",
+              tone: "warning",
+            });
+            window.setTimeout(() => stopRecordingRef.current(), 0);
+          }
+        };
+        track.addEventListener("ended", stopForUnavailableTrack, {
+          once: true,
+        });
+        track.addEventListener("mute", () => {
+          if (trackSilenceTimerRef.current !== undefined)
+            window.clearTimeout(trackSilenceTimerRef.current);
+          trackSilenceTimerRef.current = window.setTimeout(() => {
+            trackSilenceTimerRef.current = undefined;
+            if (track.muted) stopForUnavailableTrack();
+          }, 5_000);
+        });
+        track.addEventListener("unmute", () => {
+          if (trackSilenceTimerRef.current !== undefined)
+            window.clearTimeout(trackSilenceTimerRef.current);
+          trackSilenceTimerRef.current = undefined;
+        });
+      });
       const mimeType = [
         "audio/webm;codecs=opus",
         "audio/ogg;codecs=opus",
@@ -1118,7 +1224,9 @@ export default function Home() {
       await createRecording(meta);
       activeRecordingIdRef.current = id;
       nativeMirrorSessionRef.current = null;
-      nativeMirrorWriteChainRef.current = Promise.resolve();
+      nativeMirrorWriteQueueRef.current = createBoundedWriteQueue(
+        MAX_PENDING_MIRROR_BYTES,
+      );
       nativeMirrorFailedRef.current = false;
       if (macNativeServices) {
         try {
@@ -1136,7 +1244,10 @@ export default function Home() {
       await saveJournal({
         ...blankJournal(id),
         ...eveningContext,
-        devicesUsed: [...eveningDevices],
+        ...(eveningDevices !== undefined
+          ? { devicesUsed: [...eveningDevices] }
+          : {}),
+        remedyUse,
         updatedAt: startedAt,
       }).catch(() =>
         setNotice({
@@ -1144,6 +1255,14 @@ export default function Home() {
           tone: "warning",
         }),
       );
+      if (remedyUse.state === "some" && remedyUse.items.length) {
+        void saveExperimentPreferences({
+          ...experimentPreferences,
+          lastUsed: remedyUse.items,
+        })
+          .then(setExperimentPreferencesState)
+          .catch(() => undefined);
+      }
       pendingMeta = meta;
       // eslint-disable-next-line react-hooks/purity -- this runs only after microphone permission and DB setup.
       startAtRef.current = performance.now();
@@ -1151,10 +1270,16 @@ export default function Home() {
       savedBytesRef.current = 0;
       savedDurationRef.current = 0;
       chunkNoRef.current = 0;
-      writeChainRef.current = Promise.resolve();
+      writeQueueRef.current = createBoundedWriteQueue(MAX_PENDING_AUDIO_BYTES);
+      analysisWriteQueueRef.current = createBoundedWriteQueue(
+        MAX_PENDING_ANALYSIS_BYTES,
+      );
+      audioTrackEndedRef.current = false;
+      analysisEventOverflowRef.current = false;
       writeFailedRef.current = false;
       finalSamplesRef.current = [];
       snoreEventsRef.current = [];
+      snoreAnalysisIntervalsRef.current = [];
       snoreReviewCandidatesRef.current = [];
       respiratoryAcousticEventsRef.current = [];
       setSnoreEventCount(0);
@@ -1172,16 +1297,15 @@ export default function Home() {
               ? elapsedSegmentSeconds(startAtRef.current, performance.now())
               : 0),
         );
-        writeChainRef.current = writeChainRef.current
-          .then(async () => {
-            if (writeFailedRef.current) return;
+        void writeQueueRef.current
+          .enqueue(async () => {
             await savePart(id, index, event.data, chunkEndSecond);
             savedBytesRef.current += event.data.size;
             savedDurationRef.current = Math.max(
               savedDurationRef.current,
               chunkEndSecond,
             );
-          })
+          }, event.data.size)
           .catch((error) => {
             const firstFailure = !writeFailedRef.current;
             writeFailedRef.current = true;
@@ -1191,7 +1315,9 @@ export default function Home() {
                   error instanceof DOMException &&
                   error.name === "QuotaExceededError"
                     ? "Хранилище заполнено. Запись будет остановлена, уже сохранённые фрагменты останутся."
-                    : "Не удалось сохранить аудио. Запись будет остановлена, чтобы не терять следующие фрагменты.",
+                    : error?.name === "WriteQueueCapacityError"
+                      ? "Хранилище не успевает сохранять аудио. Запись остановлена до переполнения памяти; уже сохранённые фрагменты останутся."
+                      : "Не удалось сохранить аудио. Запись будет остановлена, чтобы не терять следующие фрагменты.",
                 tone: "error",
               });
               window.setTimeout(() => stopRecordingRef.current(), 0);
@@ -1199,8 +1325,8 @@ export default function Home() {
           });
         const mirrorSession = nativeMirrorSessionRef.current;
         if (mirrorSession && !nativeMirrorFailedRef.current) {
-          nativeMirrorWriteChainRef.current = nativeMirrorWriteChainRef.current
-            .then(async () => {
+          void nativeMirrorWriteQueueRef.current
+            .enqueue(async () => {
               if (nativeMirrorFailedRef.current) return;
               await writeMirrorChunks(event.data, (bytes) =>
                 invoke<void>("write_export_chunk", {
@@ -1208,15 +1334,19 @@ export default function Home() {
                   bytes,
                 }),
               );
-            })
+            }, event.data.size)
             .catch(async () => {
+              if (nativeMirrorFailedRef.current) return;
               nativeMirrorFailedRef.current = true;
               nativeMirrorSessionRef.current = null;
+              await nativeMirrorWriteQueueRef.current
+                .drain()
+                .catch(() => undefined);
               await invoke("cancel_export_file", {
                 sessionId: mirrorSession,
               }).catch(() => undefined);
               setNotice({
-                text: "Не удалось обновить копию аудио в папке Записи. Основная запись остаётся в хранилище приложения.",
+                text: "Файловая копия не успевает записываться или завершилась с ошибкой, поэтому она отменена; основное аудио продолжает сохраняться в приложении.",
                 tone: "warning",
               });
             });
@@ -1231,6 +1361,10 @@ export default function Home() {
         window.setTimeout(() => stopRecordingRef.current(), 0);
       };
       recorder.onstop = async () => {
+        if (trackSilenceTimerRef.current !== undefined) {
+          window.clearTimeout(trackSilenceTimerRef.current);
+          trackSilenceTimerRef.current = undefined;
+        }
         try {
           await snoreStopRef.current?.catch(() => undefined);
           const detector = snoreDetectorRef.current;
@@ -1244,8 +1378,13 @@ export default function Home() {
             }
           }
           snoreDetectorRef.current = null;
-          await writeChainRef.current;
-          await nativeMirrorWriteChainRef.current.catch(() => undefined);
+          await writeQueueRef.current.drain();
+          await analysisWriteQueueRef.current.drain();
+          await nativeMirrorWriteQueueRef.current
+            .drain()
+            .catch(() => undefined);
+          if (analysisEventOverflowRef.current)
+            snoreAnalysisStatusRef.current = "incomplete";
           const mirrorSession = nativeMirrorSessionRef.current;
           if (mirrorSession) {
             nativeMirrorSessionRef.current = null;
@@ -1280,7 +1419,9 @@ export default function Home() {
               rms: bucket.sum / bucket.count,
               peak: bucket.peak,
             });
-          const finalDuration = writeFailedRef.current
+          const audioIncomplete =
+            writeFailedRef.current || audioTrackEndedRef.current;
+          const finalDuration = audioIncomplete
             ? Math.min(Math.floor(elapsedRef.current), savedDurationRef.current)
             : Math.floor(elapsedRef.current);
           const persistedSamples = finalSamplesRef.current.filter(
@@ -1292,15 +1433,22 @@ export default function Home() {
               ...event,
               endSecond: Math.min(event.endSecond, finalDuration),
             }));
-          if (writeFailedRef.current)
+          if (audioIncomplete) snoreAnalysisStatusRef.current = "incomplete";
+          try {
+            await appendSamples(id, persistedSamples);
+          } catch {
             snoreAnalysisStatusRef.current = "incomplete";
-          await appendSamples(id, persistedSamples);
+            setNotice({
+              text: "Не удалось сохранить часть анализа. Основное аудио сохранено.",
+              tone: "warning",
+            });
+          }
           const finalRecord: Recording = {
             ...meta,
             endedAt: Date.now(),
             duration: finalDuration,
             size: savedBytesRef.current,
-            status: writeFailedRef.current ? "interrupted" : "ready",
+            status: audioIncomplete ? "interrupted" : "ready",
             samples: persistedSamples,
             snoreEvents: persistedEvents,
             respiratoryAcousticEvents: respiratoryAcousticEventsRef.current
@@ -1329,12 +1477,11 @@ export default function Home() {
                 ? " Детектор не запустился, поэтому звуки храпа не анализировались."
                 : " Анализ завершился не полностью; метки могут быть неполными.";
           setNotice({
-            text: writeFailedRef.current
+            text: audioIncomplete
               ? "Запись сохранена не полностью — проверьте её перед использованием."
               : `Ночь сохранена на этом устройстве.${analysisSummary}`,
             tone:
-              writeFailedRef.current ||
-              snoreAnalysisStatusRef.current !== "ready"
+              audioIncomplete || snoreAnalysisStatusRef.current !== "ready"
                 ? "warning"
                 : "success",
           });
@@ -1435,16 +1582,23 @@ export default function Home() {
               const existing = snoreEventsRef.current.findIndex(
                 (item) => item.id === event.id,
               );
-              if (existing < 0) snoreEventsRef.current.push(event);
-              else snoreEventsRef.current[existing] = event;
+              if (existing < 0) {
+                if (snoreEventsRef.current.length >= MAX_SESSION_SNORE_EVENTS) {
+                  analysisEventOverflowRef.current = true;
+                  snoreAnalysisStatusRef.current = "incomplete";
+                  return;
+                }
+                snoreEventsRef.current.push(event);
+              } else snoreEventsRef.current[existing] = event;
               snoreEventsRef.current.sort(
                 (a, b) => a.startSecond - b.startSecond,
               );
               setSnoreEventCount(snoreEventsRef.current.length);
-              writeChainRef.current = writeChainRef.current
-                .then(async () => {
-                  await saveSnoreEvent(id, event);
-                })
+              void analysisWriteQueueRef.current
+                .enqueue(
+                  () => saveSnoreEvent(id, event),
+                  256 + (event.personalizationEmbedding?.length ?? 0) * 8,
+                )
                 .catch(() => {
                   snoreAnalysisStatusRef.current = "incomplete";
                   setNotice({
@@ -1484,14 +1638,22 @@ export default function Home() {
                 const existing = respiratoryAcousticEventsRef.current.findIndex(
                   (item) => item.id === event.id,
                 );
-                if (existing < 0)
+                if (existing < 0) {
+                  if (
+                    respiratoryAcousticEventsRef.current.length >=
+                    MAX_SESSION_RESPIRATORY_EVENTS
+                  ) {
+                    analysisEventOverflowRef.current = true;
+                    snoreAnalysisStatusRef.current = "incomplete";
+                    return;
+                  }
                   respiratoryAcousticEventsRef.current.push(event);
-                else respiratoryAcousticEventsRef.current[existing] = event;
+                } else respiratoryAcousticEventsRef.current[existing] = event;
                 respiratoryAcousticEventsRef.current.sort(
                   (a, b) => a.startSecond - b.startSecond,
                 );
-                writeChainRef.current = writeChainRef.current
-                  .then(() => saveRespiratoryAcousticEvent(id, event))
+                void analysisWriteQueueRef.current
+                  .enqueue(() => saveRespiratoryAcousticEvent(id, event), 256)
                   .catch(() => {
                     snoreAnalysisStatusRef.current = "incomplete";
                     setNotice({
@@ -1500,8 +1662,17 @@ export default function Home() {
                     });
                   });
               },
+              onAnalyzedWindow: (startSecond, endSecond) => {
+                const windows = snoreAnalysisIntervalsRef.current;
+                const previous = windows.at(-1);
+                if (previous && startSecond <= previous.endSecond + 0.01)
+                  previous.endSecond = Math.max(previous.endSecond, endSecond);
+                else windows.push({ startSecond, endSecond });
+                meta.snoreAnalysisIntervals = windows;
+              },
             },
           );
+          meta.snoreModelVersion = snoreDetectorRef.current.modelVersion;
           snoreAnalysisStatusRef.current = "ready";
           meta.snoreAnalysisStatus = "ready";
           void updateSnoreAnalysisStatus(id, "ready").catch(() => undefined);
@@ -1540,7 +1711,17 @@ export default function Home() {
       // eslint-disable-next-line react-hooks/purity -- this is the recorder-start event path.
       startAtRef.current = performance.now();
       recorder.start(10_000);
+      recorderStartSucceeded = true;
+      autoStopTargetRef.current = resolveNextAutoStopTarget({
+        mode: settingsRef.current.nightAutomation.autoStopMode,
+        now,
+        clock: settingsRef.current.nightAutomation.autoStopAt,
+        primaryAlarm: settingsRef.current.alarm,
+        extraAlarms: settingsRef.current.alarm.extraSchedules,
+      });
       setMode("recording");
+      if (settingsRef.current.nightAutomation.nightModeEnabled)
+        setPage("record");
       if (usedDefaultMicrophone)
         setNotice({
           text: "Выбранный микрофон недоступен. Запись продолжится через микрофон по умолчанию.",
@@ -1603,11 +1784,14 @@ export default function Home() {
           };
           const pending = finalSamplesRef.current.splice(0, 12);
           if (pending.length)
-            writeChainRef.current = writeChainRef.current
-              .then(() => appendSamples(id, pending))
+            void analysisWriteQueueRef.current
+              .enqueue(() => appendSamples(id, pending), pending.length * 32)
               .catch(() => {
-                writeFailedRef.current = true;
-                window.setTimeout(() => stopRecordingRef.current(), 0);
+                snoreAnalysisStatusRef.current = "incomplete";
+                setNotice({
+                  text: "Не удалось сохранить часть данных анализа; аудиозапись продолжится.",
+                  tone: "warning",
+                });
               });
         }
         rafRef.current = window.setTimeout(tick, 100);
@@ -1632,20 +1816,39 @@ export default function Home() {
         recorderRef.current.stop();
       if (audioContextRef.current)
         void audioContextRef.current.close().catch(() => undefined);
-      if (pendingMeta)
-        void finishRecording({
-          ...pendingMeta,
-          status: "interrupted",
-          // eslint-disable-next-line react-hooks/purity -- this executes after recorder startup fails.
-          endedAt: Date.now(),
-          duration: Math.floor(elapsedRef.current),
-          snoreEvents: snoreEventsRef.current,
-          respiratoryAcousticEvents: respiratoryAcousticEventsRef.current,
-          snoreReviewCandidates: snoreReviewCandidatesRef.current,
-          snoreAnalysisStatus: "incomplete",
-        })
-          .then(refresh)
-          .catch(() => undefined);
+      if (pendingMeta) {
+        if (
+          !recorderStartSucceeded &&
+          recorderRef.current?.state === "inactive" &&
+          chunkNoRef.current === 0
+        ) {
+          await finishRecording({
+            ...pendingMeta,
+            // eslint-disable-next-line react-hooks/purity -- failure cleanup is an explicit user-triggered start action.
+            endedAt: Date.now(),
+            duration: 0,
+            size: savedBytesRef.current,
+            status: "interrupted",
+            snoreAnalysisStatus: "unavailable",
+          }).catch(() => undefined);
+          await removeRecording(pendingMeta.id).catch(() => undefined);
+          await refresh();
+        } else {
+          void finishRecording({
+            ...pendingMeta,
+            status: "interrupted",
+            // eslint-disable-next-line react-hooks/purity -- this executes after recorder startup fails.
+            endedAt: Date.now(),
+            duration: Math.floor(elapsedRef.current),
+            snoreEvents: snoreEventsRef.current,
+            respiratoryAcousticEvents: respiratoryAcousticEventsRef.current,
+            snoreReviewCandidates: snoreReviewCandidatesRef.current,
+            snoreAnalysisStatus: "incomplete",
+          })
+            .then(refresh)
+            .catch(() => undefined);
+        }
+      }
       activeRecordingIdRef.current = null;
       setMode("idle");
       void sleepAssertionLock.setWanted(false).catch(() => undefined);
@@ -1654,6 +1857,8 @@ export default function Home() {
         NotAllowedError: isEmbeddedPreview
           ? "Встроенное окно не получило разрешение на микрофон. Откройте preview в отдельной вкладке и разрешите доступ."
           : "Нет доступа к микрофону. Разрешите запись в настройках системы или браузера.",
+        TimeoutError:
+          "Запрос разрешения на микрофон не завершился. Проверьте системный диалог и попробуйте начать запись снова.",
         NotFoundError:
           "Микрофон не найден. Подключите его и попробуйте ещё раз.",
         NotReadableError:
@@ -1697,6 +1902,7 @@ export default function Home() {
   const stopRecording = useCallback(() => {
     const recorder = recorderRef.current;
     if (!recorder || recorder.state === "inactive") return false;
+    autoStopTargetRef.current = null;
     elapsedRef.current = elapsedAtStop(
       elapsedRef.current,
       startAtRef.current,
@@ -1724,6 +1930,59 @@ export default function Home() {
   useEffect(() => {
     stopRecordingRef.current = stopRecording;
   }, [stopRecording]);
+
+  useEffect(() => {
+    if (mode !== "recording") return;
+    autoStopTargetRef.current = resolveNextAutoStopTarget({
+      mode: settings.nightAutomation.autoStopMode,
+      now: Date.now(),
+      clock: settings.nightAutomation.autoStopAt,
+      primaryAlarm: settings.alarm,
+      extraAlarms: settings.alarm.extraSchedules,
+    });
+  }, [mode, settings.alarm, settings.nightAutomation]);
+
+  useEffect(() => {
+    if (mode !== "recording") return;
+    let stopped = false;
+    const check = () => {
+      if (stopped || recorderRef.current?.state === "inactive") return;
+      const activeSeconds =
+        elapsedRef.current +
+        (pausedRef.current
+          ? 0
+          : elapsedSegmentSeconds(startAtRef.current, performance.now()));
+      const reason = evaluateAutoStop({
+        mode: settingsRef.current.nightAutomation.autoStopMode,
+        elapsedSeconds: activeSeconds,
+        durationHours: settingsRef.current.nightAutomation.autoStopHours,
+        now: Date.now(),
+        targetTimestamp: autoStopTargetRef.current,
+      });
+      if (!reason) return;
+      stopped = true;
+      autoStopTargetRef.current = null;
+      setNotice({
+        text:
+          reason === "duration"
+            ? "Достигнута заданная длительность. Завершаем и сохраняем ночь."
+            : "Наступило заданное местное время. Завершаем и сохраняем ночь.",
+        tone: "info",
+      });
+      stopRecordingRef.current();
+    };
+    const timer = window.setInterval(check, 1_000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    check();
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [mode, paused]);
 
   const togglePause = () => {
     const recorder = recorderRef.current;
@@ -1790,6 +2049,7 @@ export default function Home() {
   const pauseAudioPlayback = () => {
     openNightRequestRef.current += 1;
     selectedNightRef.current = null;
+    setSelectedEventTarget(null);
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.removeAttribute("src");
@@ -1809,13 +2069,30 @@ export default function Home() {
     try {
       const result = await exportRecording(night.id);
       if (requestId !== openNightRequestRef.current) return;
+      selectedNightRef.current = result.recording;
+      setSelectedNight(result.recording);
       const url = URL.createObjectURL(result.blob);
       previousUrlRef.current = url;
       setPlayerUrl(url);
-    } catch {
+      if (result.audioIntegrity.isIncomplete)
+        setNotice({
+          text:
+            result.audioIntegrity.missingPartCount > 0
+              ? `Запись неполная: доступно ${result.audioIntegrity.partCount} фрагментов, пропущено ${result.audioIntegrity.missingPartCount}. Доступные фрагменты можно прослушать; проверьте их перед использованием.`
+              : "Размер или длительность аудио отличаются от метаданных записи. Доступное аудио можно прослушать; проверьте его перед использованием.",
+          tone: "warning",
+        });
+    } catch (error) {
       if (requestId !== openNightRequestRef.current) return;
+      selectedNightRef.current = null;
+      setSelectedEventTarget(null);
+      setSelectedNight(null);
+      setPlayerUrl(null);
       setNotice({
-        text: "Аудиозапись не удалось открыть. Возможно, она была удалена из хранилища браузера.",
+        text:
+          error instanceof Error
+            ? `Аудиозапись не удалось открыть: ${error.message} Нажмите на ночь, чтобы повторить попытку.`
+            : "Аудиозапись не удалось открыть. Нажмите на ночь, чтобы повторить попытку.",
         tone: "error",
       });
     }
@@ -1896,12 +2173,20 @@ export default function Home() {
         return;
       }
       const fileName = recordingAudioFileName(night, result.blob.type);
-      await saveBlob(
+      const saved = await saveBlob(
         result.blob,
         fileName,
         "Аудиофайл сохранён в выбранную папку.",
         "Скачивание аудиофайла начато; папку сохранения определяет браузер.",
       );
+      if (saved && result.audioIntegrity.isIncomplete)
+        setNotice({
+          text:
+            result.audioIntegrity.missingPartCount > 0
+              ? `Экспортирована доступная часть записи. Не хватает ${result.audioIntegrity.missingPartCount} фрагментов; размер или длительность также могут отличаться от сохранённых метаданных.`
+              : "Аудио экспортировано, но размер или длительность отличаются от сохранённых метаданных.",
+          tone: "warning",
+        });
     } catch (error) {
       setNotice({
         text:
@@ -1992,14 +2277,21 @@ export default function Home() {
         throw new Error(
           "Запись всё ещё активна. Завершите её перед удалением.",
         );
-      if (macNativeServices)
-        await invoke("delete_recording_mirror", { recordingId: night.id });
       await removeRecording(night.id);
+      let mirrorCleanupFailed = false;
+      if (macNativeServices)
+        try {
+          await invoke("delete_recording_mirror", { recordingId: night.id });
+        } catch {
+          mirrorCleanupFailed = true;
+        }
       await refresh();
       if (selectedNight?.id === night.id) pauseAudioPlayback();
       setNotice({
-        text: "Запись и заметка удалены с этого устройства.",
-        tone: "success",
+        text: mirrorCleanupFailed
+          ? "Запись и заметка удалены из приложения, но файловая копия не очищена. Повторите очистку папки через настройки хранилища."
+          : "Запись и заметка удалены с этого устройства.",
+        tone: mirrorCleanupFailed ? "warning" : "success",
       });
     } catch (error) {
       setNotice({
@@ -2010,6 +2302,19 @@ export default function Home() {
         tone: "error",
       });
     }
+  };
+
+  const saveMorningCheckIn = async (
+    recordingId: string,
+    morningCheckIn: MorningCheckIn,
+  ) => {
+    const current = journals[recordingId] ?? blankJournal(recordingId);
+    const updatedAt = Math.max(Date.now(), current.updatedAt + 1);
+    await saveJournal(
+      { ...current, morningCheckIn, updatedAt },
+      current.updatedAt,
+    );
+    await refresh();
   };
 
   const saveNightJournal = async (journal: NightJournal) => {
@@ -2255,7 +2560,11 @@ export default function Home() {
         <div className="record-buttons">
           {mode === "recording" && (
             <>
-              <button className="button-pause" onClick={togglePause}>
+              <button
+                className="button-pause"
+                onClick={togglePause}
+                disabled={settings.nightAutomation.lockControls}
+              >
                 {paused ? (
                   <Play size={16} fill="currentColor" />
                 ) : (
@@ -2272,6 +2581,7 @@ export default function Home() {
         <button
           type="button"
           className="record-alarm-shortcut"
+          hidden={mode === "recording" && settings.nightAutomation.lockControls}
           onClick={() => setShowAlarmPanel(true)}
         >
           <Clock3 size={15} />
@@ -2334,9 +2644,56 @@ export default function Home() {
           </div>
         </div>
       </div>
+      <aside className="daily-quote-card" aria-label="Мотивация на сегодня">
+        <Sparkles size={17} aria-hidden="true" />
+        <div>
+          <span>МЫСЛЬ НА СЕГОДНЯ</span>
+          <p>«{dailyQuote.quote}»</p>
+          <small>
+            {dailyQuote.personalized
+              ? `${dailyQuote.greeting}, сегодняшняя мысль подобрана для вас.`
+              : "Добавьте имя в профиле, чтобы видеть персональное обращение."}
+          </small>
+        </div>
+      </aside>
       <div className="overview-grid">
         <div className="overview-primary">
           {renderRecordCard()}
+          <MorningReport
+            recordings={recordings}
+            latest={
+              morningReportRecording?.id === latestReportCandidate?.id
+                ? morningReportRecording
+                : null
+            }
+            audioAvailable={
+              morningReportRecording?.id === latestReportCandidate?.id
+                ? morningReportAudioAvailable
+                : null
+            }
+            loading={Boolean(
+              latestReportCandidate &&
+              morningReportRecording?.id !== latestReportCandidate.id,
+            )}
+            journal={
+              morningReportRecording
+                ? journals[morningReportRecording.id]
+                : undefined
+            }
+            onRecord={() => void startRecording()}
+            onOpen={(recording, eventId, mode) => {
+              void openNight(recording);
+              setSelectedEventTarget(
+                eventId && mode
+                  ? { recordingId: recording.id, eventId, mode }
+                  : null,
+              );
+            }}
+            onJournal={(recording) => setJournalNight(recording)}
+            onSaveCheckIn={saveMorningCheckIn}
+            onTrends={() => setPage("trends")}
+            onExport={(recording) => void downloadNight(recording)}
+          />
           <button
             type="button"
             className="overview-alarm-card"
@@ -2534,17 +2891,34 @@ export default function Home() {
             <button
               key={key}
               type="button"
-              className={`journal-flag ${eveningContext[key] ? "checked" : ""}`}
-              aria-pressed={eveningContext[key]}
+              className={`journal-flag ${eveningContext[key] === true ? "checked" : ""}`}
+              aria-pressed={eveningContext[key] === true}
+              aria-label={`${label}: ${eveningContext[key] === undefined ? "не указано" : eveningContext[key] ? "да" : "нет"}. Нажмите, чтобы изменить`}
               onClick={() =>
                 setEveningContext((current) => ({
                   ...current,
-                  [key]: !current[key],
+                  [key]:
+                    current[key] === undefined
+                      ? true
+                      : current[key]
+                        ? false
+                        : undefined,
                 }))
               }
             >
-              {eveningContext[key] ? <Check size={14} /> : <Plus size={14} />}
-              {label}
+              {eveningContext[key] === true ? (
+                <Check size={14} />
+              ) : eveningContext[key] === false ? (
+                <X size={14} />
+              ) : (
+                <Plus size={14} />
+              )}
+              {label}:{" "}
+              {eveningContext[key] === undefined
+                ? "Не указано"
+                : eveningContext[key]
+                  ? "Да"
+                  : "Нет"}
             </button>
           ))}
         </div>
@@ -2553,12 +2927,30 @@ export default function Home() {
             Средства и устройства этой ночью
           </span>
           <p className="device-use-hint">
-            Отметьте всё, что планируете использовать во время сна. Ничего не
-            выбрано — приложение запишет «без отмеченного устройства».
+            Не указано, явное «не использовал» и выбранные средства — разные
+            состояния. Расчёты учитывают только явно отмеченное.
           </p>
           <div className="journal-flags">
+            <button
+              type="button"
+              className={`journal-flag ${eveningDevices !== undefined && eveningDevices.length === 0 ? "checked" : ""}`}
+              aria-pressed={
+                eveningDevices !== undefined && eveningDevices.length === 0
+              }
+              onClick={() => setEveningDevices([])}
+            >
+              Не использовал средства
+            </button>
+            <button
+              type="button"
+              className={`journal-flag ${eveningDevices === undefined ? "checked" : ""}`}
+              aria-pressed={eveningDevices === undefined}
+              onClick={() => setEveningDevices(undefined)}
+            >
+              Не указано
+            </button>
             {SLEEP_DEVICE_OPTIONS.map(({ id, label }) => {
-              const selected = eveningDevices.includes(id);
+              const selected = eveningDevices?.includes(id) ?? false;
               return (
                 <button
                   key={id}
@@ -2566,11 +2958,12 @@ export default function Home() {
                   className={`journal-flag ${selected ? "checked" : ""}`}
                   aria-pressed={selected}
                   onClick={() =>
-                    setEveningDevices((current) =>
-                      current.includes(id)
-                        ? current.filter((device) => device !== id)
-                        : [...current, id],
-                    )
+                    setEveningDevices((current) => {
+                      const devices = current ?? [];
+                      return devices.includes(id)
+                        ? devices.filter((device) => device !== id)
+                        : [...devices, id];
+                    })
                   }
                 >
                   {selected ? <Check size={14} /> : <Plus size={14} />}
@@ -2580,6 +2973,16 @@ export default function Home() {
             })}
           </div>
         </div>
+        <RemedyUsePicker
+          value={remedyUse}
+          options={experimentPreferences.remedies}
+          lastUsed={experimentPreferences.lastUsed}
+          disabled={mode !== "idle"}
+          onChange={setRemedyUse}
+          onPreferencesChange={async (next) =>
+            setExperimentPreferencesState(await saveExperimentPreferences(next))
+          }
+        />
         <p className="journal-privacy">
           Отметки нужны для личной аналитики, а не для выбора лечения. Не
           начинайте и не прекращайте назначенное лечение по данным приложения.
@@ -2659,7 +3062,13 @@ export default function Home() {
               <span>Период</span>
               <select
                 value={historyRange}
-                onChange={(event) => setHistoryRange(event.target.value)}
+                onChange={(event) =>
+                  setHistoryRange(
+                    event.target.value === "all"
+                      ? "all"
+                      : (Number(event.target.value) as 7 | 30 | 90),
+                  )
+                }
               >
                 <option value="all">За всё время</option>
                 <option value="7">Последние 7 дней</option>
@@ -2813,20 +3222,53 @@ export default function Home() {
           <div className="trend-card">
             <div className="card-heading">
               <div>
-                <h2>Последние 14 дней</h2>
-                <p>Продолжительность записи по ночам</p>
+                <h2>Продолжительность за выбранный период</h2>
+                <p>
+                  Записи сгруппированы по локальным датам; длинные диапазоны
+                  объединены в интервалы до 90 столбцов.
+                </p>
               </div>
               <span className="legend-label">
                 <i /> ЧАСЫ ЗАПИСИ
               </span>
             </div>
-            <WeekBars recordings={recordings} now={now} days={14} />
+            <WeekBars
+              recordings={recordings}
+              now={now}
+              period={trendAnalyticsPeriod}
+            />
           </div>
           <CandidateSoundTrend
             recordings={recordings}
             now={now}
             rangeDays={trendRangeDays}
             onRangeChange={setTrendRangeDays}
+            analyticsPeriod={trendAnalyticsPeriod}
+            onAnalyticsPeriodChange={setTrendAnalyticsPeriod}
+            onOpenNight={(recordingId) => {
+              const night = recordings.find(
+                (recording) => recording.id === recordingId,
+              );
+              if (night) void openNight(night);
+            }}
+          />
+          <TrendAnalytics
+            recordings={recordings}
+            journals={journals}
+            now={now}
+            period={trendAnalyticsPeriod}
+            onPeriodChange={setTrendAnalyticsPeriod}
+            onOpenNight={(recordingId) => {
+              const night = recordings.find(
+                (recording) => recording.id === recordingId,
+              );
+              if (night) void openNight(night);
+            }}
+          />
+          <PersonalInsightsPanel
+            recordings={recordings}
+            journals={journals}
+            now={now}
             onOpenNight={(recordingId) => {
               const night = recordings.find(
                 (recording) => recording.id === recordingId,
@@ -2839,6 +3281,7 @@ export default function Home() {
             journals={journals}
             now={now}
             rangeDays={trendRangeDays}
+            analyticsPeriod={trendAnalyticsPeriod}
           />
           <div className="trend-card sound-trend">
             <div className="card-heading">
@@ -2864,6 +3307,12 @@ export default function Home() {
       ) : (
         <>
           <EmptyNights onStart={() => setPage("record")} />
+          <PersonalInsightsPanel
+            recordings={recordings}
+            journals={journals}
+            now={now}
+            onOpenNight={() => undefined}
+          />
           <SleepDiaryAnalyticsPanel
             recordings={recordings}
             journals={journals}
@@ -2937,6 +3386,13 @@ export default function Home() {
     </>
   );
 
+  const handleBedtimeReminder = useCallback(() => {
+    setNotice({
+      text: "Напоминание о подготовке ко сну. Микрофон не запускается автоматически.",
+      tone: "info",
+    });
+  }, []);
+
   const renderSettings = () => (
     <>
       <PageHeading
@@ -2955,6 +3411,19 @@ export default function Home() {
         inert={!settingsLoaded || settingsSaveState === "saving"}
       >
         <div className="settings-main">
+          <NightAutomationPanel
+            settings={settings.nightAutomation}
+            alarm={settings.alarm}
+            onChange={(value) =>
+              updateSettingsDraft((current) => ({
+                ...current,
+                nightAutomation: value,
+              }))
+            }
+            onReminder={handleBedtimeReminder}
+            recordings={recordings}
+            now={now}
+          />
           <section className="settings-card profile-settings">
             <div className="settings-heading">
               <div className="settings-icon">
@@ -3311,6 +3780,16 @@ export default function Home() {
                       const mirrored = new Set(
                         await invoke<string[]>("list_recording_mirrors"),
                       );
+                      const recordingIds = new Set(
+                        recordings.map((recording) => recording.id),
+                      );
+                      const orphanedMirrorIds = [...mirrored].filter(
+                        (id) => !recordingIds.has(id),
+                      );
+                      for (const id of orphanedMirrorIds)
+                        await invoke("delete_recording_mirror", {
+                          recordingId: id,
+                        });
                       const missing = recordings.filter(
                         (recording) =>
                           recording.status !== "recording" &&
@@ -3348,8 +3827,8 @@ export default function Home() {
                       await invoke("open_recordings_folder");
                       setNotice({
                         text:
-                          missing.length > 0
-                            ? `Папка открыта. Подготовлено файлов: ${missing.length}.`
+                          missing.length > 0 || orphanedMirrorIds.length > 0
+                            ? `Папка открыта. Создано копий: ${missing.length}; очищено лишних копий: ${orphanedMirrorIds.length}.`
                             : "Папка записей открыта в Finder.",
                         tone: "success",
                       });
@@ -3435,6 +3914,21 @@ export default function Home() {
             </button>
           </section>
           <section className="settings-card data-settings">
+            <StoragePanel
+              bitrate={settings.bitrate}
+              now={now}
+              recordingActive={mode !== "idle"}
+              openRecordingId={selectedNight?.id ?? null}
+              onOpenRecording={(id) => {
+                const recording = recordings.find((item) => item.id === id);
+                if (recording) {
+                  setPage("nights");
+                  // eslint-disable-next-line react-hooks/refs -- StoragePanel invokes this on user interaction.
+                  void openNight(recording);
+                }
+              }}
+              onDataChanged={refresh}
+            />
             <div className="settings-heading">
               <div className="settings-icon">
                 <ArrowDownToLine size={18} />
@@ -3444,6 +3938,7 @@ export default function Home() {
                 <p>Заберите данные или очистите локальное хранилище.</p>
               </div>
             </div>
+            <BackupPanel recordingActive={mode === "recording"} />
             <div className="data-actions">
               <button
                 className="outline-button"
@@ -3492,22 +3987,22 @@ export default function Home() {
                     )
                   )
                     return;
+                  let localStoreCleared = false;
                   try {
-                    // eslint-disable-next-line react-hooks/refs -- invoked by the user to stop the active player before clearing data.
                     pauseAudioPlayback();
-                    if (macNativeServices)
-                      await invoke("clear_recording_mirrors");
                     await clearAllData();
-                    await resetPersonalExamples();
+                    localStoreCleared = true;
                     settingsRef.current = DEFAULT_SETTINGS;
                     persistedSettingsRef.current = DEFAULT_SETTINGS;
                     setSettings(DEFAULT_SETTINGS);
                     setSetupRequired(true);
+                    await resetPersonalExamples();
+                    if (macNativeServices)
+                      await invoke("clear_recording_mirrors");
                     setPage("overview");
                     setHistorySearch("");
                     setHistoryRange("all");
                     setHistoryStatus("all");
-                    // eslint-disable-next-line react-hooks/refs -- refresh runs only after this click.
                     await refresh();
                     setNotice({
                       text: "Все записи, заметки и настройки удалены с этого устройства.",
@@ -3515,11 +4010,12 @@ export default function Home() {
                     });
                   } catch (error) {
                     setNotice({
-                      text:
-                        error instanceof Error
+                      text: localStoreCleared
+                        ? `Основные записи удалены, но очистка дополнительных данных завершилась ошибкой: ${error instanceof Error ? error.message : "неизвестная ошибка"}. Повторите очистку, чтобы завершить её.`
+                        : error instanceof Error
                           ? error.message
                           : "Не удалось полностью очистить хранилище. Попробуйте ещё раз.",
-                      tone: "error",
+                      tone: localStoreCleared ? "warning" : "error",
                     });
                   }
                 }}
@@ -3755,12 +4251,17 @@ export default function Home() {
           if (!currentRecording) throw new Error("Запись не найдена.");
           if (currentRecording.status === "recording")
             throw new Error("Сначала завершите активную запись.");
-          if (macNativeServices)
-            await invoke("delete_recording_mirror", { recordingId: id });
           await removeRecording(id);
+          let mirrorCleanupPending = false;
+          if (macNativeServices)
+            try {
+              await invoke("delete_recording_mirror", { recordingId: id });
+            } catch {
+              mirrorCleanupPending = true;
+            }
           if (selectedNightRef.current?.id === id) pauseAudioPlayback();
           await refresh();
-          return { deleted: id };
+          return { deleted: id, mirrorCleanupPending };
         }
         case "data.clear": {
           if (
@@ -3769,16 +4270,32 @@ export default function Home() {
           )
             throw new Error("Завершите запись перед очисткой данных.");
           pauseAudioPlayback();
-          if (macNativeServices) await invoke("clear_recording_mirrors");
-          await clearAllData();
-          await resetPersonalExamples();
-          settingsRef.current = DEFAULT_SETTINGS;
-          persistedSettingsRef.current = DEFAULT_SETTINGS;
-          setSettings(DEFAULT_SETTINGS);
-          setSetupRequired(true);
-          setPage("overview");
-          await refresh();
-          return { cleared: true };
+          let primaryStoreCleared = false;
+          try {
+            await clearAllData();
+            primaryStoreCleared = true;
+            settingsRef.current = DEFAULT_SETTINGS;
+            persistedSettingsRef.current = DEFAULT_SETTINGS;
+            setSettings(DEFAULT_SETTINGS);
+            setSetupRequired(true);
+            await resetPersonalExamples();
+            if (macNativeServices) await invoke("clear_recording_mirrors");
+            setPage("overview");
+            await refresh();
+            return { cleared: true };
+          } catch (error) {
+            if (primaryStoreCleared)
+              return {
+                cleared: true,
+                partial: true,
+                retryable: true,
+                error:
+                  error instanceof Error
+                    ? error.message
+                    : "Не удалось очистить дополнительные данные.",
+              };
+            throw error;
+          }
         }
         default:
           throw new Error(`Неизвестная команда приложения: ${method}`);
@@ -3858,21 +4375,32 @@ export default function Home() {
     nights: "История",
     trends: "Динамика",
     journal: "Дневник",
+    experiments: "Мои эксперименты",
+    reports: "Отчёт PDF",
     settings: "Настройки",
   };
   return (
-    <main className="app-shell" id="home">
+    <main
+      className={`app-shell ${mode === "recording" && settings.nightAutomation.nightModeEnabled ? "night-mode-active" : ""} ${mode === "recording" && settings.nightAutomation.hideSecondary ? "night-mode-minimal" : ""} ${mode === "recording" && settings.nightAutomation.lockControls ? "night-controls-locked" : ""}`}
+      id="home"
+    >
       <aside
         ref={mobileSidebarRef}
-        inert={narrow && !mobileMenu}
         tabIndex={-1}
         className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}
+        inert={
+          (narrow && !mobileMenu) ||
+          (mode === "recording" && settings.nightAutomation.lockControls)
+        }
         aria-label="Боковая панель"
       >
         {renderSidebar()}
       </aside>
       <div className="main-area">
-        <header className="topbar">
+        <header
+          className="topbar"
+          inert={mode === "recording" && settings.nightAutomation.lockControls}
+        >
           <button
             ref={mobileMenuButtonRef}
             className="mobile-menu"
@@ -3934,6 +4462,39 @@ export default function Home() {
           {page === "nights" && renderNights()}
           {page === "trends" && renderTrends()}
           {page === "journal" && renderJournal()}
+          {page === "experiments" && (
+            <>
+              <PageHeading
+                eyebrow="ЛИЧНЫЕ НАБЛЮДЕНИЯ"
+                title="Мои эксперименты"
+                subtitle="Фиксируйте выбранные изменения и сравнивайте только то, что отметили фактически."
+              />
+              <ExperimentsPanel
+                recordings={recordings}
+                journals={journals}
+                now={now}
+                onOpenNight={(id) => {
+                  const night = recordings.find((row) => row.id === id);
+                  if (night) void openNight(night);
+                }}
+              />
+            </>
+          )}
+          {page === "reports" && (
+            <>
+              <PageHeading
+                eyebrow="ДЛЯ ЛИЧНОГО ПРОСМОТРА"
+                title="Отчёт о наблюдениях"
+                subtitle="Предварительный просмотр локального документа для печати или сохранения в PDF."
+              />
+              <PdfReportPanel
+                recordings={recordings}
+                journals={journals}
+                now={now}
+                settings={settings}
+              />
+            </>
+          )}
           {page === "settings" && renderSettings()}
           {settingsLoaded && (
             <AlarmPanel
@@ -3997,6 +4558,8 @@ export default function Home() {
           journal={journals[selectedNight.id]}
           url={playerUrl}
           audioRef={audioRef}
+          eventTarget={selectedEventTarget}
+          onEventTargetHandled={() => setSelectedEventTarget(null)}
           onClose={pauseAudioPlayback}
           onDownload={() => downloadNight(selectedNight)}
           onJournal={() => {
@@ -4064,6 +4627,10 @@ export default function Home() {
         <JournalEditor
           night={journalNight}
           initial={journals[journalNight.id] ?? blankJournal(journalNight.id)}
+          remedyOptions={experimentPreferences}
+          onPreferencesChange={async (next) =>
+            setExperimentPreferencesState(await saveExperimentPreferences(next))
+          }
           onClose={() => setJournalNight(null)}
           onSave={saveNightJournal}
         />
@@ -4474,36 +5041,109 @@ function WeekBars({
   recordings,
   now,
   days = 7,
+  period,
 }: {
   recordings: Recording[];
   now: number;
   days?: number;
+  period?: AnalyticsPeriod;
 }) {
-  const items = Array.from({ length: days }, (_, index) => {
-    const date = new Date(now);
-    date.setHours(12, 0, 0, 0);
-    date.setDate(date.getDate() - (days - index - 1));
-    const start = new Date(date);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    const nights = recordings.filter(
-      (night) =>
-        night.startedAt >= start.getTime() && night.startedAt < end.getTime(),
-    );
-    return {
-      date,
-      duration: nights.reduce((sum, night) => sum + night.duration, 0) / 3600,
-      count: nights.length,
-    };
-  });
+  const items = period
+    ? (() => {
+        const bounds = getPeriodBounds(period, now);
+        if (!bounds) return [];
+        const first = new Date(bounds.start);
+        const last = new Date(bounds.end - 1);
+        const firstUtc = Date.UTC(
+          first.getFullYear(),
+          first.getMonth(),
+          first.getDate(),
+        );
+        const lastUtc = Date.UTC(
+          last.getFullYear(),
+          last.getMonth(),
+          last.getDate(),
+        );
+        const calendarDays = Math.max(
+          1,
+          Math.floor((lastUtc - firstUtc) / 86_400_000) + 1,
+        );
+        const daysPerBucket = Math.max(1, Math.ceil(calendarDays / 90));
+        const bucketCount = Math.ceil(calendarDays / daysPerBucket);
+        const buckets = Array.from({ length: bucketCount }, (_, index) => {
+          const dayOffset = index * daysPerBucket;
+          const startDate = new Date(
+            first.getFullYear(),
+            first.getMonth(),
+            first.getDate() + dayOffset,
+            12,
+          );
+          const bucketDayCount = Math.min(
+            daysPerBucket,
+            calendarDays - dayOffset,
+          );
+          const endDate = new Date(
+            first.getFullYear(),
+            first.getMonth(),
+            first.getDate() + dayOffset + bucketDayCount - 1,
+            12,
+          );
+          return {
+            date: startDate,
+            endDate,
+            bucketDayCount,
+            duration: 0,
+            count: 0,
+          };
+        });
+        const included = filterAnalyticsPeriod(recordings, period, now);
+        for (const night of included) {
+          const key = analyticsLocalDateKey(night.startedAt);
+          const [year, month, day] = key.split("-").map(Number);
+          const offset = Math.floor(
+            (Date.UTC(year, month - 1, day) - firstUtc) / 86_400_000,
+          );
+          const bucketIndex = Math.floor(offset / daysPerBucket);
+          const bucket = buckets[bucketIndex];
+          if (!bucket) continue;
+          bucket.duration += night.duration / 3_600;
+          bucket.count += 1;
+        }
+        return buckets;
+      })()
+    : Array.from({ length: days }, (_, index) => {
+        const date = new Date(now);
+        date.setHours(12, 0, 0, 0);
+        date.setDate(date.getDate() - (days - index - 1));
+        const start = new Date(date);
+        start.setHours(0, 0, 0, 0);
+        const end = new Date(start);
+        end.setDate(end.getDate() + 1);
+        const nights = recordings.filter(
+          (night) =>
+            night.startedAt >= start.getTime() &&
+            night.startedAt < end.getTime(),
+        );
+        return {
+          date,
+          endDate: date,
+          bucketDayCount: 1,
+          duration:
+            nights.reduce((sum, night) => sum + night.duration, 0) / 3_600,
+          count: nights.length,
+        };
+      });
   const max = Math.max(8, ...items.map((item) => item.duration));
   const scaleMax = Math.ceil(max / 4) * 4;
   return (
     <div
-      className={`week-bars ${days > 7 ? "fortnight-bars" : ""}`}
+      className={`week-bars ${items.length > 7 ? "fortnight-bars" : ""}`}
       role="img"
-      aria-label={`Записи за последние ${days} дней`}
+      aria-label={
+        period
+          ? `Продолжительность записей по ${items.length} локальным временным группам выбранного периода`
+          : `Записи за последние ${days} дней`
+      }
     >
       <div className="bar-guides">
         <span>{scaleMax} ч</span>
@@ -4515,7 +5155,7 @@ function WeekBars({
           <div
             className="bar-column"
             key={index}
-            title={`${dateShort(item.date.getTime())}: ${item.duration.toFixed(1)} ч`}
+            title={`${dateShort(item.date.getTime())}${period && item.bucketDayCount > 1 ? ` — до ${dateShort(item.endDate.getTime())}` : ""}: ${item.duration.toFixed(1)} ч · ${item.count} записей`}
           >
             <div className="bar-track">
               <i
@@ -4528,7 +5168,7 @@ function WeekBars({
               />
             </div>
             <span>
-              {days > 7
+              {items.length > 7
                 ? item.date.getDate()
                 : new Intl.DateTimeFormat("ru-RU", { weekday: "short" })
                     .format(item.date)
@@ -4540,75 +5180,158 @@ function WeekBars({
     </div>
   );
 }
+
 function SoundTrend({ recordings }: { recordings: Recording[] }) {
-  const data = [...recordings]
-    .reverse()
-    .map((night) => ({ night, samples: getValidSoundSamples(night) }));
-  if (!data.some(({ samples }) => samples.length))
+  const data = [...recordings].reverse().map((night) => {
+    const samples = getValidSoundSamples(night);
+    if (samples.length)
+      return {
+        night,
+        meanRms:
+          samples.reduce((sum, sample) => sum + sample.rms, 0) / samples.length,
+        peak: samples.reduce(
+          (value, sample) => Math.max(value, sample.peak),
+          0,
+        ),
+      };
+    const summary = night.soundSignalSummary;
+    return {
+      night,
+      meanRms:
+        summary &&
+        Number.isFinite(summary.meanRms) &&
+        summary.meanRms >= 0 &&
+        summary.meanRms <= 1
+          ? summary.meanRms
+          : null,
+      peak:
+        summary &&
+        Number.isFinite(summary.peak) &&
+        summary.peak >= 0 &&
+        summary.peak <= 1
+          ? summary.peak
+          : null,
+    };
+  });
+  if (!data.some(({ meanRms }) => meanRms !== null))
     return (
       <div className="sound-empty">
-        <Activity size={18} /> Уровень сигнала начнёт отображаться после первых
-        записей.
+        <Activity size={18} /> Для этих записей нет сохранённых измерений уровня
+        сигнала.
       </div>
     );
   return (
     <div className="sound-bars">
-      {data.map(({ night, samples }) => {
-        const avg = samples.length
-          ? samples.reduce((sum, sample) => sum + sample.rms, 0) /
-            samples.length
-          : 0;
-        const peak = samples.reduce(
-          (value, sample) => Math.max(value, sample.peak),
-          0,
-        );
-        return (
+      {data.map(({ night, meanRms, peak }) =>
+        meanRms === null || peak === null ? (
+          <div
+            className="sound-bar-no-data"
+            key={night.id}
+            title={`${dateShort(night.startedAt)}: измерения уровня сигнала не сохранены`}
+          >
+            <span aria-hidden="true">—</span>
+            <small>{dateShort(night.startedAt)}</small>
+          </div>
+        ) : (
           <div
             key={night.id}
-            title={`${dateShort(night.startedAt)}: активность сигнала ${(avg * 100).toFixed(0)}%`}
+            title={`${dateShort(night.startedAt)}: активность сигнала ${(meanRms * 100).toFixed(0)}%`}
           >
             <span>
-              <i style={{ height: `${Math.max(3, avg * 100)}%` }} />
+              <i style={{ height: `${Math.max(3, meanRms * 100)}%` }} />
               <i style={{ height: `${Math.max(3, peak * 60)}%` }} />
             </span>
             <small>{dateShort(night.startedAt)}</small>
           </div>
-        );
-      })}
+        ),
+      )}
     </div>
   );
 }
 function JournalTags({ journal }: { journal: NightJournal }) {
-  const tags = [
-    [journal.alcohol, "Алкоголь"],
-    [journal.caffeine, "Кофеин"],
-    [journal.lateMeal, "Поздний ужин"],
-    [journal.congestion, "Насморк"],
-    [journal.nicotine, "Никотин"],
-    [journal.eveningExercise, "Спорт вечером"],
-    [journal.witnessedBreathingPause, "Паузы дыхания"],
-    [journal.gaspingOrChoking, "Удушье во сне"],
-    [journal.daytimeSleepiness, "Дневная сонливость"],
-    [journal.morningHeadache, "Головная боль утром"],
-  ]
-    .filter(([active]) => active)
-    .map(([, label]) => label);
-  const devices = SLEEP_DEVICE_OPTIONS.filter((device) =>
-    (journal.devicesUsed ?? []).includes(device.id),
-  );
+  const boolLabels: [keyof NightJournal, string][] = [
+    ["alcohol", "Алкоголь"],
+    ["caffeine", "Кофеин"],
+    ["lateMeal", "Поздний ужин"],
+    ["congestion", "Заложенность"],
+    ["nicotine", "Курение"],
+    ["eveningExercise", "Активность вечером"],
+    ["cold", "Простуда"],
+    ["openWindow", "Открытое окно"],
+    ["humidifier", "Увлажнитель"],
+    ["highPillow", "Высокая подушка"],
+    ["witnessedBreathingPause", "Паузы дыхания"],
+    ["gaspingOrChoking", "Удушье во сне"],
+    ["daytimeSleepiness", "Дневная сонливость"],
+    ["morningHeadache", "Головная боль утром"],
+  ];
+  const facts = boolLabels.flatMap(([key, label]) => {
+    const value = journal[key];
+    return typeof value === "boolean"
+      ? [`${label}: ${value ? "да" : "нет"}`]
+      : [];
+  });
+  const devices =
+    journal.devicesUsed === undefined
+      ? []
+      : SLEEP_DEVICE_OPTIONS.filter((device) =>
+          journal.devicesUsed!.includes(device.id),
+        );
+  const hasAny =
+    facts.length > 0 ||
+    journal.position !== undefined ||
+    journal.stressLevel !== undefined ||
+    journal.fatigueBeforeBed !== undefined ||
+    journal.bedroomTemperatureC !== undefined ||
+    journal.devicesUsed !== undefined ||
+    journal.rested !== undefined ||
+    journal.morningCheckIn?.rested !== undefined ||
+    Boolean(
+      journal.note.trim() ||
+      journal.additionalNotes?.trim() ||
+      journal.morningCheckIn?.comment?.trim(),
+    );
   return (
     <div className="journal-tags">
-      {tags.length || devices.length ? (
-        tags.map((tag) => <span key={String(tag)}>{tag}</span>)
+      {hasAny ? (
+        facts.map((tag) => <span key={tag}>{tag}</span>)
       ) : (
-        <span className="neutral-tag">Без отметок</span>
+        <span className="neutral-tag">Дневник не заполнен</span>
+      )}
+      {journal.position !== undefined && (
+        <span>
+          Положение:{" "}
+          {
+            {
+              back: "спина",
+              side: "бок, сторона неизвестна",
+              "left-side": "левый бок",
+              "right-side": "правый бок",
+              stomach: "живот",
+              mixed: "смешанное",
+              unknown: "не знаю",
+            }[journal.position]
+          }
+        </span>
+      )}
+      {journal.stressLevel !== undefined && (
+        <span>Стресс: {journal.stressLevel}/5</span>
+      )}
+      {journal.fatigueBeforeBed !== undefined && (
+        <span>Усталость: {journal.fatigueBeforeBed}/5</span>
+      )}
+      {journal.bedroomTemperatureC !== undefined && (
+        <span>Температура: {journal.bedroomTemperatureC} °C</span>
+      )}
+      {journal.devicesUsed !== undefined && !devices.length && (
+        <span className="neutral-tag">Средства: не использовал</span>
       )}
       {devices.map((device) => (
         <span className="device-tag" key={device.id}>
           {device.label}
         </span>
       ))}
-      {journal.note && (
+      {(journal.note || journal.additionalNotes) && (
         <span className="note-indicator">
           <FileText size={11} /> Заметка
         </span>
@@ -4844,6 +5567,8 @@ function NightDetail({
   journal,
   url,
   audioRef,
+  eventTarget,
+  onEventTargetHandled,
   onClose,
   onDownload,
   onJournal,
@@ -4855,6 +5580,12 @@ function NightDetail({
   journal?: NightJournal;
   url: string | null;
   audioRef: React.RefObject<HTMLAudioElement | null>;
+  eventTarget: {
+    recordingId: string;
+    eventId: string;
+    mode: "play" | "jump";
+  } | null;
+  onEventTargetHandled: () => void;
   onClose: () => void;
   onDownload: () => void;
   onJournal: () => void;
@@ -4886,6 +5617,7 @@ function NightDetail({
   const waveformBuckets = Array.from({ length: 76 }, () => ({
     sum: 0,
     peak: 0,
+    timeSum: 0,
     count: 0,
   }));
   const waveformDuration = Math.max(1, night.duration);
@@ -4897,6 +5629,7 @@ function NightDetail({
     const bucket = waveformBuckets[index];
     bucket.sum += sample.rms;
     bucket.peak = Math.max(bucket.peak, sample.peak);
+    bucket.timeSum += sample.second;
     bucket.count += 1;
   }
   useEffect(
@@ -5004,6 +5737,19 @@ function NightDetail({
       if (requestId === playbackRequestRef.current) setPlaybackLoading(false);
     }
   };
+  const stopPlayback = () => {
+    playbackRequestRef.current += 1;
+    cancelMetadataWaitRef.current?.();
+    cancelMetadataWaitRef.current = null;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+    setCurrent(0);
+    setClipEnd(null);
+    setPlaying(false);
+    setPlaybackLoading(false);
+  };
   const playEvent = async (event: SnoreEvent) => {
     if (playbackLoading) return;
     const audio = audioRef.current;
@@ -5033,6 +5779,63 @@ function NightDetail({
         error instanceof Error
           ? error.message
           : "Не удалось воспроизвести фрагмент.",
+      );
+    } finally {
+      if (requestId === playbackRequestRef.current) setPlaybackLoading(false);
+    }
+  };
+  useEffect(() => {
+    if (!eventTarget || eventTarget.recordingId !== night.id || !url) return;
+    const target = eventTarget;
+    const timer = window.setTimeout(() => {
+      const event = visibleEvents.find((item) => item.id === target.eventId);
+      if (event) {
+        if (target.mode === "play") void playEvent(event);
+        else seek(event.startSecond);
+      }
+      onEventTargetHandled();
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // The request is consumed after the dialog/audio DOM is mounted; refs/functions
+    // are intentionally read from this render only for this one-shot user action.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    eventTarget?.eventId,
+    eventTarget?.mode,
+    eventTarget?.recordingId,
+    night.id,
+    url,
+  ]);
+
+  const playSample = async (second: number) => {
+    if (playbackLoading) return;
+    const audio = audioRef.current;
+    if (!audio || !url) return;
+    const requestId = ++playbackRequestRef.current;
+    cancelMetadataWaitRef.current?.();
+    setPlaybackError("");
+    setPlaybackLoading(true);
+    try {
+      await waitForAudioMetadata(audio);
+      if (requestId !== playbackRequestRef.current) return;
+      const from = Math.max(0, second - 1);
+      const to = Math.min(audio.duration || length, from + 6);
+      audio.currentTime = from;
+      setCurrent(from);
+      setClipEnd(to);
+      await audio.play();
+      if (requestId !== playbackRequestRef.current) {
+        audio.pause();
+        return;
+      }
+      setPlaying(true);
+    } catch (error) {
+      if (requestId !== playbackRequestRef.current) return;
+      setPlaying(false);
+      setPlaybackError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось воспроизвести этот фрагмент.",
       );
     } finally {
       if (requestId === playbackRequestRef.current) setPlaybackLoading(false);
@@ -5311,8 +6114,8 @@ function NightDetail({
         <div className="waveform-box">
           <div
             className="waveform"
-            role="img"
-            aria-label="График уровня сигнала микрофона"
+            role="group"
+            aria-label="Уровень сигнала по времени. Наведите для подсветки; нажмите участок, чтобы прослушать фрагмент."
           >
             {waveformBuckets.map((bucket, index) => {
               const rms = bucket.count ? bucket.sum / bucket.count : null;
@@ -5322,11 +6125,23 @@ function NightDetail({
                     ? 19
                     : 7
                   : Math.max(4, Math.min(100, rms * 900 + bucket.peak * 35));
+              const second = Math.floor(
+                bucket.count
+                  ? bucket.timeSum / bucket.count
+                  : ((index + 0.5) / waveformBuckets.length) * waveformDuration,
+              );
+              const peak = rms !== null && (rms >= 0.08 || bucket.peak >= 0.24);
               return (
-                <i
+                <button
                   key={index}
-                  className={bucket.count ? "wave-has-data" : "wave-no-data"}
+                  type="button"
+                  className={`waveform-segment ${bucket.count ? (peak ? "wave-peak" : "wave-calm") : "wave-no-data"}`}
                   style={{ height: `${height}%` }}
+                  title={`${fmt(second)} · ${bucket.count ? (peak ? "повышенный уровень сигнала" : "спокойный уровень сигнала") : "нет данных"}. Нажмите, чтобы прослушать.`}
+                  aria-label={`${fmt(second)}: ${bucket.count ? (peak ? "повышенный" : "спокойный") : "нет"} уровень сигнала. Нажмите, чтобы прослушать фрагмент.`}
+                  onClick={() => {
+                    if (bucket.count) void playSample(second);
+                  }}
                 />
               );
             })}
@@ -5343,7 +6158,9 @@ function NightDetail({
         >
           <div className="snore-results-heading">
             <div>
-              <span className="modal-kicker">ЛОКАЛЬНАЯ МОДЕЛЬ · YAMNET</span>
+              <span className="modal-kicker">
+                ЛОКАЛЬНЫЙ АНАЛИЗ · AST / YAMNET
+              </span>
               <h3>Предполагаемый храп</h3>
             </div>
             <span className="snore-result-count">{visibleEvents.length}</span>
@@ -5570,6 +6387,7 @@ function NightDetail({
           <div className="audio-controls">
             <button
               className="audio-toggle"
+              type="button"
               onClick={toggle}
               disabled={playbackLoading}
               aria-label={playing ? "Пауза" : "Воспроизвести"}
@@ -5579,6 +6397,15 @@ function NightDetail({
               ) : (
                 <Play size={17} fill="currentColor" />
               )}
+            </button>
+            <button
+              className="audio-toggle audio-stop"
+              type="button"
+              onClick={stopPlayback}
+              aria-label="Остановить воспроизведение"
+              title="Остановить воспроизведение"
+            >
+              <Square size={14} fill="currentColor" />
             </button>
             <input
               aria-label="Позиция воспроизведения"

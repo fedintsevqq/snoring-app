@@ -68,6 +68,37 @@ test("reported light/dark interface surfaces keep readable foreground contrast",
       background: "#ffffff",
     },
     {
+      css: sleepTools,
+      selector: ".alarm-panel .alarm-installed-list",
+      foreground: "color",
+      background: declaration(
+        sleepTools,
+        ".alarm-panel .alarm-installed-list",
+        "background",
+      ),
+    },
+    {
+      css: sleepTools,
+      selector: ".alarm-panel .alarm-installed-description small",
+      foreground: "color",
+      background: declaration(
+        sleepTools,
+        ".alarm-panel .alarm-installed-list",
+        "background",
+      ),
+    },
+    {
+      css: sleepTools,
+      selector:
+        ".alarm-panel .alarm-installed-list li.is-disabled .alarm-installed-time",
+      foreground: "color",
+      background: declaration(
+        sleepTools,
+        ".alarm-panel .alarm-installed-list",
+        "background",
+      ),
+    },
+    {
       css: securityTools,
       selector: ".mac-security-dialog > p",
       foreground: "color",
@@ -155,4 +186,32 @@ test("reported light/dark interface surfaces keep readable foreground contrast",
   const fieldBackground = themeVariable("white");
   assert.ok(contrast(muted, fieldBackground) >= 4.5);
   assert.ok(contrast(ink, fieldBackground) >= 4.5);
+});
+
+test("night recording controls retain readable contrast and touch-size affordances", async () => {
+  const css = await readFile("src/app/globals.css", "utf8");
+  const background = declaration(
+    css,
+    ".night-mode-active .record-card",
+    "background",
+  );
+  const stateText = declaration(
+    css,
+    ".night-mode-active .record-state",
+    "color",
+  );
+  assert.ok(contrast(stateText, background) >= 4.5);
+  assert.equal(
+    declaration(css, ".night-automation-panel .outline-button", "min-height"),
+    "44px",
+  );
+  assert.equal(
+    declaration(css, ".record-buttons .button-stop", "min-height"),
+    "44px",
+  );
+  assert.match(
+    css,
+    /\.night-mode-active :focus-visible\s*\{\s*outline:\s*3px solid/,
+  );
+  assert.match(css, /prefers-reduced-motion:\s*reduce/);
 });

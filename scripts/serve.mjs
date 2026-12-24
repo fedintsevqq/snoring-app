@@ -4,6 +4,7 @@ import {
   mkdir,
   open,
   readFile,
+  readdir,
   realpath,
   rename,
   rm,
@@ -36,6 +37,7 @@ const fallbackSecurityHeaders = {
 };
 const CHUNK_BYTES = 8 * 1024 * 1024;
 const MAX_UPLOAD_BYTES = 800 * 1024 * 1024;
+const UPLOAD_IDLE_TIMEOUT_MS = 30 * 60_000;
 const UPLOAD_ID_PATTERN = /^[a-f0-9-]{36}$/i;
 
 function sendJson(response, statusCode, body, headers) {
@@ -144,15 +146,29 @@ async function handleUploadRequest(
       );
       return;
     }
-    // A previous browser attempt may have closed without sending /abort. A new
-    // deliberate upload replaces that stale single-upload session.
-    for (const previous of uploads.values()) {
-      await rm(previous.directory, { recursive: true, force: true });
+    const now = Date.now();
+    const staleDirectories = [];
+    for (const [previousId, previous] of uploads) {
+      if (now - previous.lastActivityAt <= UPLOAD_IDLE_TIMEOUT_MS) continue;
+      uploads.delete(previousId);
+      staleDirectories.push(previous.directory);
     }
-    uploads.clear();
+    await Promise.all(
+      staleDirectories.map((directory) =>
+        rm(directory, { recursive: true, force: true }),
+      ),
+    );
+    if (uploads.size > 0) {
+      sendJson(
+        response,
+        409,
+        { error: "Another archive upload is already in progress." },
+        securityHeaders,
+      );
+      return;
+    }
     const id = randomUUID();
     const directory = resolve(uploadRoot, id);
-    await mkdir(directory, { recursive: true });
     uploads.set(id, {
       kind: uploadKind,
       directory,
@@ -160,7 +176,14 @@ async function handleUploadRequest(
       receivedSize: 0,
       nextChunk: 0,
       totalChunks: Math.ceil(size / CHUNK_BYTES),
+      lastActivityAt: now,
     });
+    try {
+      await mkdir(directory, { recursive: true });
+    } catch (error) {
+      uploads.delete(id);
+      throw error;
+    }
     sendJson(
       response,
       201,
@@ -190,6 +213,7 @@ async function handleUploadRequest(
     return;
   }
   const action = match[2];
+  state.lastActivityAt = Date.now();
   if (action === "abort") {
     await rm(state.directory, { recursive: true, force: true });
     uploads.delete(id);
@@ -347,6 +371,18 @@ export async function createStaticServer(
   const root = await realpath(resolve(rootDirectory));
   const dataRoot = resolve(dataDirectory);
   const uploadRoot = resolve(dataRoot, ".psg-uploads");
+  // Upload sessions live only in memory; after a process restart their part
+  // files can no longer be resumed, so remove those transient leftovers.
+  await rm(uploadRoot, { recursive: true, force: true });
+  await mkdir(uploadRoot, { recursive: true });
+  const oldFinalizationTemps = (await readdir(dataRoot)).filter((name) =>
+    /^\.(?:psg|model)-upload-[a-f0-9-]{36}\.zip\.part$/i.test(name),
+  );
+  await Promise.all(
+    oldFinalizationTemps.map((name) =>
+      rm(resolve(dataRoot, name), { force: true }),
+    ),
+  );
   const uploads = new Map();
   let securityHeaders = fallbackSecurityHeaders;
   try {

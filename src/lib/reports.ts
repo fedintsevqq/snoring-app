@@ -5,7 +5,7 @@ import {
 } from "./recordings";
 import { getValidSoundSamples } from "./sleep-insights";
 
-const csvCell = (value: string | number | boolean) => {
+const csvCell = (value: string | number | boolean | undefined) => {
   let text = String(value);
   if (/^[\u0000-\u0020]*[=+\-@]/.test(text)) text = `'${text}`;
   return `"${text.replaceAll('"', '""')}"`;
@@ -85,9 +85,10 @@ export function buildNightReportCsv(
       journalFlag(journal?.morningHeadache),
       journal?.position ?? "unknown",
       Number.isInteger(journal?.rested) &&
-      journal!.rested >= 1 &&
-      journal!.rested <= 5
-        ? journal!.rested
+      journal?.rested !== undefined &&
+      journal.rested >= 1 &&
+      journal.rested <= 5
+        ? journal.rested
         : "",
       journalFlag(journal?.gaspingOrChoking),
       journal?.devicesUsed === undefined

@@ -1,6 +1,14 @@
 import { useMemo } from "react";
+import {
+  filterAnalyticsPeriod,
+  getPeriodBounds,
+  localDateKey,
+  type AnalyticsPeriod,
+} from "@/lib/analytics-stage9";
 import type { NightJournal, Recording } from "@/lib/recordings";
 import {
+  formatCandidateSoundSummary,
+  getCandidateSoundRateComparison,
   getCandidateSoundTrend,
   getReviewedSnoreTrend,
   getSleepDiaryAnalytics,
@@ -12,6 +20,8 @@ type Props = {
   now: number;
   rangeDays: TrendRange;
   onRangeChange: (days: TrendRange) => void;
+  analyticsPeriod?: AnalyticsPeriod;
+  onAnalyticsPeriodChange?: (period: AnalyticsPeriod) => void;
   onOpenNight: (recordingId: string) => void;
 };
 
@@ -35,29 +45,43 @@ export function CandidateSoundTrend({
   now,
   rangeDays,
   onRangeChange,
+  analyticsPeriod,
+  onAnalyticsPeriodChange,
   onOpenNight,
 }: Props) {
-  const periodStart = now - rangeDays * 86_400_000;
+  const sharedPeriod = useMemo(
+    () => analyticsPeriod ?? { kind: "days" as const, value: rangeDays },
+    [analyticsPeriod, rangeDays],
+  );
+  const periodBounds = getPeriodBounds(sharedPeriod, now);
+  const currentPeriodRecordings = useMemo(
+    () => filterAnalyticsPeriod(recordings, sharedPeriod, now),
+    [now, sharedPeriod, recordings],
+  );
+  const previousPeriodRecordings = useMemo(() => {
+    if (!periodBounds) return [];
+    const span = periodBounds.end - periodBounds.start;
+    return recordings.filter(
+      (recording) =>
+        recording.startedAt >= periodBounds.start - span &&
+        recording.startedAt < periodBounds.start,
+    );
+  }, [periodBounds, recordings]);
   const currentPeriod = useMemo(
-    () =>
-      getCandidateSoundTrend(
-        recordings.filter(
-          (recording) =>
-            recording.startedAt >= periodStart && recording.startedAt <= now,
-        ),
-      ),
-    [now, periodStart, recordings],
+    () => getCandidateSoundTrend(currentPeriodRecordings),
+    [currentPeriodRecordings],
   );
   const previousPeriod = useMemo(
+    () => getCandidateSoundTrend(previousPeriodRecordings),
+    [previousPeriodRecordings],
+  );
+  const comparison = useMemo(
     () =>
-      getCandidateSoundTrend(
-        recordings.filter(
-          (recording) =>
-            recording.startedAt >= periodStart - rangeDays * 86_400_000 &&
-            recording.startedAt < periodStart,
-        ),
+      getCandidateSoundRateComparison(
+        currentPeriodRecordings,
+        previousPeriodRecordings,
       ),
-    [periodStart, rangeDays, recordings],
+    [currentPeriodRecordings, previousPeriodRecordings],
   );
   const currentMonthKey = (() => {
     const date = new Date(now);
@@ -125,19 +149,16 @@ export function CandidateSoundTrend({
       };
     });
   }, [monthEnd, monthStart, monthTrend.nights, recordings]);
-  const recentNights = [...currentPeriod.nights].sort(
+  const allRecentNights = [...currentPeriod.nights].sort(
     (a, b) => a.startedAt - b.startedAt,
   );
+  const recentNights = allRecentNights.slice(-90);
   const maxCount = Math.max(
     1,
     ...recentNights.map((night) => night.eventCount),
   );
   const maxTiming = Math.max(1, ...currentPeriod.timingBuckets);
-  const durationSeconds = currentPeriod.estimatedEventMinutes * 60;
-  const durationLabel =
-    durationSeconds < 60
-      ? `${durationSeconds.toFixed(1)} с`
-      : `${currentPeriod.estimatedEventMinutes.toFixed(1)} мин`;
+  const summary = formatCandidateSoundSummary(currentPeriod);
   const timingLabels = [
     "0–3 ч",
     "3–6 ч",
@@ -149,7 +170,6 @@ export function CandidateSoundTrend({
     "21–24 ч",
     "24+ ч",
   ];
-  const delta = currentPeriod.eventCount - previousPeriod.eventCount;
   const monthName = new Intl.DateTimeFormat("ru-RU", {
     month: "long",
     year: "numeric",
@@ -167,26 +187,80 @@ export function CandidateSoundTrend({
           Период
           <select
             aria-label="Период динамики звуков"
-            value={rangeDays}
-            onChange={(event) =>
-              onRangeChange(Number(event.target.value) as TrendRange)
+            value={
+              sharedPeriod.kind === "days"
+                ? `d${sharedPeriod.value}`
+                : sharedPeriod.kind === "months"
+                  ? `m${sharedPeriod.value}`
+                  : "custom"
             }
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value === "custom")
+                onAnalyticsPeriodChange?.({
+                  kind: "custom",
+                  from: localDateKey(now - 29 * 86_400_000),
+                  through: localDateKey(now),
+                });
+              else if (value.startsWith("d")) {
+                const days = Number(value.slice(1)) as TrendRange;
+                onRangeChange(days);
+                onAnalyticsPeriodChange?.({ kind: "days", value: days });
+              } else
+                onAnalyticsPeriodChange?.({
+                  kind: "months",
+                  value: Number(value.slice(1)) as 6 | 12,
+                });
+            }}
           >
-            <option value={7}>7 дней</option>
-            <option value={14}>14 дней</option>
-            <option value={30}>30 дней</option>
-            <option value={90}>90 дней</option>
+            <option value="d7">7 дней</option>
+            <option value="d14">14 дней</option>
+            <option value="d30">30 дней</option>
+            <option value="d90">90 дней</option>
+            <option value="m6">6 месяцев</option>
+            <option value="m12">12 месяцев</option>
+            <option value="custom">Произвольный диапазон</option>
           </select>
         </label>
       </div>
+      {sharedPeriod.kind === "custom" && onAnalyticsPeriodChange && (
+        <div className="stage9-controls">
+          <label>
+            С даты
+            <input
+              type="date"
+              value={sharedPeriod.from}
+              onChange={(event) =>
+                onAnalyticsPeriodChange({
+                  ...sharedPeriod,
+                  from: event.target.value,
+                })
+              }
+            />
+          </label>
+          <label>
+            По дату
+            <input
+              type="date"
+              value={sharedPeriod.through}
+              onChange={(event) =>
+                onAnalyticsPeriodChange({
+                  ...sharedPeriod,
+                  through: event.target.value,
+                })
+              }
+            />
+          </label>
+        </div>
+      )}
       <div className="candidate-trend-summary">
         <div>
           <span>Модельных меток за период</span>
-          <b>{currentPeriod.eventCount}</b>
+          <b>{summary.markerCount}</b>
         </div>
         <div>
           <span>Отмеченная длительность</span>
-          <b>{durationLabel}</b>
+          <b>{summary.markedDuration}</b>
         </div>
         <div>
           <span>Ночей с результатом анализа</span>
@@ -194,26 +268,24 @@ export function CandidateSoundTrend({
         </div>
       </div>
       <div className="candidate-period-comparison" aria-live="polite">
-        <b>Предыдущие {rangeDays} дней:</b>{" "}
+        <b>
+          {sharedPeriod.kind === "days"
+            ? `Предыдущие ${sharedPeriod.value} дней:`
+            : "Предыдущий равный период:"}
+        </b>{" "}
         {previousPeriod.analyzedNights
           ? `${previousPeriod.eventCount} ${russianPlural(previousPeriod.eventCount, ["метка", "метки", "меток"])}`
           : "нет результатов анализа"}
         <span>
-          {!currentPeriod.analyzedNights
-            ? "В выбранном периоде нет результатов для сравнения"
-            : !previousPeriod.analyzedNights
-              ? "В предыдущем периоде нет результатов для сравнения"
-              : delta > 0
-                ? `На ${delta} ${russianPlural(delta, ["метку", "метки", "меток"])} больше в выбранном периоде`
-                : delta < 0
-                  ? `На ${Math.abs(delta)} ${russianPlural(Math.abs(delta), ["метку", "метки", "меток"])} меньше в выбранном периоде`
-                  : "Количество меток совпадает"}
+          {comparison.change === "insufficient"
+            ? `Частота не сравнивается: нужно минимум две готовые ночи с покрытием от 95% в каждом периоде (сейчас ${comparison.currentNights} и ${comparison.previousNights}).`
+            : `Модельных меток на час записи: ${comparison.currentMarkersPerHour!.toLocaleString("ru-RU", { maximumFractionDigits: 1 })} в выбранном периоде и ${comparison.previousMarkersPerHour!.toLocaleString("ru-RU", { maximumFractionDigits: 1 })} в предыдущем.`}
         </span>
         {(currentPeriod.analyzedNights > 0 ||
           previousPeriod.analyzedNights > 0) && (
           <small>
-            Сравнение описывает только число меток модели, не изменение
-            здоровья.
+            Для сравнения учитываются только готовые записи с покрытием от 95%;
+            это описательная частота модельных меток, не изменение здоровья.
           </small>
         )}
       </div>
@@ -259,6 +331,13 @@ export function CandidateSoundTrend({
           <p className="candidate-trend-empty">
             За выбранный период нет ночей с результатом анализа. Это не
             означает, что звуков не было.
+          </p>
+        )}
+        {allRecentNights.length > recentNights.length && (
+          <p role="note">
+            Показаны последние {recentNights.length} из {allRecentNights.length}{" "}
+            ночей для ограничения числа элементов; остальные остаются в сводках
+            и календаре.
           </p>
         )}
       </div>
@@ -346,16 +425,18 @@ export function SleepDiaryAnalyticsPanel({
   journals,
   now,
   rangeDays,
+  analyticsPeriod,
 }: {
   recordings: Recording[];
   journals: Record<string, NightJournal>;
   now: number;
   rangeDays: TrendRange;
+  analyticsPeriod?: AnalyticsPeriod;
 }) {
-  const periodStart = now - rangeDays * 86_400_000;
-  const periodRecordings = recordings.filter(
-    (recording) =>
-      recording.startedAt >= periodStart && recording.startedAt <= now,
+  const periodRecordings = filterAnalyticsPeriod(
+    recordings,
+    analyticsPeriod ?? { kind: "days", value: rangeDays },
+    now,
   );
   const periodRecordingIds = new Set(
     periodRecordings.map((recording) => recording.id),
@@ -366,15 +447,35 @@ export function SleepDiaryAnalyticsPanel({
     ),
   );
   const analytics = getSleepDiaryAnalytics(periodRecordings, periodJournals);
+  const reportBounds = getPeriodBounds(
+    analyticsPeriod ?? { kind: "days", value: rangeDays },
+    now,
+  );
+  const previousPeriodRecordings = reportBounds
+    ? recordings.filter((recording) => {
+        const span = reportBounds.end - reportBounds.start;
+        return (
+          recording.startedAt >= reportBounds.start - span &&
+          recording.startedAt < reportBounds.start
+        );
+      })
+    : [];
   const snoreTrend = getReviewedSnoreTrend(
     recordings,
     journals,
     now,
     rangeDays,
+    { current: periodRecordings, previous: previousPeriodRecordings },
   );
   const deviceRows = analytics.deviceSummaries.filter(
     (summary) => summary.nights,
   );
+  const periodLabel =
+    analyticsPeriod?.kind === "custom"
+      ? `${analyticsPeriod.from} — ${analyticsPeriod.through}`
+      : analyticsPeriod?.kind === "months"
+        ? `${analyticsPeriod.value} месяцев`
+        : `${analyticsPeriod?.value ?? rangeDays} дней`;
   const symptomCount =
     analytics.symptomNights.witnessedBreathingPause +
     analytics.symptomNights.gaspingOrChoking +
@@ -458,8 +559,8 @@ export function SleepDiaryAnalyticsPanel({
       >
         <h3 id="personal-sleep-recommendations-title">Ваши следующие шаги</h3>
         <p>
-          За последние {rangeDays} дней готовый анализ с покрытием от 95% есть у{" "}
-          {snoreTrend.currentAnalyzedNights}{" "}
+          За выбранный период ({periodLabel}) готовый анализ с покрытием от 95%
+          есть у {snoreTrend.currentAnalyzedNights}{" "}
           {russianPlural(snoreTrend.currentAnalyzedNights, [
             "ночи",
             "ночей",

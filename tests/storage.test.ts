@@ -154,18 +154,41 @@ test("normalizes malformed journal fields before returning them to the interface
   const journal = await store.getJournal("malformed-journal");
   assert.deepEqual(journal, {
     recordingId: "malformed-journal",
-    alcohol: false,
-    caffeine: false,
     lateMeal: true,
-    congestion: false,
     gaspingOrChoking: true,
-    position: "unknown",
     devicesUsed: ["nasal_aid"],
-    rested: 3,
     note: "",
     remedies: "x".repeat(1_000),
     updatedAt: 0,
   });
+});
+
+test("versioned journal preserves explicit no, unknown position, and no-device answers", async () => {
+  const store = await import("../src/lib/recordings");
+  const recordingId = "versioned-journal-tristate";
+  await store.createRecording({
+    id: recordingId,
+    startedAt: Date.now(),
+    duration: 60,
+    size: 0,
+    mimeType: "audio/webm",
+    status: "ready",
+    samples: [],
+  });
+  await store.saveJournal({
+    recordingId,
+    factorDataVersion: 1,
+    alcohol: false,
+    position: "unknown",
+    devicesUsed: [],
+    note: "",
+    updatedAt: Date.now(),
+  });
+  const saved = await store.getJournal(recordingId);
+  assert.equal(saved?.factorDataVersion, 1);
+  assert.equal(saved?.alcohol, false);
+  assert.equal(saved?.position, "unknown");
+  assert.deepEqual(saved?.devicesUsed, []);
 });
 
 test("legacy journal entries keep device use unknown instead of implying no device", async () => {
@@ -369,7 +392,10 @@ test("read-only storage queries use IndexedDB readonly transactions", async () =
       status: "recording",
       samples: [],
     });
-    await store.exportRecording("transaction-mode-check");
+    await assert.rejects(
+      store.exportRecording("transaction-mode-check"),
+      /нет сохранённых аудиофрагментов/i,
+    );
     const backup = await store.getLocalBackupSnapshot();
     assert.deepEqual(
       backup.recordings.map(({ recording }) => recording.id),
@@ -511,6 +537,31 @@ test("saves, orders, reconstructs, and deletes a night and its journal", async (
   assert.equal((await store.getRecordingBlob(night.id)).size, 0);
 });
 
+test("recording history retains a compact signal summary while omitting raw per-second samples", async () => {
+  const store = await import("../src/lib/recordings");
+  await store.createRecording({
+    id: "signal-summary-night",
+    startedAt: 1,
+    duration: 60,
+    size: 0,
+    mimeType: "audio/webm",
+    status: "ready",
+    samples: [
+      { second: 1, rms: 0.2, peak: 0.3 },
+      { second: 10, rms: 0.4, peak: 0.5 },
+      { second: 1, rms: 0.6, peak: 0.7 },
+      { second: 60, rms: 1, peak: 1 },
+    ],
+  });
+  const history = await store.getRecordingHistory();
+  assert.deepEqual(history.recordings[0].samples, []);
+  assert.deepEqual(history.recordings[0].soundSignalSummary, {
+    meanRms: 0.5,
+    peak: 0.7,
+    sampleCount: 2,
+  });
+});
+
 test("MCP audio access returns one explicitly selected original part", async () => {
   const store = await import("../src/lib/recordings");
   const night: Recording = {
@@ -519,7 +570,7 @@ test("MCP audio access returns one explicitly selected original part", async () 
     duration: 10,
     size: 13,
     mimeType: "audio/webm",
-    status: "ready",
+    status: "recording",
     samples: [],
   };
   await store.createRecording(night);
@@ -1654,7 +1705,7 @@ test("clears recordings, audio parts, journals, and saved settings together", as
     duration: 10,
     size: 4,
     mimeType: "audio/webm",
-    status: "ready",
+    status: "recording",
     samples: [],
   };
   await store.createRecording(night);
@@ -1676,6 +1727,7 @@ test("clears recordings, audio parts, journals, and saved settings together", as
     bitrate: 32_000,
     keepAwake: false,
   });
+  await store.finishRecording({ ...night, status: "ready" });
 
   await store.clearAllData();
 

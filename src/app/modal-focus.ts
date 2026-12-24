@@ -16,7 +16,8 @@ export function isTopmostModalEscape(
     event.isComposing ||
     event.defaultPrevented ||
     !dialog ||
-    topDialog() !== dialog
+    (topDialog() ?? document.activeElement?.closest('[aria-modal="true"]')) !==
+      dialog
   )
     return false;
   event.stopImmediatePropagation();

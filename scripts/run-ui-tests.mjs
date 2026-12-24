@@ -18,8 +18,9 @@ const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 let failures = 0;
 for (const [index, name] of testCases.entries()) {
   const args = [
-    "--max-old-space-size=512",
-    path.join(root, "node_modules/tsx/dist/cli.mjs"),
+    "--max-old-space-size=768",
+    "--import",
+    "tsx",
     "--test",
     "--test-reporter=tap",
     "--test-concurrency=1",

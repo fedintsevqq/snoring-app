@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import React, { useState } from "react";
 import { JSDOM } from "jsdom";
+import { IDBKeyRange, indexedDB } from "fake-indexeddb";
 import type { AlarmSettings } from "../src/lib/recordings";
 
 const dom = new JSDOM(
@@ -23,6 +24,29 @@ Object.assign(globalThis, {
 Object.defineProperty(globalThis, "navigator", {
   configurable: true,
   value: dom.window.navigator,
+});
+Object.defineProperty(globalThis, "indexedDB", {
+  value: indexedDB,
+  configurable: true,
+  writable: true,
+});
+Object.defineProperty(globalThis, "IDBKeyRange", {
+  value: IDBKeyRange,
+  configurable: true,
+  writable: true,
+});
+
+const clearAlarmDatabase = () =>
+  new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase("hrapnet-local");
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error("Alarm test database is open"));
+  });
+beforeEach(clearAlarmDatabase);
+afterEach(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await clearAlarmDatabase();
 });
 
 const initialSettings: AlarmSettings = {
@@ -69,6 +93,55 @@ test("browser alarm settings use platform-neutral device wording", async () => {
   }
 });
 
+test("saved alarm summary names each schedule, repeat days, and enabled state", async () => {
+  const { render, screen } = await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const view = render(
+    <AlarmPanel
+      settings={{
+        ...initialSettings,
+        extraSchedules: [
+          {
+            id: "weekday-shift",
+            label: "Рабочие дни",
+            enabled: false,
+            time: "06:30",
+            bedtime: "22:00",
+            repeatDays: [1, 2, 3, 4, 5],
+            wakeWindowMinutes: 0,
+          },
+        ],
+      }}
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => true}
+    />,
+  );
+  try {
+    const list = screen.getByRole("list", { name: "Расписание будильников" });
+    const rows = screen.getAllByRole("listitem");
+    assert.equal(rows.length, 2);
+    assert.match(rows[0].textContent ?? "", /07:01.*Основной будильник/);
+    assert.match(rows[0].textContent ?? "", /Включён/);
+    assert.match(rows[1].textContent ?? "", /06:30.*Рабочие дни/);
+    assert.match(rows[1].textContent ?? "", /Пн · Вт · Ср · Чт · Пт/);
+    assert.match(rows[1].textContent ?? "", /Выключен/);
+    assert.equal(list.contains(rows[0]), true);
+    assert.equal(list.contains(rows[1]), true);
+  } finally {
+    view.unmount();
+  }
+});
+
 test("saving the alarm persists it and reports that it was saved", async () => {
   const { render, screen, act, fireEvent, waitFor } =
     await import("@testing-library/react");
@@ -110,6 +183,7 @@ test("saving the alarm persists it and reports that it was saved", async () => {
     assert.ok(screen.getByText(/Сохранено на этом устройстве/));
     assert.ok(screen.getByRole("heading", { name: "Сохранённые будильники" }));
     assert.ok(screen.getByText("Основной будильник"));
+    assert.ok(screen.getByText(/Это сводка сохранённых расписаний/));
   } finally {
     view.unmount();
   }
@@ -288,7 +362,9 @@ test("a second alarm that becomes due while another is ringing is not skipped", 
     assert.equal(ringCount, 1);
     now += 60_000;
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Остановить" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Остановить будильник" }),
+      );
     });
     await act(async () => callbacks.forEach((callback) => callback()));
     await act(async () => callbacks.forEach((callback) => callback()));
@@ -502,7 +578,9 @@ test("disabling a queued alarm while another rings cancels its old occurrence", 
     now += 3 * 60_000;
     await act(async () => updateSecondAlarm(true));
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Остановить" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Остановить будильник" }),
+      );
     });
     await act(async () => callbacks.forEach((callback) => callback()));
     assert.equal(
@@ -724,6 +802,10 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
     globalThis,
     "AudioContext",
   );
+  const originalCanPlayType = Object.getOwnPropertyDescriptor(
+    dom.window.HTMLMediaElement.prototype,
+    "canPlayType",
+  );
   const initialNow = new RealDate(2027, 0, 4, 7, 0, 0, 0);
   let now = initialNow.getTime();
   class FakeDate extends RealDate {
@@ -802,13 +884,24 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
       callbacks.forEach((callback) => callback());
     });
     assert.ok(
-      await screen.findByRole("dialog", { name: "Будильник" }),
+      await screen.findByRole("dialog", { name: "Пора просыпаться" }),
       "the ring callback must reveal the alarm dialog even when it was closed",
     );
     assert.equal(
       stopCalls,
       1,
       "a paused but still-active recording session must stop when the alarm rings",
+    );
+    assert.match(
+      screen.getByRole("alert").textContent ?? "",
+      /Будильник звонит/,
+    );
+    assert.ok(document.querySelector(".alarm-panel-fieldset.is-ringing"));
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Остановить будильник" })
+        .classList.contains("button-primary"),
+      true,
     );
     const closeButton = screen.getByRole("button", {
       name: "Закрыть настройки будильника",
@@ -822,6 +915,11 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
     );
     assert.ok(screen.getByRole("button", { name: /Остановить/ }));
     assert.ok(screen.getByRole("button", { name: /Ещё 5 минут/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Остановить будильник" }),
+    );
+    await screen.findByRole("dialog", { name: "Будильник" });
+    assert.equal(screen.queryByRole("alert"), null);
     await user.click(screen.getByRole("button", { name: "Выбрать минуты" }));
     await user.selectOptions(
       screen.getByRole("combobox", { name: "Точная минута будильника" }),
@@ -879,7 +977,9 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
       currentTime = 0;
       destination = {};
       async decodeAudioData(): Promise<AudioBuffer> {
-        return deferAudioDecode ? audioDecode : ({} as AudioBuffer);
+        return deferAudioDecode
+          ? audioDecode
+          : ({ duration: 1 } as AudioBuffer);
       }
       createGain() {
         return {
@@ -903,6 +1003,14 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
       configurable: true,
       value: UploadAudioContext,
     });
+    Object.defineProperty(
+      dom.window.HTMLMediaElement.prototype,
+      "canPlayType",
+      {
+        configurable: true,
+        value: () => "",
+      },
+    );
     Object.defineProperty(globalThis, "FileReader", {
       configurable: true,
       value: FakeFileReader,
@@ -936,7 +1044,7 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
         ) as unknown as ProgressEvent<FileReader>,
       );
     });
-    assert.ok(screen.getByText("Выбрано: second.mp3"));
+    assert.ok(await screen.findByText("Выбрано: second.mp3"));
     assert.equal(
       screen.getByRole("button", { name: "Выбрать минуты" }).textContent,
       "23",
@@ -1008,7 +1116,7 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
       screen.getByRole("button", { name: "Закрыть настройки будильника" }),
     );
     await act(async () => {
-      resolveAudioDecode({} as AudioBuffer);
+      resolveAudioDecode({ duration: 1 } as AudioBuffer);
       await audioDecode;
       await Promise.resolve();
     });
@@ -1031,6 +1139,17 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
     if (originalAudioContext)
       Object.defineProperty(globalThis, "AudioContext", originalAudioContext);
     else Reflect.deleteProperty(globalThis, "AudioContext");
+    if (originalCanPlayType)
+      Object.defineProperty(
+        dom.window.HTMLMediaElement.prototype,
+        "canPlayType",
+        originalCanPlayType,
+      );
+    else
+      Reflect.deleteProperty(
+        dom.window.HTMLMediaElement.prototype,
+        "canPlayType",
+      );
     Object.defineProperty(dom.window, "setInterval", {
       configurable: true,
       value: originalSetInterval,
@@ -1140,8 +1259,9 @@ test("a later alarm with an earlier smart-wake window is not skipped", async () 
       1,
       "the schedule whose wake window has opened should be evaluated, even when another alarm has an earlier target time",
     );
-    assert.ok(
-      screen.getByText(/датчик заметил повторные движения/i),
+    assert.match(
+      screen.getByRole("status").textContent ?? "",
+      /датчик заметил повторные движения/i,
       "the earlier active wake window should trigger on valid motion bursts",
     );
   } finally {
@@ -1727,7 +1847,7 @@ test("alarm settings cannot be saved before a selected custom sound finishes loa
   class MockAudioContext {
     state = "running";
     async decodeAudioData() {
-      return {} as AudioBuffer;
+      return { duration: 1 } as AudioBuffer;
     }
     async close() {}
   }
@@ -2026,7 +2146,7 @@ test("unreadable custom audio is rejected instead of replacing the alarm sound",
     state = "running";
     async decodeAudioData(): Promise<AudioBuffer> {
       if (rejectDecode) throw new Error("unsupported or corrupt audio");
-      return {} as AudioBuffer;
+      return { duration: 1 } as AudioBuffer;
     }
     async close() {}
   }
@@ -2347,5 +2467,53 @@ test("invalid extra alarm times cannot be silently dropped by settings normaliza
     );
   } finally {
     view.unmount();
+  }
+});
+
+test("AudioContext construction failure is reported instead of silently showing a playing alarm", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "AudioContext");
+  class UnavailableAudioContext {
+    constructor() {
+      throw new Error("Audio output unavailable");
+    }
+  }
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    value: UnavailableAudioContext,
+  });
+  const { render, screen, fireEvent, act } =
+    await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const view = render(
+    <AlarmPanel
+      settings={initialSettings}
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => true}
+    />,
+  );
+  try {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Прослушать" }));
+      await Promise.resolve();
+    });
+    assert.ok(
+      await screen.findByText(
+        "Не удалось воспроизвести будильник. Проверьте вывод звука на устройстве.",
+      ),
+    );
+  } finally {
+    view.unmount();
+    if (original) Object.defineProperty(globalThis, "AudioContext", original);
+    else Reflect.deleteProperty(globalThis, "AudioContext");
   }
 });

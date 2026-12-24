@@ -80,6 +80,35 @@ test("microphone capture retries with browser-default constraints after overcons
   assert.equal(calls[2].audio, true);
 });
 
+test("a stalled microphone permission request times out and stops any stream granted later", async () => {
+  let resolveCapture!: (stream: MediaStream) => void;
+  const pendingCapture = new Promise<MediaStream>((resolve) => {
+    resolveCapture = resolve;
+  });
+  let stoppedTracks = 0;
+  const lateStream = {
+    getTracks: () => [{ stop: () => stoppedTracks++ }],
+  } as unknown as MediaStream;
+  const capture = requestMicrophoneStream(
+    { getUserMedia: async () => pendingCapture },
+    "",
+    { echoCancellation: false },
+    15,
+  );
+  await assert.rejects(
+    capture,
+    (error: unknown) =>
+      error instanceof DOMException && error.name === "TimeoutError",
+  );
+  resolveCapture(lateStream);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(
+    stoppedTracks,
+    1,
+    "a late permission grant must not leave a microphone track active after startup timed out",
+  );
+});
+
 test("microphone permission failures do not retry with weaker constraints", async () => {
   let calls = 0;
   const denied = new Error("permission denied");
@@ -139,4 +168,25 @@ test("active preparation and finalization keep recording leases fresh without an
   assert.equal(shouldRefreshRecordingLease("recording", "paused"), true);
   assert.equal(shouldRefreshRecordingLease("recording", "inactive"), false);
   assert.equal(shouldRefreshRecordingLease("idle", "inactive"), false);
+});
+
+test("50 pause/resume cycles preserve active elapsed time and never produce negative segments", () => {
+  let activeSeconds = 0;
+  let segmentStartedAt = 1_000;
+  for (let cycle = 0; cycle < 50; cycle += 1) {
+    const pausedAt = segmentStartedAt + 7_500;
+    activeSeconds += elapsedSegmentSeconds(segmentStartedAt, pausedAt);
+    assert.equal(elapsedSegmentSeconds(pausedAt, segmentStartedAt), 0);
+    segmentStartedAt = pausedAt + 90_000;
+  }
+  const stoppedAt = segmentStartedAt + 2_500;
+  const total = elapsedAtStop(
+    activeSeconds,
+    segmentStartedAt,
+    stoppedAt,
+    false,
+  );
+  assert.equal(total, 377.5);
+  assert.ok(total >= activeSeconds);
+  assert.equal(elapsedAtStop(total, stoppedAt, stoppedAt - 1, false), total);
 });

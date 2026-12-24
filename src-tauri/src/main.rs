@@ -5,7 +5,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -499,7 +499,10 @@ fn open_filevault_settings() -> Result<(), String> {
 
 
 #[derive(Default)]
-struct McpBroker(Mutex<HashMap<String, SyncSender<serde_json::Value>>>);
+struct McpBroker {
+    pending: Mutex<HashMap<String, SyncSender<serde_json::Value>>>,
+    frontend_ready: AtomicBool,
+}
 
 #[derive(serde::Deserialize)]
 struct McpSocketRequest {
@@ -510,13 +513,18 @@ struct McpSocketRequest {
 }
 
 #[tauri::command]
+fn mcp_frontend_ready(broker: State<'_, McpBroker>) {
+    broker.frontend_ready.store(true, Ordering::Release);
+}
+
+#[tauri::command]
 fn mcp_respond(
     request_id: String,
     result: serde_json::Value,
     broker: State<'_, McpBroker>,
 ) -> Result<(), String> {
     let sender = broker
-        .0
+        .pending
         .lock()
         .map_err(|_| "Не удалось получить блокировку MCP".to_string())?
         .remove(&request_id)
@@ -575,6 +583,17 @@ fn handle_mcp_client(
         Err(_) => return,
     };
     if request.id.is_empty() || request.id.len() > 128 || request.method.len() > 80 { return; }
+    let broker_state = broker.state::<McpBroker>();
+    if !broker_state.frontend_ready.load(Ordering::Acquire) {
+        let response = serde_json::json!({
+            "id": request.id,
+            "error": "App UI MCP listener is not ready. Keep the app open and retry after its interface finishes loading."
+        });
+        let _ = serde_json::to_writer(&mut stream, &response);
+        let _ = stream.write_all(b"\n");
+        let _ = stream.flush();
+        return;
+    }
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
@@ -582,7 +601,7 @@ fn handle_mcp_client(
     let request_id = format!("{}-{nonce}", request.id);
     let (sender, receiver) = mpsc::sync_channel(1);
     let broker_state = broker.state::<McpBroker>();
-    let Ok(mut pending) = broker_state.0.lock() else { return; };
+    let Ok(mut pending) = broker_state.pending.lock() else { return; };
     pending.insert(request_id.clone(), sender);
     drop(pending);
     let payload = serde_json::json!({
@@ -590,18 +609,25 @@ fn handle_mcp_client(
         "method": request.method,
         "params": request.params,
     });
-    if app.emit("xrapa://mcp-request", payload).is_err() {
+    if let Err(error) = app.emit("xrapa://mcp-request", payload) {
         let broker_state = broker.state::<McpBroker>();
-        if let Ok(mut pending) = broker_state.0.lock() {
+        if let Ok(mut pending) = broker_state.pending.lock() {
             pending.remove(&request_id);
         }
+        let response = serde_json::json!({
+            "id": request.id,
+            "error": format!("Failed to dispatch MCP command to the app UI: {error}")
+        });
+        let _ = serde_json::to_writer(&mut stream, &response);
+        let _ = stream.write_all(b"\n");
+        let _ = stream.flush();
         return;
     }
     let response = match receiver.recv_timeout(Duration::from_secs(45)) {
         Ok(result) => serde_json::json!({ "id": request.id, "result": result }),
         Err(_) => {
             let broker_state = broker.state::<McpBroker>();
-            if let Ok(mut pending) = broker_state.0.lock() {
+            if let Ok(mut pending) = broker_state.pending.lock() {
                 pending.remove(&request_id);
             }
             serde_json::json!({ "id": request.id, "error": "App command timed out." })
@@ -634,6 +660,7 @@ fn main() {
             open_recordings_folder,
             delete_recording_mirror,
             clear_recording_mirrors,
+            mcp_frontend_ready,
             mcp_respond,
             write_export_chunk,
             finish_export_file,

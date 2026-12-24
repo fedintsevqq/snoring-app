@@ -3750,41 +3750,52 @@ export default function Home() {
   });
 
   useEffect(() => {
-    if (!macNativeServices) return;
+    if (!isTauri()) return;
     let active = true;
     let unlisten: (() => void) | undefined;
-    void listen<{
-      id: string;
-      method: string;
-      params: Record<string, unknown>;
-    }>("xrapa://mcp-request", async ({ payload }) => {
-      if (!active) return;
-      let result: unknown;
-      try {
-        result = await mcpActionRef.current(
-          payload.method,
-          payload.params ?? {},
-        );
-      } catch (error) {
-        result = {
-          error:
-            error instanceof Error
-              ? error.message
-              : "Ошибка команды приложения.",
-        };
+    const registerMcpListener = async () => {
+      const cleanup = await listen<{
+        id: string;
+        method: string;
+        params: Record<string, unknown>;
+      }>("xrapa://mcp-request", async ({ payload }) => {
+        if (!active) return;
+        let result: unknown;
+        try {
+          result = await mcpActionRef.current(
+            payload.method,
+            payload.params ?? {},
+          );
+        } catch (error) {
+          result = {
+            error:
+              error instanceof Error
+                ? error.message
+                : "Ошибка команды приложения.",
+          };
+        }
+        await invoke("mcp_respond", {
+          requestId: payload.id,
+          result,
+        }).catch((error: unknown) => {
+          console.error("Не удалось вернуть ответ MCP в приложение:", error);
+        });
+      });
+      if (!active) {
+        cleanup();
+        return;
       }
-      await invoke("mcp_respond", {
-        requestId: payload.id,
-        result,
-      }).catch(() => undefined);
-    }).then((cleanup) => {
       unlisten = cleanup;
+      await invoke("mcp_frontend_ready");
+    };
+    void registerMcpListener().catch((error: unknown) => {
+      console.error("Не удалось зарегистрировать MCP-обработчик:", error);
     });
     return () => {
       active = false;
       unlisten?.();
     };
-  }, [macNativeServices]);
+  }, []);
 
   const titles: Record<Page, string> = {
     overview: "Сегодня",

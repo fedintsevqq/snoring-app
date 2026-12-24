@@ -2704,14 +2704,14 @@ export async function exportRecording(id: string) {
           /^audio\/[a-z0-9.+-]+(?:\s*;|$)/i.test(chunk.type.trim()),
         )
         ?.type.trim();
-      // MediaRecorder's recording-level MIME type is authoritative. Some old
-      // browsers persist a generic per-part type (for example
-      // application/octet-stream), which must not mask the playable container.
-      const blobMimeType = /^audio\/[a-z0-9.+-]+(?:\s*;|$)/i.test(
-        recordingMimeType,
-      )
-        ? recordingMimeType
-        : (firstAudioPartMimeType ?? "audio/webm");
+      // A specific MIME type on the actual stored chunks is the best evidence
+      // for their container. Older metadata can be stale after a browser
+      // upgrade; generic chunk types must not mask a valid recording MIME.
+      const blobMimeType =
+        firstAudioPartMimeType ??
+        (/^audio\/[a-z0-9.+-]+(?:\s*;|$)/i.test(recordingMimeType)
+          ? recordingMimeType
+          : "audio/webm");
       resolve({
         recording,
         blob: new Blob(chunks, { type: blobMimeType }),

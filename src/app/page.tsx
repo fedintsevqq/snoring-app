@@ -104,6 +104,7 @@ import {
   touchRecording,
   updateSnoreAnalysisStatus,
   type AppSettings,
+  type NightAutomationSettings,
   type MorningCheckIn,
   type NightJournal,
   type RemedyUse,
@@ -339,6 +340,9 @@ export default function Home() {
   const [settingsSaveState, setSettingsSaveState] = useState<
     "idle" | "saving" | "saved" | "error"
   >("idle");
+  const [nightAutomationSaveState, setNightAutomationSaveState] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
   const [persistentRequesting, setPersistentRequesting] = useState(false);
   const [recordingMirrorSyncing, setRecordingMirrorSyncing] = useState(false);
   const [eveningDevices, setEveningDevices] = useState<
@@ -378,6 +382,7 @@ export default function Home() {
   const [notice, setNotice] = useState<{
     text: string;
     tone: "info" | "success" | "warning" | "error";
+    download?: { href: string; fileName: string };
   } | null>(null);
   const [selectedNight, setSelectedNight] = useState<Recording | null>(null);
   const [selectedEventTarget, setSelectedEventTarget] = useState<{
@@ -419,6 +424,8 @@ export default function Home() {
   const persistedSettingsRef = useRef(settings);
   const settingsSyncRequestRef = useRef(0);
   const settingsSaveTimerRef = useRef<number | undefined>(undefined);
+  const nightAutomationSaveTimerRef = useRef<number | undefined>(undefined);
+  const nightAutomationSaveVersionRef = useRef(0);
   const macSecurityDialogRef = useModalFocus<HTMLElement>(showMacSecurityHelp);
   const sleepAssertionLock = useMemo(
     () =>
@@ -481,6 +488,8 @@ export default function Home() {
   const finalSamplesRef = useRef<SoundSample[]>([]);
   const audioRef = useRef<HTMLAudioElement>(null);
   const previousUrlRef = useRef<string | null>(null);
+  const browserDownloadUrlRef = useRef<string | null>(null);
+  const browserDownloadCleanupRef = useRef<number | undefined>(undefined);
   const selectedNightRef = useRef<Recording | null>(null);
   const openNightRequestRef = useRef(0);
   const refreshRequestRef = useRef(0);
@@ -922,19 +931,25 @@ export default function Home() {
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [ensureWakeLock, mode, paused, settings.keepAwake]);
 
-  const persistSettings = async (next: AppSettings, includeProfile = false) => {
+  const persistSettings = async (
+    next: AppSettings,
+    includeProfile = false,
+    showNotice = true,
+  ) => {
     if (!settingsLoaded) {
-      setNotice({
-        text: "Подождите, пока загрузятся настройки перед сохранением.",
-        tone: "info",
-      });
+      if (showNotice)
+        setNotice({
+          text: "Подождите, пока загрузятся настройки перед сохранением.",
+          tone: "info",
+        });
       return false;
     }
     if (includeProfile && profileHasInvalidValues(next.profile)) {
-      setNotice({
-        text: "Исправьте ошибки профиля перед сохранением.",
-        tone: "error",
-      });
+      if (showNotice)
+        setNotice({
+          text: "Исправьте ошибки профиля перед сохранением.",
+          tone: "error",
+        });
       return false;
     }
     if (settingsSaveTimerRef.current !== undefined) {
@@ -963,12 +978,13 @@ export default function Home() {
         Object.keys(settingsPatchBetween(savedSettings, visibleSettings))
           .length > 0;
       setSettingsSaveState(hasUnsavedDraft ? "idle" : "saved");
-      setNotice({
-        text: hasUnsavedDraft
-          ? "Сохранённые настройки записаны. Новые изменения остались в черновике — сохраните их отдельно."
-          : "Настройки сохранены на этом устройстве.",
-        tone: hasUnsavedDraft ? "info" : "success",
-      });
+      if (showNotice)
+        setNotice({
+          text: hasUnsavedDraft
+            ? "Сохранённые настройки записаны. Новые изменения остались в черновике — сохраните их отдельно."
+            : "Настройки сохранены на этом устройстве.",
+          tone: hasUnsavedDraft ? "info" : "success",
+        });
       if (!hasUnsavedDraft)
         settingsSaveTimerRef.current = window.setTimeout(() => {
           settingsSaveTimerRef.current = undefined;
@@ -977,13 +993,14 @@ export default function Home() {
       return true;
     } catch (error) {
       setSettingsSaveState("error");
-      setNotice({
-        text:
-          error instanceof Error
-            ? `Не удалось сохранить настройки: ${error.message}`
-            : "Не удалось сохранить настройки.",
-        tone: "error",
-      });
+      if (showNotice)
+        setNotice({
+          text:
+            error instanceof Error
+              ? `Не удалось сохранить настройки: ${error.message}`
+              : "Не удалось сохранить настройки.",
+          tone: "error",
+        });
       return false;
     }
   };
@@ -995,6 +1012,35 @@ export default function Home() {
     settingsRef.current = next;
     setSettings(next);
     setSettingsSaveState("idle");
+  };
+
+  const persistNightAutomation = async (version: number) => {
+    const saved = await persistSettings(settingsRef.current, false, false);
+    if (version === nightAutomationSaveVersionRef.current)
+      setNightAutomationSaveState(saved ? "saved" : "error");
+  };
+
+  const updateNightAutomation = (value: NightAutomationSettings) => {
+    const next = { ...settingsRef.current, nightAutomation: value };
+    updateSettingsDraft(() => next);
+    setNightAutomationSaveState("saving");
+    if (nightAutomationSaveTimerRef.current !== undefined)
+      window.clearTimeout(nightAutomationSaveTimerRef.current);
+    const version = ++nightAutomationSaveVersionRef.current;
+    nightAutomationSaveTimerRef.current = window.setTimeout(() => {
+      nightAutomationSaveTimerRef.current = undefined;
+      void persistNightAutomation(version);
+    }, 450);
+  };
+
+  const retryNightAutomationSave = () => {
+    if (nightAutomationSaveTimerRef.current !== undefined) {
+      window.clearTimeout(nightAutomationSaveTimerRef.current);
+      nightAutomationSaveTimerRef.current = undefined;
+    }
+    const version = ++nightAutomationSaveVersionRef.current;
+    setNightAutomationSaveState("saving");
+    void persistNightAutomation(version);
   };
 
   const saveProfile = async (profile: UserProfile) => {
@@ -1993,6 +2039,8 @@ export default function Home() {
     () => () => {
       if (settingsSaveTimerRef.current !== undefined)
         window.clearTimeout(settingsSaveTimerRef.current);
+      if (nightAutomationSaveTimerRef.current !== undefined)
+        window.clearTimeout(nightAutomationSaveTimerRef.current);
       refreshRequestRef.current += 1;
       openNightRequestRef.current += 1;
       window.clearTimeout(rafRef.current);
@@ -2008,6 +2056,10 @@ export default function Home() {
       wakeLockRef.current = null;
       void sleepAssertionLock.setWanted(false).catch(() => undefined);
       if (previousUrlRef.current) URL.revokeObjectURL(previousUrlRef.current);
+      if (browserDownloadCleanupRef.current !== undefined)
+        window.clearTimeout(browserDownloadCleanupRef.current);
+      if (browserDownloadUrlRef.current)
+        URL.revokeObjectURL(browserDownloadUrlRef.current);
     },
     [sleepAssertionLock],
   );
@@ -2116,6 +2168,18 @@ export default function Home() {
     }
 
     const url = URL.createObjectURL(blob);
+    if (browserDownloadCleanupRef.current !== undefined)
+      window.clearTimeout(browserDownloadCleanupRef.current);
+    if (browserDownloadUrlRef.current)
+      URL.revokeObjectURL(browserDownloadUrlRef.current);
+    browserDownloadUrlRef.current = url;
+    browserDownloadCleanupRef.current = window.setTimeout(() => {
+      if (browserDownloadUrlRef.current === url) {
+        URL.revokeObjectURL(url);
+        browserDownloadUrlRef.current = null;
+        browserDownloadCleanupRef.current = undefined;
+      }
+    }, 5 * 60_000);
     const link = document.createElement("a");
     link.href = url;
     link.download = fileName;
@@ -2123,8 +2187,11 @@ export default function Home() {
     document.body.append(link);
     link.click();
     link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    setNotice({ text: browserSuccessText, tone: "success" });
+    setNotice({
+      text: browserSuccessText,
+      tone: "success",
+      download: { href: url, fileName },
+    });
     return true;
   };
 
@@ -3380,12 +3447,9 @@ export default function Home() {
           <NightAutomationPanel
             settings={settings.nightAutomation}
             alarm={settings.alarm}
-            onChange={(value) =>
-              updateSettingsDraft((current) => ({
-                ...current,
-                nightAutomation: value,
-              }))
-            }
+            saveState={nightAutomationSaveState}
+            onChange={updateNightAutomation}
+            onRetrySave={retryNightAutomationSave}
             onReminder={handleBedtimeReminder}
             recordings={recordings}
             now={now}
@@ -4399,6 +4463,33 @@ export default function Home() {
                   <Info size={16} />
                 )}
                 {notice.text}
+                {notice.download && (
+                  <a
+                    className="notice-download-link"
+                    href={notice.download.href}
+                    download={notice.download.fileName}
+                    onClick={() => {
+                      const downloadUrl = notice.download?.href;
+                      if (browserDownloadCleanupRef.current !== undefined)
+                        window.clearTimeout(browserDownloadCleanupRef.current);
+                      browserDownloadCleanupRef.current = window.setTimeout(
+                        () => {
+                          if (
+                            downloadUrl &&
+                            browserDownloadUrlRef.current === downloadUrl
+                          ) {
+                            URL.revokeObjectURL(downloadUrl);
+                            browserDownloadUrlRef.current = null;
+                          }
+                          browserDownloadCleanupRef.current = undefined;
+                        },
+                        60_000,
+                      );
+                    }}
+                  >
+                    Скачать файл: {notice.download.fileName}
+                  </a>
+                )}
               </span>
               <button
                 aria-label="Закрыть уведомление"

@@ -3663,6 +3663,196 @@ button {
   line-height: 1.45;
 }
 
+/* Experiment and night-automation forms use dark controls on the dark app shell. */
+.experiments-toolbar label,
+.experiment-editor .journal-extra-fields > label {
+  min-width: 0;
+  color: #c6d0e5;
+  line-height: 1.5;
+}
+.experiments-toolbar input,
+.experiments-toolbar select,
+.experiment-editor input:not([type="checkbox"]):not([type="range"]),
+.experiment-editor select,
+.experiment-editor textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid #3b4661;
+  border-radius: 10px;
+  background: #0d1322;
+  color: #f0f3ff;
+  padding: 9px 11px;
+  color-scheme: dark;
+}
+.experiment-editor option,
+.experiments-toolbar option {
+  background: #11182a;
+  color: #f0f3ff;
+}
+.experiment-editor input::placeholder,
+.experiment-editor textarea::placeholder,
+.experiments-toolbar input::placeholder {
+  color: #9aa8c2;
+  opacity: 1;
+}
+.experiment-editor input:focus::placeholder,
+.experiment-editor textarea:focus::placeholder,
+.experiments-toolbar input:focus::placeholder {
+  color: transparent;
+}
+.experiment-editor textarea {
+  min-height: 100px;
+  line-height: 1.55;
+}
+.experiment-card,
+.experiment-result {
+  border-color: #303951;
+  background: #111827;
+  color: #e9edff;
+}
+.experiment-card p,
+.experiment-result p,
+.experiment-card small,
+.experiment-result small {
+  color: #bdc8df;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.experiment-summary-grid span {
+  border-color: #303951;
+  background: #101727;
+  color: #d6def1;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.night-automation-panel {
+  color: #e9edff;
+}
+.night-automation-panel h2,
+.night-automation-panel h3,
+.night-automation-panel .night-readiness summary {
+  color: #f0f3ff;
+}
+.night-automation-panel p,
+.night-automation-panel small,
+.night-automation-panel .night-readiness li {
+  color: #bdc8df;
+}
+.night-mode-settings label,
+.bedtime-reminder > label,
+.bedtime-reminder fieldset label,
+.night-auto-stop label {
+  color: #dce4f4;
+  line-height: 1.5;
+}
+.night-automation-panel select,
+.night-automation-panel input[type="time"],
+.night-automation-panel input[type="number"] {
+  min-width: 0;
+  border-color: #3b4661;
+  background: #0d1322;
+  color: #f0f3ff;
+  color-scheme: dark;
+}
+.night-automation-panel input[type="checkbox"] {
+  accent-color: #80e7da;
+}
+.night-mode-settings,
+.night-auto-stop,
+.bedtime-reminder {
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid #303951;
+  border-radius: 12px;
+  background: #101727;
+}
+.bedtime-reminder fieldset,
+.night-readiness {
+  border-color: #303951;
+}
+.bedtime-reminder fieldset legend {
+  color: #bdc8df;
+}
+.night-auto-save-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 !important;
+  padding: 7px 10px;
+  border: 1px solid #3b4661;
+  border-radius: 999px;
+  background: #101727;
+  color: #bdc8df !important;
+  font-size: 12px;
+  line-height: 1.4 !important;
+  overflow-wrap: anywhere;
+}
+.night-auto-save-state.is-saving {
+  border-color: #72683d;
+  background: #2b2719;
+  color: #ffe29b !important;
+}
+.night-auto-save-state.is-saved {
+  border-color: #276d68;
+  background: #123530;
+  color: #a7f0dc !important;
+}
+.night-auto-save-state.is-error {
+  border-color: #824357;
+  background: #351923;
+  color: #ffb3c0 !important;
+}
+.night-auto-save-state button {
+  min-height: 36px;
+  border: 1px solid #875166;
+  border-radius: 8px;
+  background: #4a2433;
+  color: #ffe1e7;
+  padding: 5px 9px;
+}
+.night-automation-panel input::placeholder,
+.night-automation-panel textarea::placeholder,
+.alarm-panel input::placeholder,
+.alarm-panel textarea::placeholder {
+  color: #8190aa;
+  opacity: 1;
+}
+.night-automation-panel input:focus::placeholder,
+.night-automation-panel textarea:focus::placeholder,
+.alarm-panel input:focus::placeholder,
+.alarm-panel textarea:focus::placeholder {
+  color: transparent;
+}
+@media (max-width: 560px) {
+  .night-auto-save-state {
+    border-radius: 12px;
+  }
+  .experiment-editor .journal-extra-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.notice > span {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.notice-download-link {
+  flex: 1 1 100%;
+  min-width: 0;
+  color: #91e9df;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.notice-download-link:focus-visible {
+  outline: 2px solid #72e6ff;
+  outline-offset: 2px;
+  border-radius: 3px;
+}
 @media (max-width: 440px) {
   .storage-row {
     grid-template-columns: auto minmax(0, 1fr);

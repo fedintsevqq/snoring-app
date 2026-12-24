@@ -19,11 +19,15 @@ export function NightAutomationPanel({
   onReminder,
   recordings,
   now,
+  saveState = "idle",
+  onRetrySave,
 }: {
   settings: NightAutomationSettings;
   alarm: AlarmSettings;
   onChange: (value: NightAutomationSettings) => void;
   onReminder: () => void;
+  saveState?: "idle" | "saving" | "saved" | "error";
+  onRetrySave?: () => void;
   recordings: Recording[];
   now: number;
 }) {
@@ -179,6 +183,24 @@ export function NightAutomationPanel({
       aria-labelledby="night-automation-title"
     >
       <h2 id="night-automation-title">Ночной режим и автоматизация</h2>
+      <p
+        className={`night-auto-save-state is-${saveState}`}
+        role="status"
+        aria-live="polite"
+      >
+        {saveState === "saving"
+          ? "Сохраняем настройки на этом устройстве…"
+          : saveState === "saved"
+            ? "✓ Настройки сохранены на этом устройстве"
+            : saveState === "error"
+              ? "Не удалось сохранить настройки."
+              : "Выбор автоматически сохраняется на этом устройстве."}
+        {saveState === "error" && onRetrySave && (
+          <button type="button" onClick={onRetrySave}>
+            Повторить сохранение
+          </button>
+        )}
+      </p>
       <p>
         Настройки действуют только на этом устройстве. Разрешение микрофона не
         запрашивается до вашего явного нажатия «Начать запись».

@@ -2138,6 +2138,31 @@ test("trends distinguish no detector results and no signal samples from real zer
   }
 });
 
+test("night automation edits autosave locally and show a saved confirmation", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(screen.getByRole("button", { name: "Настройки" }));
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: "Минимальный тёмный экран во время записи",
+      }),
+    );
+    await screen.findByText("✓ Настройки сохранены на этом устройстве");
+    assert.equal(
+      (await store.getSettings()).nightAutomation.nightModeEnabled,
+      true,
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
 test("night automation controls persist choices, keep stop mode explicit, and never start microphone capture", async () => {
   const { render, screen, userEvent, act } = await ui();
   const { NightAutomationPanel } =
@@ -2148,6 +2173,20 @@ test("night automation controls persist choices, keep stop mode explicit, and ne
     current = next;
   };
   const user = userEvent.setup();
+  const originalMediaDevices = Object.getOwnPropertyDescriptor(
+    navigator,
+    "mediaDevices",
+  );
+  let microphoneRequests = 0;
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: {
+      getUserMedia: async () => {
+        microphoneRequests += 1;
+        throw new Error("Unexpected microphone request");
+      },
+    },
+  });
   const props = () => ({
     settings: current,
     alarm: store.DEFAULT_SETTINGS.alarm,
@@ -2188,12 +2227,15 @@ test("night automation controls persist choices, keep stop mode explicit, and ne
     assert.ok(
       screen.getByText(/При закрытом приложении напоминание не гарантируется/),
     );
-    assert.equal(typeof navigator.mediaDevices?.getUserMedia, "undefined");
+    assert.equal(microphoneRequests, 0);
     await act(async () => {
       await Promise.resolve();
     });
   } finally {
     view.unmount();
+    if (originalMediaDevices)
+      Object.defineProperty(navigator, "mediaDevices", originalMediaDevices);
+    else Reflect.deleteProperty(navigator, "mediaDevices");
   }
 });
 

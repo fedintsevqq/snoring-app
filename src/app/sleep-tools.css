@@ -1176,3 +1176,24 @@
   font-size: 0.82rem;
   line-height: 1.55;
 }
+
+/* Keep helper text out of the way while editing alarm fields. */
+.alarm-panel input::placeholder,
+.alarm-panel textarea::placeholder {
+  color: #68768e;
+  opacity: 1;
+}
+.alarm-panel input:focus::placeholder,
+.alarm-panel textarea:focus::placeholder {
+  color: transparent;
+}
+.alarm-panel .settings-control:focus-within > .alarm-field-hint {
+  max-height: 0;
+  margin: 0;
+  overflow: hidden;
+  opacity: 0;
+}
+.alarm-panel .settings-control > input:not([type="checkbox"]) {
+  min-width: 0;
+  box-sizing: border-box;
+}

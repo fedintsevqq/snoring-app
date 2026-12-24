@@ -24,6 +24,30 @@ test("snore threshold is included in settings patches and survives save reconcil
   assert.equal(visible.snoreThreshold, 0.85);
 });
 
+test("night automation changes are included in local settings patches and reconciliation", () => {
+  const baseline = structuredClone(DEFAULT_SETTINGS);
+  const submitted = {
+    ...baseline,
+    nightAutomation: {
+      ...baseline.nightAutomation,
+      nightModeEnabled: true,
+      reminderTime: "21:45",
+    },
+  };
+  assert.deepEqual(settingsPatchBetween(baseline, submitted), {
+    nightAutomation: submitted.nightAutomation,
+  });
+  const visible = reconcileSettingsAfterSave(
+    submitted,
+    submitted,
+    submitted,
+    false,
+    baseline,
+  );
+  assert.equal(visible.nightAutomation.nightModeEnabled, true);
+  assert.equal(visible.nightAutomation.reminderTime, "21:45");
+});
+
 test("equivalent normalized alarm arrays do not create a false unsaved-settings patch", () => {
   const persisted = structuredClone(DEFAULT_SETTINGS);
   const visible = structuredClone(DEFAULT_SETTINGS);

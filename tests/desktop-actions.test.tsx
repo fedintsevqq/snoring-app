@@ -428,6 +428,17 @@ test("Windows desktop exports use a browser download instead of Mac-only IPC", a
     await screen.findByText(
       "Скачивание аудиофайла начато; папку сохранения определяет браузер.",
     );
+    const downloadFallback = screen.getByRole("link", {
+      name: /Скачать файл: xrapa-net-.*\.webm$/,
+    });
+    assert.equal(
+      downloadFallback.getAttribute("download")?.endsWith(".webm"),
+      true,
+    );
+    assert.equal(
+      downloadFallback.getAttribute("href")?.startsWith("blob:"),
+      true,
+    );
     assert.equal(
       calls.some((command) => /export_file/.test(command)),
       false,

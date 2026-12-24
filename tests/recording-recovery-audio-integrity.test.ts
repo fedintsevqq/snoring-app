@@ -118,6 +118,27 @@ test("export does not let a generic part MIME mask the audio container", async (
     (await store.exportRecording(partMimeNight.id)).blob.type,
     "audio/webm;codecs=opus",
   );
+
+  const staleMetadataNight = makeRecording("stale-metadata-audio-mime", {
+    mimeType: "audio/webm",
+  });
+  await store.createRecording(staleMetadataNight);
+  await store.savePart(
+    staleMetadataNight.id,
+    0,
+    new Blob(["audio"], { type: "audio/mp4" }),
+    10,
+  );
+  await store.finishRecording({
+    ...staleMetadataNight,
+    status: "ready",
+    duration: 10,
+    size: 5,
+  });
+  assert.equal(
+    (await store.exportRecording(staleMetadataNight.id)).blob.type,
+    "audio/mp4",
+  );
 });
 
 test("export counts and identifies missing trailing chunks without deleting available audio", async () => {

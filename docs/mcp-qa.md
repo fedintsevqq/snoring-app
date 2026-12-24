@@ -36,7 +36,7 @@ Reports are written to `.qa/last-report.json`, which is git-ignored. Test/build 
 
 ## Running app tools (macOS)
 
-- `app_status` — current screen and recording state.
+- `app_status` — current screen and recording state plus a bounded alarm summary (never custom alarm audio or schedule labels/times).
 - `list_recordings`, `get_recording` — read local recordings and journals.
 - `read_recording_audio_part` — explicitly fetch one compressed audio part as base64; parts are usually around ten seconds.
 - `get_app_settings`, `update_app_settings` — read or modify local settings, alarm, and profile.

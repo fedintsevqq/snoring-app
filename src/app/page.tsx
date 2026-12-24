@@ -51,6 +51,7 @@ import { createAsyncLock } from "@/lib/async-lock";
 import { ProfileSetupDialog } from "@/app/profile-setup-dialog";
 import { JournalEditor } from "@/app/journal-editor";
 import { usesMacNativeServices } from "@/lib/desktop-platform";
+import { summarizeAlarmForMcp } from "@/lib/mcp-status";
 import { createSingleFlight } from "@/lib/single-flight";
 import {
   getClockSnapshot,
@@ -3633,9 +3634,9 @@ export default function Home() {
             paused,
             elapsedSeconds: elapsedRef.current,
             microphoneMeterAvailable: audioMeterAvailable,
-            alarm: settingsRef.current.alarm,
+            alarm: summarizeAlarmForMcp(settingsRef.current.alarm),
             recordingCount: recordings.length,
-            activeRecordingId: activeRecordingIdRef.current,
+            hasActiveRecording: Boolean(activeRecordingIdRef.current),
           };
         case "recordings.list":
           return recordings.map((recording) => ({

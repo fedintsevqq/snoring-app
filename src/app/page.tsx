@@ -169,7 +169,12 @@ import { PdfReportPanel } from "./pdf-report-panel";
 import { BackupPanel } from "./backup-panel";
 import { StoragePanel } from "./storage-panel";
 import { NightAutomationPanel } from "./night-automation-panel";
-import { evaluateAutoStop, resolveNextAutoStopTarget } from "@/lib/auto-stop";
+import {
+  evaluateAutoStop,
+  localDayKey,
+  nextReminderOccurrence,
+  resolveNextAutoStopTarget,
+} from "@/lib/auto-stop";
 import {
   filterAnalyticsPeriod,
   getPeriodBounds,
@@ -3433,6 +3438,83 @@ export default function Home() {
       tone: "info",
     });
   }, []);
+  const { reminderEnabled, reminderTime, reminderDays, skippedReminderDate } =
+    settings.nightAutomation;
+
+  useEffect(() => {
+    if (!settingsLoaded || !reminderEnabled) return;
+    let timer: number | undefined;
+    let active = true;
+    let target: number | null = null;
+    const schedule = () => {
+      if (!active) return;
+      target = nextReminderOccurrence(
+        Date.now(),
+        reminderTime,
+        reminderDays,
+        skippedReminderDate,
+      );
+      if (target !== null)
+        timer = window.setTimeout(
+          deliver,
+          Math.min(Math.max(0, target - Date.now()) + 20, 2_147_000_000),
+        );
+    };
+    const deliver = () => {
+      if (!active || target === null) return;
+      if (Date.now() < target) {
+        schedule();
+        return;
+      }
+      const date = localDayKey(target);
+      if (date !== skippedReminderDate) {
+        let already = false;
+        try {
+          already =
+            localStorage.getItem("hrapanet-night-reminder-fired") === date;
+        } catch {}
+        if (!already) {
+          try {
+            localStorage.setItem("hrapanet-night-reminder-fired", date);
+          } catch {}
+          if (
+            typeof Notification !== "undefined" &&
+            Notification.permission === "granted"
+          ) {
+            try {
+              new Notification("ХрапаНет", {
+                body: "Пора подготовиться ко сну. Микрофон не запускается автоматически.",
+              });
+            } catch {
+              // Keep the in-app reminder working if the OS notification fails.
+            }
+          }
+          handleBedtimeReminder();
+        }
+      }
+      schedule();
+    };
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (target !== null && Date.now() >= target) deliver();
+      else schedule();
+    };
+    schedule();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [
+    handleBedtimeReminder,
+    reminderEnabled,
+    reminderTime,
+    reminderDays,
+    skippedReminderDate,
+    settingsLoaded,
+  ]);
 
   const renderSettings = () => (
     <>
@@ -3458,7 +3540,6 @@ export default function Home() {
             saveState={nightAutomationSaveState}
             onChange={updateNightAutomation}
             onRetrySave={retryNightAutomationSave}
-            onReminder={handleBedtimeReminder}
             recordings={recordings}
             now={now}
           />

@@ -7,7 +7,7 @@ import {
   type NightAutomationSettings,
   type Recording,
 } from "@/lib/recordings";
-import { localDayKey, nextReminderOccurrence } from "@/lib/auto-stop";
+import { localDayKey } from "@/lib/auto-stop";
 import { formatBytes } from "@/lib/storage-management";
 
 const WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
@@ -16,7 +16,6 @@ export function NightAutomationPanel({
   settings,
   alarm,
   onChange,
-  onReminder,
   recordings,
   now,
   saveState = "idle",
@@ -25,7 +24,6 @@ export function NightAutomationPanel({
   settings: NightAutomationSettings;
   alarm: AlarmSettings;
   onChange: (value: NightAutomationSettings) => void;
-  onReminder: () => void;
   saveState?: "idle" | "saving" | "saved" | "error";
   onRetrySave?: () => void;
   recordings: Recording[];
@@ -94,74 +92,6 @@ export function NightAutomationPanel({
         );
     };
   }, []);
-  useEffect(() => {
-    if (!settings.reminderEnabled) return;
-    let timer = 0;
-    let active = true;
-    let target: number | null = null;
-    const deliver = () => {
-      if (!active || target === null) return;
-      if (Date.now() < target) {
-        schedule();
-        return;
-      }
-      const date = localDayKey(target);
-      if (date !== settings.skippedReminderDate) {
-        let already = false;
-        try {
-          already =
-            localStorage.getItem("hrapanet-night-reminder-fired") === date;
-        } catch {}
-        if (!already) {
-          try {
-            localStorage.setItem("hrapanet-night-reminder-fired", date);
-          } catch {}
-          if (
-            typeof Notification !== "undefined" &&
-            Notification.permission === "granted"
-          )
-            new Notification("ХрапаНет", {
-              body: "Пора подготовиться ко сну. Микрофон не запускается автоматически.",
-            });
-          onReminder();
-        }
-      }
-      schedule();
-    };
-    const schedule = () => {
-      if (!active) return;
-      target = nextReminderOccurrence(
-        Date.now(),
-        settings.reminderTime,
-        settings.reminderDays,
-        settings.skippedReminderDate,
-      );
-      if (target !== null)
-        timer = window.setTimeout(
-          deliver,
-          Math.min(Math.max(0, target - Date.now()) + 20, 2_147_000_000),
-        );
-    };
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      if (timer) window.clearTimeout(timer);
-      if (target !== null && Date.now() >= target) deliver();
-      else schedule();
-    };
-    schedule();
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      active = false;
-      if (timer) window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [
-    settings.reminderEnabled,
-    settings.reminderTime,
-    settings.reminderDays,
-    settings.skippedReminderDate,
-    onReminder,
-  ]);
   const requestReminder = async () => {
     if (typeof Notification === "undefined") {
       setPermission("unsupported");

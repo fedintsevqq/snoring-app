@@ -2138,6 +2138,59 @@ test("trends distinguish no detector results and no signal samples from real zer
   }
 });
 
+test("bedtime reminders still fire on other pages and fall back when OS notifications fail", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, act, Home, store } = await ui();
+  const realNow = Date.now;
+  const originalNotification = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "Notification",
+  );
+  const target = new Date(realNow());
+  target.setMinutes(target.getMinutes() + 2, 0, 0);
+  const targetTimestamp = target.getTime();
+  const reminderTime = `${String(target.getHours()).padStart(2, "0")}:${String(target.getMinutes()).padStart(2, "0")}`;
+  Date.now = () => targetTimestamp - 1_000;
+  Object.defineProperty(globalThis, "Notification", {
+    configurable: true,
+    value: class {
+      static permission = "granted";
+      constructor() {
+        throw new Error("OS notifications unavailable");
+      }
+    },
+  });
+  let view: ReturnType<typeof render> | undefined;
+  try {
+    await store.saveSettings({
+      ...store.DEFAULT_SETTINGS,
+      profile: { ...store.DEFAULT_SETTINGS.profile, setupComplete: true },
+      nightAutomation: {
+        ...store.DEFAULT_SETTINGS.nightAutomation,
+        reminderEnabled: true,
+        reminderTime,
+        reminderDays: [target.getDay()],
+      },
+    });
+    view = render(React.createElement(Home));
+    await waitForStorageInit(screen, waitFor);
+    await act(async () => {
+      Date.now = () => targetTimestamp;
+      document.dispatchEvent(new dom.window.Event("visibilitychange"));
+    });
+    await screen.findByText(
+      "Напоминание о подготовке ко сну. Микрофон не запускается автоматически.",
+    );
+  } finally {
+    view?.unmount();
+    Date.now = realNow;
+    if (originalNotification)
+      Object.defineProperty(globalThis, "Notification", originalNotification);
+    else Reflect.deleteProperty(globalThis, "Notification");
+    await clearTestDatabase();
+  }
+});
+
 test("night automation edits autosave locally and show a saved confirmation", async () => {
   await clearTestDatabase();
   const { render, screen, waitFor, userEvent, Home, store } = await ui();
@@ -2229,7 +2282,6 @@ test("night automation controls persist choices, keep stop mode explicit, and ne
     settings: current,
     alarm: store.DEFAULT_SETTINGS.alarm,
     onChange,
-    onReminder: () => undefined,
     recordings: [],
     now: new Date(2026, 5, 12, 20, 0).getTime(),
   });

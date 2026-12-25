@@ -2147,6 +2147,19 @@ function mergeAlarmSettings(
   };
 }
 
+function isValidLocalDateKey(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return false;
+  const date = new Date(`${value}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  return (
+    date.getFullYear() === year &&
+    date.getMonth() + 1 === month &&
+    date.getDate() === day
+  );
+}
+
 function normalizeNightAutomation(value: unknown): NightAutomationSettings {
   const input = isRecord(value) ? value : {};
   const mode = input.autoStopMode;
@@ -2161,10 +2174,7 @@ function normalizeNightAutomation(value: unknown): NightAutomationSettings {
       ].slice(0, 7)
     : DEFAULT_SETTINGS.nightAutomation.reminderDays;
   const skippedDate = input.skippedReminderDate;
-  const validSkippedDate =
-    typeof skippedDate === "string" &&
-    /^\d{4}-\d{2}-\d{2}$/.test(skippedDate) &&
-    !Number.isNaN(new Date(`${skippedDate}T12:00:00`).getTime());
+  const validSkippedDate = isValidLocalDateKey(skippedDate);
   return {
     nightModeEnabled: input.nightModeEnabled === true,
     lockControls: input.lockControls === true,

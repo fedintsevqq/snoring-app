@@ -74,6 +74,24 @@ test("night automation settings default safely and normalize imported values", a
   assert.ok(stored);
 });
 
+test("skipped reminder dates must be real local calendar dates", async () => {
+  const defaults = await getSettings();
+  const leapDay = await saveSettings({
+    nightAutomation: {
+      ...defaults.nightAutomation,
+      skippedReminderDate: "2024-02-29",
+    },
+  });
+  assert.equal(leapDay.nightAutomation.skippedReminderDate, "2024-02-29");
+  const impossibleDay = await saveSettings({
+    nightAutomation: {
+      ...leapDay.nightAutomation,
+      skippedReminderDate: "2026-02-31",
+    },
+  });
+  assert.equal(impossibleDay.nightAutomation.skippedReminderDate, undefined);
+});
+
 test("duration auto-stop counts active time and local-clock stop is wall-clock based", () => {
   assert.equal(
     evaluateAutoStop({

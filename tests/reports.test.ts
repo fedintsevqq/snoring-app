@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildNightReportCsv } from "../src/lib/reports";
+import {
+  buildNightReportCsv,
+  filterSpeakerEvents,
+  speakerLabelText,
+} from "../src/lib/reports";
 import type { NightJournal, Recording } from "../src/lib/recordings";
 
 const sampleRecording: Recording = {
@@ -52,8 +56,8 @@ test("CSV report exports useful aggregates without audio or free-text notes", ()
   );
   assert.match(rows[0], /gasping_or_choking_noted/);
   assert.match(rows[0], /anti_snoring_devices_used/);
-  assert.equal(rows[1].split(",").at(-2), '"no"');
-  assert.equal(rows[1].split(",").at(-1), '"Назальная полоска / расширитель"');
+  assert.equal(rows[1].split(",")[18], '"no"');
+  assert.equal(rows[1].split(",")[19], '"Назальная полоска / расширитель"');
   assert.match(rows[0], /witnessed_breathing_pause_noted/);
   assert.match(rows[0], /rested_rating/);
   assert.doesNotMatch(
@@ -182,4 +186,56 @@ test("CSV report tolerates invalid signal samples and omits invalid dates", () =
     {},
   );
   assert.match(outOfRangeDateCsv.split("\r\n")[1], /^"","ready"/);
+});
+
+test("partner CSV distinguishes confirmed, likely, partner and unknown without exporting embeddings", () => {
+  const events = (["user", "likely_user", "partner", "unknown"] as const).map(
+    (speakerLabel, i) => ({
+      id: String(i),
+      startSecond: 10 + 10 * i,
+      endSecond: 12 + 10 * i,
+      score: 0.9,
+      model: "v6.2",
+      speakerLabel,
+      partnerEmbedding: [12345],
+    }),
+  );
+  assert.equal(filterSpeakerEvents(events, "mine").length, 2);
+  assert.equal(filterSpeakerEvents(events, "partner").length, 1);
+  assert.equal(
+    filterSpeakerEvents(
+      [...events, { ...events[0], speakerLabel: undefined }],
+      "unknown",
+    ).length,
+    2,
+  );
+  assert.match(speakerLabelText("likely_user"), /Вероятно/);
+  const csv = buildNightReportCsv(
+    [
+      {
+        ...sampleRecording,
+        bedroomMode: "partner",
+        bedroomDiarizationStatus: "separated",
+        snoreEvents: events,
+        rhythmModelAvailable: true,
+        respiratoryAcousticEvents: [
+          {
+            id: "r",
+            kind: "rhythm-cycle",
+            startSecond: 120,
+            endSecond: 180,
+            score: 0.9,
+            model: "v7.2-rhythm",
+          },
+        ],
+      },
+    ],
+    {},
+  );
+  assert.match(csv, /user_profile_or_confirmed_snore_events/);
+  assert.match(csv, /"partner","separated","1","1","1","1","yes","1"/);
+  assert.match(csv, /not apnea diagnosis/);
+  assert.doesNotMatch(csv, /12345\]/);
+  const old = buildNightReportCsv([sampleRecording], {});
+  assert.match(old, /"unknown","unknown","","","","","",""/);
 });

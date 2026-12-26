@@ -137,3 +137,5 @@ Workflow **Desktop release installers** собирает релизные пак
 | [Участие в проекте](CONTRIBUTING.md) · [Безопасность](SECURITY.md) | Правила PR и приватное сообщение об уязвимостях.                               |
 | [Журнал изменений](CHANGELOG.md)                                   | Список изменений между выпусками.                                              |
 | [Профиль репозитория GitHub](docs/github-profile.md)               | Рекомендованное описание, topics и social preview для About.                   |
+
+Документация: [локальные экспериментальные режимы спальни и ритма](docs/bedroom-rhythm.md).

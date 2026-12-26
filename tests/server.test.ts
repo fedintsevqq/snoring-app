@@ -100,7 +100,17 @@ test("static server blocks encoded traversal, hidden paths, and symlink escapes"
   await writeFile(join(root, "index.html"), "inside");
   await writeFile(join(parent, "secret.txt"), "outside-secret");
   await writeFile(join(root, ".env"), "hidden-secret");
-  await symlink(join(parent, "secret.txt"), join(root, "leak.txt"));
+  // Windows can create directory junctions without requiring elevated symlink privileges.
+  // Both variants exercise the server's realpath containment check.
+  const leakPath =
+    process.platform === "win32" ? "/leak-dir/secret.txt" : "/leak.txt";
+  if (process.platform === "win32") {
+    await mkdir(join(parent, "outside"));
+    await writeFile(join(parent, "outside", "secret.txt"), "outside-secret");
+    await symlink(join(parent, "outside"), join(root, "leak-dir"), "junction");
+  } else {
+    await symlink(join(parent, "secret.txt"), join(root, "leak.txt"));
+  }
   const server = await createStaticServer(root);
   const origin = await listen(server);
   t.after(async () => {
@@ -108,7 +118,7 @@ test("static server blocks encoded traversal, hidden paths, and symlink escapes"
     await rm(parent, { recursive: true, force: true });
   });
 
-  for (const path of ["/%2e%2e%2fsecret.txt", "/.env", "/leak.txt"]) {
+  for (const path of ["/%2e%2e%2fsecret.txt", "/.env", leakPath]) {
     const response = await rawRequest(origin, path);
     assert.equal(response.status, 404, `Expected 404 for ${path}`);
     assert.doesNotMatch(response.body, /outside-secret|hidden-secret/);

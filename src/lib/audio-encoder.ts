@@ -6,6 +6,7 @@ export interface AudioEncoderProvider {
   readonly windowSamples: number;
   readonly hopSamples: number;
   readonly windowSeconds: number;
+  readonly modelSha256?: string;
   encode(samples: Float32Array): Promise<{
     embedding: Float32Array;
     snoreProbability?: number;
@@ -33,6 +34,7 @@ export type AudioEncoderConfig =
       logitsOutputName?: string;
       sampleRate?: number;
       executionProvider?: "wasm" | "webgpu";
+      verifyModelSha256?: boolean;
     };
 
 export const DEFAULT_AUDIO_ENCODER_CONFIG: Readonly<AudioEncoderConfig> = {
@@ -151,6 +153,7 @@ class OnnxAudioEncoder implements AudioEncoderProvider {
     private readonly runtime: typeof import("onnxruntime-web"),
     private readonly session: import("onnxruntime-web").InferenceSession,
     private readonly config: Extract<AudioEncoderConfig, { kind: "onnx" }>,
+    readonly modelSha256?: string,
   ) {
     const sampleRate = config.sampleRate ?? AUDIO_RATE;
     this.windowSeconds = config.windowSeconds ?? 5;
@@ -161,9 +164,28 @@ class OnnxAudioEncoder implements AudioEncoderProvider {
 
   static async create(config: Extract<AudioEncoderConfig, { kind: "onnx" }>) {
     const ort = await import("onnxruntime-web");
-    const session = await ort.InferenceSession.create(config.modelUrl, {
+    let bytes: ArrayBuffer | undefined;
+    let modelSha256: string | undefined;
+    if (config.verifyModelSha256 && globalThis.crypto?.subtle) {
+      try {
+        const response = await fetch(config.modelUrl);
+        if (response.ok) {
+          bytes = await response.arrayBuffer();
+          const digest = await crypto.subtle.digest("SHA-256", bytes);
+          modelSha256 = Array.from(new Uint8Array(digest), (x) =>
+            x.toString(16).padStart(2, "0"),
+          ).join("");
+        }
+      } catch {
+        bytes = undefined;
+      }
+    }
+    const providers = {
       executionProviders: [config.executionProvider ?? "wasm"],
-    });
+    };
+    const session = bytes
+      ? await ort.InferenceSession.create(bytes, providers)
+      : await ort.InferenceSession.create(config.modelUrl, providers);
     const inputName = config.inputName ?? "waveform";
     const embeddingName = config.outputName ?? "embedding";
     const logitsName = config.logitsOutputName ?? "logits";
@@ -177,7 +199,7 @@ class OnnxAudioEncoder implements AudioEncoderProvider {
         "ONNX audio model must expose waveform input plus embedding and logits outputs.",
       );
     }
-    return new OnnxAudioEncoder(ort, session, config);
+    return new OnnxAudioEncoder(ort, session, config, modelSha256);
   }
 
   async encode(

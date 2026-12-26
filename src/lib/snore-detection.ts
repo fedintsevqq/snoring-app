@@ -1,3 +1,13 @@
+import {
+  dbfs,
+  isExactRhythmBase,
+  loadRhythm,
+  median,
+  normalizedEmbedding,
+  RHYTHM_THRESHOLD,
+  RhythmRolling,
+  type RhythmProvider,
+} from "./rhythm-detection";
 import type {
   RespiratoryAcousticEvent,
   SnoreEvent,
@@ -81,6 +91,7 @@ type LoadedAudioHeads = {
   threshold?: number;
   scoreSource: "linear-head" | "onnx-logits";
   modelVersion: string;
+  exactV62?: boolean;
 };
 const YAMNET_WINDOW_SECONDS = YAMNET_WINDOW_SAMPLES / YAMNET_RATE;
 
@@ -131,6 +142,9 @@ export function parseYamnetHeadArtifact(value: unknown): LoadedAudioHeads {
       threshold: threshold as number,
       scoreSource: "onnx-logits",
       modelVersion: "v6.2",
+      exactV62:
+        artifact.modelVersion === "v6.2-ast-finetuned" ||
+        artifact.modelVersion === "v6.2",
     };
   }
 
@@ -447,12 +461,35 @@ class RespiratoryPatternTracker {
   }
 }
 
+type PartnerAccumulator = { sum: number[]; levels: number[] };
+function addPartner(
+  old: PartnerAccumulator | undefined,
+  embedding: number[],
+  level: number,
+): PartnerAccumulator {
+  const result = old ?? { sum: new Array<number>(768).fill(0), levels: [] };
+  for (let i = 0; i < 768; i++) result.sum[i] += embedding[i];
+  result.levels.push(level);
+  return result;
+}
+function partnerFields(
+  acc: PartnerAccumulator | undefined,
+): Partial<SnoreEvent> {
+  if (!acc?.levels.length) return {};
+  const embedding = normalizedEmbedding(acc.sum);
+  return embedding
+    ? { partnerEmbedding: embedding, medianDbfs: median(acc.levels) }
+    : {};
+}
+
 export class AstSnoreHysteresisTracker {
   private candidate: {
     start: number;
     score: number;
     lastStart: number;
+    partner?: PartnerAccumulator;
   } | null = null;
+  private partner?: PartnerAccumulator;
   private active: SnoreEvent | null = null;
   private lastStart = -Infinity;
 
@@ -462,6 +499,7 @@ export class AstSnoreHysteresisTracker {
     private readonly windowSeconds = 5,
     private readonly makeId = () => crypto.randomUUID(),
     private readonly modelVersion = "v6.2",
+    private readonly capturePartner = false,
   ) {
     if (
       !isValidModelScore(threshold) ||
@@ -471,7 +509,19 @@ export class AstSnoreHysteresisTracker {
       throw new Error("Invalid AST event-filter configuration.");
   }
 
-  add(score: number, startSecond: number): void {
+  add(
+    score: number,
+    startSecond: number,
+    embedding?: Float32Array,
+    level?: number,
+  ): void {
+    const capture =
+      this.capturePartner &&
+      embedding &&
+      level !== undefined &&
+      Number.isFinite(level)
+        ? normalizedEmbedding(embedding)
+        : undefined;
     if (
       !isValidModelScore(score) ||
       !Number.isFinite(startSecond) ||
@@ -493,7 +543,9 @@ export class AstSnoreHysteresisTracker {
       if (score >= this.threshold * 0.8) {
         this.active.endSecond = startSecond + this.windowSeconds;
         this.active.score = Math.max(this.active.score, score);
-        this.onEvent({ ...this.active });
+        if (capture && level !== undefined)
+          this.partner = addPartner(this.partner, capture, level);
+        this.onEvent({ ...this.active, ...partnerFields(this.partner) });
       } else {
         this.finish();
       }
@@ -512,11 +564,21 @@ export class AstSnoreHysteresisTracker {
         score: Math.max(this.candidate.score, score),
         model: this.modelVersion,
       };
+      this.partner = this.candidate.partner;
+      if (capture && level !== undefined)
+        this.partner = addPartner(this.partner, capture, level);
       this.candidate = null;
-      this.onEvent({ ...this.active });
+      this.onEvent({ ...this.active, ...partnerFields(this.partner) });
       return;
     }
-    this.candidate = { start: startSecond, score, lastStart: startSecond };
+    this.candidate = {
+      start: startSecond,
+      score,
+      lastStart: startSecond,
+      ...(capture && level !== undefined
+        ? { partner: addPartner(undefined, capture, level) }
+        : {}),
+    };
   }
 
   flush(): void {
@@ -526,6 +588,7 @@ export class AstSnoreHysteresisTracker {
 
   private finish(): void {
     this.active = null;
+    this.partner = undefined;
   }
 }
 
@@ -575,6 +638,8 @@ export async function attachSnoreDetection(
     breathingCycle?: Partial<BreathingCycleConfig>;
     encoder?: AudioEncoderConfig;
     headArtifactUrl?: string;
+    bedroomMode?: "solo" | "partner";
+    onRhythmAvailability?: (available: boolean) => void;
   } = {},
 ): Promise<SnoreDetectionSession> {
   if (!isValidModelScore(threshold))
@@ -601,7 +666,14 @@ export async function attachSnoreDetection(
     window.location.origin,
   );
   const [encoderResult, headResult] = await Promise.allSettled([
-    createAudioEncoderProvider(tf, encoderConfig),
+    createAudioEncoderProvider(
+      tf,
+      encoderConfig.kind === "onnx" &&
+        (options.bedroomMode === "partner" ||
+          options.onRespiratoryPattern !== undefined)
+        ? { ...encoderConfig, verifyModelSha256: true }
+        : encoderConfig,
+    ),
     (async (): Promise<LoadedAudioHeads> => {
       const response = await fetch(headUrl);
       if (!response.ok)
@@ -715,6 +787,37 @@ export async function attachSnoreDetection(
   );
   const isAstLogitModel =
     encoder.kind === "onnx" && headArtifact.scoreSource === "onnx-logits";
+  const exactBase = isExactRhythmBase(
+    encoder,
+    headArtifact.modelVersion,
+    headArtifact.scoreSource,
+    headArtifact.exactV62 === true,
+  );
+  let rhythm: RhythmProvider | null = null;
+  let rolling: RhythmRolling | null = null;
+  let rhythmEvent: RespiratoryAcousticEvent | undefined;
+  const notifyRhythm = (available: boolean) => {
+    try {
+      options.onRhythmAvailability?.(available);
+    } catch {
+      /* optional UI */
+    }
+  };
+  notifyRhythm(false);
+  if (exactBase && options.onRespiratoryPattern) {
+    void loadRhythm(window.location.origin)
+      .then((provider) => {
+        if (disposed) {
+          provider?.dispose();
+          return;
+        }
+        rhythm = provider;
+        rolling = provider ? new RhythmRolling() : null;
+        notifyRhythm(provider !== null);
+      })
+      .catch(() => notifyRhythm(false));
+  }
+  const capturePartner = exactBase && options.bedroomMode === "partner";
   const tracker = isAstLogitModel
     ? new AstSnoreHysteresisTracker(
         onEvent,
@@ -722,6 +825,7 @@ export async function attachSnoreDetection(
         encoder.windowSeconds,
         undefined,
         headArtifact.modelVersion,
+        capturePartner,
       )
     : (options.mode ?? DEFAULT_SNORE_DETECTION_CONFIG.mode) === "single-clip"
       ? new SnoreEventTracker(
@@ -777,7 +881,58 @@ export async function attachSnoreDetection(
     }
     const score = applyPersonalLayer(factoryScore, embedding, personalLayer);
     const startSecond = startSample / YAMNET_RATE;
-    tracker.add(score, startSecond);
+    if (tracker instanceof AstSnoreHysteresisTracker && capturePartner)
+      tracker.add(score, startSecond, embedding, dbfs(samples));
+    else tracker.add(score, startSecond);
+    if (rhythm && rolling) {
+      try {
+        const features = rolling.add(
+          startSample,
+          samples,
+          embedding,
+          factoryScore,
+        );
+        if (features) {
+          const probability = await rhythm.score(features);
+          if (probability >= RHYTHM_THRESHOLD) {
+            // Consecutive positive rolling spans overlap; update one marker instead
+            // of counting every five-second shift as a distinct breathing event.
+            const endSecond = startSecond + 5;
+            if (rhythmEvent && rhythmEvent.endSecond === startSecond) {
+              rhythmEvent = {
+                ...rhythmEvent,
+                endSecond,
+                score: Math.max(rhythmEvent.score, probability),
+              };
+            } else {
+              rhythmEvent = {
+                id: crypto.randomUUID(),
+                kind: "rhythm-cycle",
+                startSecond: startSecond - 55,
+                endSecond,
+                score: probability,
+                model: "v7.2-rhythm",
+              };
+            }
+            options.onRespiratoryPattern?.({ ...rhythmEvent });
+          } else rhythmEvent = undefined;
+        }
+      } catch {
+        rhythmEvent = undefined;
+        rolling.reset();
+        try {
+          rhythm.dispose();
+        } catch {
+          /* optional */
+        }
+        rhythm = null;
+        try {
+          options.onRhythmAvailability?.(false);
+        } catch {
+          /* optional */
+        }
+      }
+    }
     if (headArtifact.respiratoryAcousticPattern && respiratoryTracker) {
       const patternScore = scoreSnoreEmbedding(
         embedding,
@@ -836,7 +991,15 @@ export async function attachSnoreDetection(
       }
     }
   };
-  startWorkletPort(worklet!, onMessage, cleanupGraph);
+  startWorkletPort(worklet!, onMessage, () => {
+    disposed = true;
+    try {
+      rhythm?.dispose();
+    } catch {
+      /* optional */
+    }
+    cleanupGraph();
+  });
 
   return {
     get coverage() {
@@ -876,6 +1039,12 @@ export async function attachSnoreDetection(
       }
       tracker.flush();
       respiratoryTracker?.flush();
+      rolling?.reset();
+      try {
+        rhythm?.dispose();
+      } catch {
+        /* optional */
+      }
       try {
         encoder.dispose();
       } catch {

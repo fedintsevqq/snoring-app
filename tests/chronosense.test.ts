@@ -161,3 +161,24 @@ test("wearable JSON provider validates, sorts, and ignores out-of-range values",
   assert.equal(rows[1].heartRate, 65);
   assert.throws(() => createJsonBiometricsProvider("{"), /повреждён/);
 });
+
+test("experimental rhythm cycles do not count as pauses or wearable associations", () => {
+  const night = makeNight();
+  night.respiratoryAcousticEvents = [
+    {
+      id: "cycle",
+      kind: "rhythm-cycle",
+      startSecond: 60,
+      endSecond: 120,
+      score: 0.9,
+      model: "v7.2-rhythm",
+    },
+  ];
+  const result = analyzeChronoSenseNight(night);
+  assert.equal(result.pauseLikePatternCount, 0);
+  assert.equal(result.eventCount, 1);
+  assert.equal(
+    result.eventAssociations.some((event) => event.eventId === "cycle"),
+    false,
+  );
+});

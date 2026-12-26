@@ -1931,4 +1931,115 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
   }
 });
 
+test("bedroom mode explicitly saves partner consent without activating microphone", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(screen.getByRole("button", { name: "Настройки" }));
+    const select = (await screen.findByLabelText(
+      "Кто спит в комнате",
+    )) as HTMLSelectElement;
+    assert.equal(select.value, "solo");
+    await user.selectOptions(select, "partner");
+    await user.click(
+      screen.getByRole("button", { name: "Сохранить настройки" }),
+    );
+    await waitFor(async () =>
+      assert.equal((await store.getSettings()).bedroomMode, "partner"),
+    );
+    assert.deepEqual(await store.listRecordings(), []);
+    await user.selectOptions(select, "solo");
+    await user.click(
+      screen.getByRole("button", {
+        name: /Сохранить настройки|Настройки сохранены/,
+      }),
+    );
+    await waitFor(async () =>
+      assert.equal((await store.getSettings()).bedroomMode, "solo"),
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("print report shows only selected night acoustic intervals and no sensitive payload", async () => {
+  const { render, screen, userEvent } = await ui();
+  const { PrintNightReportButton } =
+    await import("../src/app/night-print-report");
+  const night: import("../src/lib/recordings").Recording = {
+    ...makeNight("private-id-do-not-print", Date.UTC(2026, 0, 1, 1), "ready"),
+    note: "private note do not print",
+    bedroomMode: "partner",
+    rhythmModelAvailable: true,
+    respiratoryAcousticEvents: [
+      {
+        id: "private-rhythm-id",
+        kind: "rhythm-cycle",
+        startSecond: 60,
+        endSecond: 150,
+        score: 0.91,
+        model: "v7.2-rhythm",
+      },
+    ],
+    snoreEvents: [
+      {
+        id: "private-snore-id",
+        startSecond: 5,
+        endSecond: 10,
+        score: 0.95,
+        model: "v6.2",
+        speakerLabel: "likely_user",
+        partnerEmbedding: [123456789],
+      },
+    ],
+  };
+  const oldPrint = dom.window.print;
+  let prints = 0;
+  dom.window.print = () => {
+    prints++;
+  };
+  const view = render(React.createElement(PrintNightReportButton, { night }));
+  try {
+    const report = document.body.querySelector(".night-print-report")!;
+    assert.ok(report.textContent?.includes("60–150"));
+    assert.ok(report.textContent?.includes("0.91"));
+    assert.match(report.textContent ?? "", /не диагностикой апноэ/);
+    assert.doesNotMatch(
+      report.textContent ?? "",
+      /private-|private note|123456789/,
+    );
+    await userEvent
+      .setup()
+      .click(
+        screen.getByRole("button", { name: "Печатный отчёт для сомнолога" }),
+      );
+    assert.equal(prints, 1);
+    view.rerender(
+      React.createElement(PrintNightReportButton, {
+        night: {
+          ...night,
+          respiratoryAcousticEvents: [],
+          rhythmModelAvailable: false,
+        },
+      }),
+    );
+    assert.equal(
+      document.body.querySelectorAll(".night-print-report").length,
+      1,
+    );
+    assert.doesNotMatch(
+      document.body.querySelector(".night-print-report")?.textContent ?? "",
+      /60–150/,
+    );
+  } finally {
+    view.unmount();
+    dom.window.print = oldPrint;
+  }
+});
+
 after(() => dom.window.close());

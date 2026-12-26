@@ -75,6 +75,9 @@ import {
   createRecording,
   exportRecording,
   finishRecording,
+  getSpeakerProfile,
+  confirmSpeakerProfile,
+  resetSpeakerProfile,
   getJournal,
   getLocalBackupSnapshot,
   getPersistentStorageStatus,
@@ -118,7 +121,12 @@ import {
   type AcousticMotionSession,
   type MotionSensorStatus,
 } from "@/lib/acoustic-motion";
-import { buildNightReportCsv } from "@/lib/reports";
+import {
+  buildNightReportCsv,
+  speakerLabelText,
+  filterSpeakerEvents,
+} from "@/lib/reports";
+import { diarizeBedPartner } from "@/lib/bed-partner-diarization";
 import {
   getPersonalExamples,
   getPersonalLayer,
@@ -146,7 +154,15 @@ import {
 import { AlarmPanel, BedtimeScene } from "./sleep-tools";
 import { CandidateSoundTrend, SleepDiaryAnalyticsPanel } from "./trend-tools";
 import { FeedbackDialog } from "./feedback-tools";
+import { PrintNightReportButton } from "./night-print-report";
 import { isTopmostModalEscape, useModalFocus } from "./modal-focus";
+
+const unknownPartnerEvents = (events: SnoreEvent[]): SnoreEvent[] =>
+  events.map((event) => ({
+    ...event,
+    speakerLabel: "unknown",
+    speakerClusterId: undefined,
+  }));
 
 type HistoryStatus = RecordingStatus | "all";
 type Page =
@@ -1063,6 +1079,7 @@ export default function Home() {
         size: 0,
         mimeType: recorder.mimeType || mimeType || "audio/webm",
         status: "recording",
+        bedroomMode: settings.bedroomMode ?? "solo",
         samples: [],
         snoreEvents: [],
         snoreReviewCandidates: [],
@@ -1182,6 +1199,30 @@ export default function Home() {
             }));
           if (writeFailedRef.current)
             snoreAnalysisStatusRef.current = "incomplete";
+          let bedroomDiarizationStatus: Recording["bedroomDiarizationStatus"] =
+            "solo";
+          let attributedEvents = persistedEvents;
+          if (meta.bedroomMode === "partner") {
+            attributedEvents = unknownPartnerEvents(persistedEvents);
+            bedroomDiarizationStatus = "insufficient";
+            if (
+              !writeFailedRef.current &&
+              snoreAnalysisStatusRef.current === "ready" &&
+              persistedEvents.length >= 6
+            ) {
+              try {
+                const result = diarizeBedPartner(
+                  persistedEvents,
+                  "partner",
+                  (await getSpeakerProfile()) ?? undefined,
+                );
+                attributedEvents = result.events;
+                bedroomDiarizationStatus = result.status;
+              } catch {
+                bedroomDiarizationStatus = "ambiguous";
+              }
+            }
+          }
           await appendSamples(id, persistedSamples);
           const finalRecord: Recording = {
             ...meta,
@@ -1190,7 +1231,8 @@ export default function Home() {
             size: savedBytesRef.current,
             status: writeFailedRef.current ? "interrupted" : "ready",
             samples: persistedSamples,
-            snoreEvents: persistedEvents,
+            snoreEvents: attributedEvents,
+            bedroomDiarizationStatus,
             respiratoryAcousticEvents: respiratoryAcousticEventsRef.current
               .filter((event) => event.startSecond < finalDuration)
               .map((event) => ({
@@ -1246,7 +1288,12 @@ export default function Home() {
             size: savedBytesRef.current,
             status: "interrupted",
             samples: fallbackSamples,
-            snoreEvents: fallbackEvents,
+            snoreEvents:
+              meta.bedroomMode === "partner"
+                ? unknownPartnerEvents(fallbackEvents)
+                : fallbackEvents,
+            bedroomDiarizationStatus:
+              meta.bedroomMode === "partner" ? "insufficient" : "solo",
             snoreAnalysisStatus: "incomplete",
             snoreAnalysisCoverage: snoreAnalysisCoverageRef.current,
           }).catch(() => undefined);
@@ -1353,6 +1400,10 @@ export default function Home() {
             },
             settings.snoreThreshold,
             {
+              bedroomMode: meta.bedroomMode,
+              onRhythmAvailability: (available) => {
+                meta.rhythmModelAvailable = available;
+              },
               onReviewCandidate: (candidate) => {
                 const candidates = snoreReviewCandidatesRef.current;
                 const spaced = candidates.filter(
@@ -1519,7 +1570,12 @@ export default function Home() {
           status: "interrupted",
           endedAt: Date.now(),
           duration: Math.floor(elapsedRef.current),
-          snoreEvents: snoreEventsRef.current,
+          snoreEvents:
+            pendingMeta.bedroomMode === "partner"
+              ? unknownPartnerEvents(snoreEventsRef.current)
+              : snoreEventsRef.current,
+          bedroomDiarizationStatus:
+            pendingMeta.bedroomMode === "partner" ? "insufficient" : "solo",
           respiratoryAcousticEvents: respiratoryAcousticEventsRef.current,
           snoreReviewCandidates: snoreReviewCandidatesRef.current,
           snoreAnalysisStatus: "incomplete",
@@ -3042,6 +3098,57 @@ export default function Home() {
                 <ChevronDown size={14} />
               </div>
             </div>
+            <div className="settings-control">
+              <label htmlFor="bedroom-mode">Кто спит в комнате</label>
+              <div className="select-wrap">
+                <select
+                  id="bedroom-mode"
+                  disabled={mode !== "idle" || microphoneTestActive}
+                  value={settings.bedroomMode ?? "solo"}
+                  onChange={(event) =>
+                    updateSettingsDraft((current) => ({
+                      ...current,
+                      bedroomMode:
+                        event.target.value === "partner" ? "partner" : "solo",
+                    }))
+                  }
+                >
+                  <option value="solo">Сплю один / одна</option>
+                  <option value="partner">
+                    С партнёром (получено согласие на запись)
+                  </option>
+                </select>
+                <ChevronDown size={14} />
+              </div>
+              <small>
+                Перед записью убедитесь, что партнёр согласен. Разделение
+                источников экспериментальное; профиль хранится только локально и
+                создаётся лишь при вашем подтверждении. Отсутствие второго
+                кластера не означает, что партнёр не храпел.
+              </small>
+              <button
+                type="button"
+                className="button-secondary small"
+                disabled={mode !== "idle"}
+                onClick={async () => {
+                  try {
+                    await resetSpeakerProfile();
+                    await refresh();
+                    setNotice({
+                      text: "Локальный профиль удалён; прежние метки источников сброшены.",
+                      tone: "success",
+                    });
+                  } catch {
+                    setNotice({
+                      text: "Не удалось удалить локальный профиль.",
+                      tone: "error",
+                    });
+                  }
+                }}
+              >
+                Удалить локальный профиль источника
+              </button>
+            </div>
             <MicrophoneTest
               deviceId={settings.deviceId}
               disabled={mode !== "idle"}
@@ -3292,7 +3399,6 @@ export default function Home() {
                     setHistorySearch("");
                     setHistoryRange("all");
                     setHistoryStatus("all");
-                    // eslint-disable-next-line react-hooks/refs -- refresh runs only after this click.
                     await refresh();
                     setNotice({
                       text: "Все записи, заметки и настройки удалены с этого устройства.",
@@ -3566,6 +3672,7 @@ export default function Home() {
       )}
       {selectedNight && (
         <NightDetail
+          key={selectedNight.id}
           night={selectedNight}
           journal={journals[selectedNight.id]}
           url={playerUrl}
@@ -3575,6 +3682,14 @@ export default function Home() {
           onJournal={() => {
             setJournalNight(selectedNight);
             pauseAudioPlayback();
+          }}
+          onConfirmSpeaker={async (clusterId) => {
+            const recordingId = selectedNight.id;
+            await confirmSpeakerProfile(recordingId, clusterId);
+            const updated = await getRecording(recordingId);
+            if (updated && selectedNightRef.current?.id === recordingId)
+              setSelectedNight(updated);
+            await refresh();
           }}
           onImportBiometrics={async (json) => {
             const currentNight = selectedNightRef.current;
@@ -4596,6 +4711,7 @@ function NightDetail({
   onSaveReview,
   onImportBiometrics,
   onClearBiometrics,
+  onConfirmSpeaker,
 }: {
   night: Recording;
   journal?: NightJournal;
@@ -4611,6 +4727,7 @@ function NightDetail({
   ) => Promise<void>;
   onImportBiometrics: (json: string) => Promise<number>;
   onClearBiometrics: () => Promise<void>;
+  onConfirmSpeaker: (clusterId: 0 | 1) => Promise<void>;
 }) {
   const dialogRef = useModalFocus<HTMLElement>();
   const [playing, setPlaying] = useState(false);
@@ -4626,7 +4743,16 @@ function NightDetail({
   const cancelMetadataWaitRef = useRef<(() => void) | null>(null);
   const metrics = getNightAudioMetrics(night);
   const morningReport = buildMorningSleepReport(night, journal);
-  const visibleEvents = getValidSnoreEvents(night);
+  const [speakerFilter, setSpeakerFilter] = useState<
+    "all" | "mine" | "partner" | "unknown"
+  >("all");
+  const [speakerBusy, setSpeakerBusy] = useState(false);
+  const [speakerNotice, setSpeakerNotice] = useState("");
+  const allSnoreEvents = getValidSnoreEvents(night);
+  const visibleEvents = filterSpeakerEvents(allSnoreEvents, speakerFilter);
+  const speakerClusters = ([0, 1] as const).filter((clusterId) =>
+    allSnoreEvents.some((event) => event.speakerClusterId === clusterId),
+  );
   const reviewCandidates = (night.snoreReviewCandidates ?? []).slice(0, 5);
   const respiratoryEvents = getValidRespiratoryAcousticEvents(night);
   const waveformBuckets = Array.from({ length: 76 }, () => ({
@@ -5088,6 +5214,7 @@ function NightDetail({
           aria-label="Предполагаемые звуки храпа"
         >
           <div className="snore-results-heading">
+            <PrintNightReportButton night={night} journal={journal} />
             <div>
               <span className="modal-kicker">ЛОКАЛЬНАЯ МОДЕЛЬ · YAMNET</span>
               <h3>Предполагаемый храп</h3>
@@ -5105,6 +5232,69 @@ function NightDetail({
               Анализ был неполным. Отметки ниже — только частичные; часть звука
               могла быть пропущена.
             </p>
+          )}
+          {night.bedroomMode === "partner" && (
+            <section className="borderline-review" aria-label="Источники звука">
+              <h3>Источники звука</h3>
+              <p>
+                {night.bedroomDiarizationStatus === "separated"
+                  ? "Возможные группы акустических событий."
+                  : "Надёжно разделить источники не удалось."}{" "}
+                Это не установление личности; совпадение с подтверждённым
+                профилем также может быть ошибочным. «Вероятно мои» —
+                предварительная гипотеза. Громкость зависит от положения и
+                микрофона.
+              </p>
+              <label htmlFor="speaker-filter">Показать события</label>
+              <select
+                id="speaker-filter"
+                value={speakerFilter}
+                onChange={(event) =>
+                  setSpeakerFilter(event.target.value as typeof speakerFilter)
+                }
+              >
+                <option value="all">Все</option>
+                <option value="mine">Мои (по профилю или вероятные)</option>
+                <option value="partner">Партнёр</option>
+                <option value="unknown">Не определено</option>
+              </select>
+              {night.status === "ready" &&
+                night.bedroomDiarizationStatus === "separated" &&
+                speakerClusters.length === 2 && (
+                  <div>
+                    <p>
+                      Прослушайте фрагменты и выберите свою группу. Выбор
+                      сохраняет локальный профиль, его можно исправить выбором
+                      другой группы.
+                    </p>
+                    {speakerClusters.map((clusterId) => (
+                      <button
+                        key={clusterId}
+                        type="button"
+                        className="button-secondary small"
+                        disabled={speakerBusy}
+                        onClick={async () => {
+                          setSpeakerBusy(true);
+                          setSpeakerNotice("");
+                          try {
+                            await onConfirmSpeaker(clusterId);
+                            setSpeakerNotice(
+                              "Группа подтверждена; локальный профиль сохранён.",
+                            );
+                          } catch {
+                            setSpeakerNotice("Не удалось подтвердить группу.");
+                          } finally {
+                            setSpeakerBusy(false);
+                          }
+                        }}
+                      >
+                        Группа {clusterId + 1} — это я
+                      </button>
+                    ))}
+                  </div>
+                )}
+              <p aria-live="polite">{speakerNotice}</p>
+            </section>
           )}
           {visibleEvents.length ? (
             <>
@@ -5139,6 +5329,14 @@ function NightDetail({
                     <div className="snore-event-playback">
                       <span>
                         <b>{fmt(event.startSecond)}</b>
+                        {night.bedroomMode === "partner" && (
+                          <small>
+                            {speakerLabelText(event.speakerLabel)}
+                            {event.speakerClusterId !== undefined
+                              ? ` · Группа ${event.speakerClusterId + 1}`
+                              : ""}
+                          </small>
+                        )}
                         <small>Оценка модели {event.score.toFixed(2)}</small>
                       </span>
                       <button
@@ -5158,13 +5356,15 @@ function NightDetail({
             </>
           ) : (
             <p>
-              {night.snoreAnalysisStatus === "ready"
-                ? "Модель не отметила звуков, похожих на храп. Это не подтверждает их отсутствие."
-                : night.snoreAnalysisStatus === "unavailable"
-                  ? "Детектор не запустился; эта запись не анализировалась."
-                  : night.snoreAnalysisStatus === "incomplete"
-                    ? "Анализ был неполным. Метки могут отсутствовать или быть пропущены."
-                    : "Для этой записи анализ звуков не выполнялся."}
+              {speakerFilter !== "all"
+                ? "В выбранной группе нет сохранённых событий."
+                : night.snoreAnalysisStatus === "ready"
+                  ? "Модель не отметила звуков, похожих на храп. Это не подтверждает их отсутствие."
+                  : night.snoreAnalysisStatus === "unavailable"
+                    ? "Детектор не запустился; эта запись не анализировалась."
+                    : night.snoreAnalysisStatus === "incomplete"
+                      ? "Анализ был неполным. Метки могут отсутствовать или быть пропущены."
+                      : "Для этой записи анализ звуков не выполнялся."}
             </p>
           )}
           {reviewCandidates.length > 0 && (
@@ -5207,18 +5407,28 @@ function NightDetail({
               </ol>
             </section>
           )}
+          <p className="sleep-safety-note">
+            {night.rhythmModelAvailable === true
+              ? "Контекстная модель ритма была доступна. Отмеченные интервалы основаны на 60-секундных акустических окнах; отсутствие отметок не исключает события."
+              : night.rhythmModelAvailable === false
+                ? "Контекстная модель ритма не была доступна; эта запись не проверена этой моделью."
+                : "Доступность контекстной модели ритма для этой записи неизвестна."}{" "}
+            Это экспериментальные акустические признаки, не диагностика апноэ и
+            не подтверждение остановки дыхания.
+          </p>
           {respiratoryEvents.length > 0 && (
             <section
               className="respiratory-pattern-results"
               aria-labelledby="respiratory-pattern-title"
             >
               <h3 id="respiratory-pattern-title">
-                Кандидатные респираторные акустические паттерны
+                Акустические особенности дыхательного ритма
               </h3>
               <p>
-                Экспериментальный дополнительный выход YAMNet. Это акустические
-                совпадения с обучающими аннотациями, а не распознавание апноэ,
-                гипопноэ или клинических пауз дыхания.
+                Контекстные окна ритма v7.2 и дополнительные акустические
+                отметки — только для последующего прослушивания. Они не
+                подтверждают апноэ, остановку дыхания или изменение
+                физиологических показателей.
               </p>
               <ol className="snore-event-list">
                 {respiratoryEvents.map((event) => (
@@ -5226,6 +5436,9 @@ function NightDetail({
                     <div className="snore-event-playback">
                       <span>
                         <b>{fmt(event.startSecond)}</b>
+                        {event.kind === "rhythm-cycle" && (
+                          <small>Контекст ритма (интервал)</small>
+                        )}
                         <small>
                           Оценка акустического паттерна {event.score.toFixed(2)}
                         </small>

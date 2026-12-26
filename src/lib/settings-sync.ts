@@ -42,6 +42,8 @@ export function settingsPatchBetween(
   next: AppSettings,
 ): AppSettingsPatch {
   const patch: AppSettingsPatch = {};
+  if (current.bedroomMode !== next.bedroomMode)
+    patch.bedroomMode = next.bedroomMode;
   if (current.deviceId !== next.deviceId) patch.deviceId = next.deviceId;
   if (current.bitrate !== next.bitrate) patch.bitrate = next.bitrate;
   if (current.keepAwake !== next.keepAwake) patch.keepAwake = next.keepAwake;

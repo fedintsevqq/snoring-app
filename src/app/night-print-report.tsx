@@ -1,0 +1,163 @@
+"use client";
+import { createPortal } from "react-dom";
+import type { NightJournal, Recording } from "@/lib/recordings";
+import {
+  getValidRespiratoryAcousticEvents,
+  getValidSnoreEvents,
+} from "@/lib/sleep-insights";
+
+const formatTime = (time: number) =>
+  Number.isFinite(time) && !Number.isNaN(new Date(time).getTime())
+    ? new Date(time).toLocaleString("ru-RU")
+    : "Неизвестно";
+const flag = (value: boolean | undefined) =>
+  value === undefined ? "Нет данных" : value ? "Да" : "Нет";
+
+export function NightPrintReport({
+  night,
+  journal,
+}: {
+  night: Recording;
+  journal?: NightJournal;
+}) {
+  const rhythm = getValidRespiratoryAcousticEvents(night).filter(
+    (event) => event.kind === "rhythm-cycle",
+  );
+  const events = getValidSnoreEvents(night);
+  const partner = night.bedroomMode === "partner";
+  return (
+    <article
+      className="night-print-report"
+      aria-hidden="true"
+      aria-label="Отчёт о наблюдении за сном"
+    >
+      <h1>Отчёт о наблюдении за сном</h1>
+      <p>
+        Период: {formatTime(night.startedAt)} —{" "}
+        {formatTime(night.endedAt ?? night.startedAt + night.duration * 1000)}
+      </p>
+      <p>
+        Длительность записи: {Math.floor(Math.max(0, night.duration) / 60)} мин.
+        Статус:{" "}
+        {night.status === "ready"
+          ? "Завершена"
+          : night.status === "interrupted"
+            ? "Прервана"
+            : "В процессе"}
+        .
+      </p>
+      <p>
+        Режим:{" "}
+        {partner ? "С партнёром" : "Один источник / совместный режим не указан"}
+        . Предполагаемые звуки храпа: {events.length}. Покрытие анализа:{" "}
+        {night.snoreAnalysisCoverage === undefined
+          ? "неизвестно"
+          : Math.round(night.snoreAnalysisCoverage * 100) + "%"}
+        . Статус анализа:{" "}
+        {night.snoreAnalysisStatus === "ready"
+          ? "доступен"
+          : night.snoreAnalysisStatus === "incomplete"
+            ? "неполный"
+            : "недоступен или неизвестен"}
+        .
+      </p>
+      {partner && (
+        <p>
+          Атрибуция источников (экспериментальная): мои по профилю или выбору —{" "}
+          {events.filter((e) => e.speakerLabel === "user").length}; вероятно мои
+          — {events.filter((e) => e.speakerLabel === "likely_user").length};
+          предположительно партнёр —{" "}
+          {events.filter((e) => e.speakerLabel === "partner").length};
+          неизвестно —{" "}
+          {
+            events.filter(
+              (e) => !e.speakerLabel || e.speakerLabel === "unknown",
+            ).length
+          }
+          .
+        </p>
+      )}
+      <h2>Дыхательный ритм (акустические интервалы)</h2>
+      <p>
+        Контекстная модель:{" "}
+        {night.rhythmModelAvailable === true
+          ? "доступна"
+          : night.rhythmModelAvailable === false
+            ? "недоступна"
+            : "статус неизвестен"}
+        . Отмеченные интервалы:{" "}
+        {night.rhythmModelAvailable === true || rhythm.length
+          ? rhythm.length
+          : "нет данных"}
+        .
+      </p>
+      <p>
+        Временной интервал — участок записи, не измеренная длительность события.
+        Отмеченные интервалы основаны на 60-секундных окнах и являются
+        экспериментальными акустическими признаками, не диагностикой апноэ и не
+        подтверждением остановки дыхания. Отсутствие отметок не исключает
+        нарушений. Оценки модели не являются медицинскими вероятностями.
+      </p>
+      {rhythm.length > 0 && (
+        <table>
+          <thead>
+            <tr>
+              <th>Начало (местное время)</th>
+              <th>Конец (местное время)</th>
+              <th>Интервал от начала записи, с</th>
+              <th>Оценка модели</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rhythm.map((e) => (
+              <tr key={e.id}>
+                <td>{formatTime(night.startedAt + e.startSecond * 1000)}</td>
+                <td>{formatTime(night.startedAt + e.endSecond * 1000)}</td>
+                <td>
+                  {Math.round(e.startSecond)}–{Math.round(e.endSecond)}
+                </td>
+                <td>{e.score.toFixed(2)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <h2>Дневник (сообщено пользователем)</h2>
+      <p>
+        Замеченные паузы дыхания: {flag(journal?.witnessedBreathingPause)}.
+        Пробуждение с удушьем: {flag(journal?.gaspingOrChoking)}. Дневная
+        сонливость: {flag(journal?.daytimeSleepiness)}. Утренняя головная боль:{" "}
+        {flag(journal?.morningHeadache)}.
+      </p>
+      <p>
+        Не содержит аудио, эмбеддингов и личных заметок. Предназначен для
+        обсуждения наблюдений со специалистом по сну. Для медицинской
+        диагностики требуется соответствующее исследование сна.
+      </p>
+    </article>
+  );
+}
+
+export function PrintNightReportButton({
+  night,
+  journal,
+}: {
+  night: Recording;
+  journal?: NightJournal;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className="button-secondary small"
+        onClick={() => window.print()}
+      >
+        Печатный отчёт для сомнолога
+      </button>
+      {createPortal(
+        <NightPrintReport night={night} journal={journal} />,
+        document.body,
+      )}
+    </>
+  );
+}

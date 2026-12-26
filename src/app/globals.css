@@ -2627,3 +2627,51 @@ button:disabled {
     transition: none;
   }
 }
+
+/* Printable report contains only the currently opened night; otherwise normal app printing. */
+.night-print-report {
+  display: none;
+}
+@media print {
+  body:has(> .night-print-report) > :not(.night-print-report) {
+    display: none !important;
+  }
+  body:has(> .night-print-report) {
+    display: block !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: white !important;
+    color: black !important;
+  }
+  body > .night-print-report {
+    display: block !important;
+    position: static !important;
+    color: black !important;
+    background: white !important;
+    margin: 0;
+    padding: 12pt;
+    font:
+      11pt/1.45 Arial,
+      sans-serif;
+  }
+  .night-print-report h1 {
+    font-size: 19pt;
+  }
+  .night-print-report h2 {
+    font-size: 14pt;
+    break-after: avoid;
+  }
+  .night-print-report table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .night-print-report tr {
+    break-inside: avoid;
+  }
+  .night-print-report th,
+  .night-print-report td {
+    border: 1px solid #666;
+    padding: 4pt;
+    text-align: left;
+  }
+}

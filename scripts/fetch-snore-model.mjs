@@ -9,6 +9,7 @@ import {
   rename,
   rm,
   stat,
+  writeFile,
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -246,11 +247,92 @@ async function fetchModel() {
   }
 }
 
+export const rhythmV72Sha256 =
+  "c963611208d0274fb91423930f20463ff76acc708923e5cc4246dac0fba56043";
+/** @param {Record<string, string | undefined>} env */
+export function parseRhythmModelConfig(env = process.env) {
+  const url = env.SNORE_RHYTHM_V72_URL?.trim();
+  const file = env.SNORE_RHYTHM_V72_FILE?.trim();
+  const sha = env.SNORE_RHYTHM_V72_SHA256?.trim().toLowerCase();
+  if (!url && !file && !sha) return null;
+  if (Boolean(url) === Boolean(file) || sha !== rhythmV72Sha256)
+    throw new Error(
+      "Specify exactly one rhythm URL or local file and its pinned SHA-256.",
+    );
+  if (url) {
+    const parsed = new URL(url);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.username ||
+      parsed.password ||
+      parsed.hash
+    )
+      throw new Error("Rhythm model URL must be a credential-free HTTPS URL.");
+  }
+  if (file && !path.isAbsolute(file))
+    throw new Error("Rhythm model local file must be absolute.");
+  return { url, file, sha };
+}
+export async function fetchOptionalRhythm(config = parseRhythmModelConfig()) {
+  if (!config) return false;
+  await mkdir(modelsDirectory, { recursive: true });
+  const target = path.join(modelsDirectory, "snore-rhythm-v7.2.onnx");
+  const staged = target + ".tmp-" + process.pid;
+  try {
+    let bytes;
+    if (config.file) {
+      if ((await stat(config.file)).size !== 531330)
+        throw new Error("Unexpected rhythm model size.");
+      bytes = await readFile(config.file);
+    } else {
+      const response = await fetch(config.url, {
+        redirect: "error",
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!response.ok || !response.body)
+        throw new Error("Could not retrieve optional rhythm model.");
+      const reader = response.body.getReader(),
+        chunks = [];
+      let length = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          length += value.length;
+          if (length > 531330) throw new Error("Unexpected rhythm model size.");
+          chunks.push(value);
+        }
+      } finally {
+        await reader.cancel();
+      }
+      bytes = Buffer.concat(chunks);
+    }
+    if (
+      bytes.length !== 531330 ||
+      createHash("sha256").update(bytes).digest("hex") !== rhythmV72Sha256 ||
+      config.sha !== rhythmV72Sha256
+    )
+      throw new Error("Optional rhythm model SHA-256/size mismatch.");
+    await writeFile(staged, bytes, { flag: "wx" });
+    await rename(staged, target);
+    console.log("Installed verified optional rhythm v7.2 model locally.");
+    return true;
+  } finally {
+    await rm(staged, { force: true });
+  }
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 ) {
-  fetchModel().catch((error) => {
+  (async () => {
+    const config = parseRhythmModelConfig();
+    if (!process.argv.includes("--rhythm-only")) await fetchModel();
+    if (config) await fetchOptionalRhythm(config);
+    else if (process.argv.includes("--rhythm-only"))
+      throw new Error("Configure the optional rhythm model first.");
+  })().catch((error) => {
     console.error(
       `Model fetch failed: ${error instanceof Error ? error.message : String(error)}`,
     );

@@ -316,12 +316,14 @@ export function analyzeChronoSenseNight(
       endSecond: event.endSecond,
       eventKind: "snore-marker" as const,
     })),
-    ...getValidRespiratoryAcousticEvents(recording).map((event) => ({
-      id: event.id,
-      startSecond: event.startSecond,
-      endSecond: event.endSecond,
-      eventKind: "respiratory-acoustic-pattern" as const,
-    })),
+    ...getValidRespiratoryAcousticEvents(recording)
+      .filter((event) => event.kind !== "rhythm-cycle")
+      .map((event) => ({
+        id: event.id,
+        startSecond: event.startSecond,
+        endSecond: event.endSecond,
+        eventKind: "respiratory-acoustic-pattern" as const,
+      })),
   ];
   const associations = acousticEvents.map((event) => {
     const timestamp =

@@ -1,3 +1,19 @@
+import {
+  clusterCentroid,
+  diarizeBedPartner,
+  normalizePartnerEmbedding,
+  stripPartnerMetadata,
+  validMedianDbfs,
+} from "./bed-partner-diarization";
+
+export type BedroomMode = "solo" | "partner";
+export type SpeakerLabel = "user" | "likely_user" | "partner" | "unknown";
+export type LocalSpeakerProfile = {
+  embedding: number[];
+  createdAt: number;
+  sourceRecordingId?: string;
+};
+
 export type RecordingStatus = "recording" | "ready" | "interrupted";
 export type SoundSample = { second: number; rms: number; peak: number };
 /** Timestamp is Unix epoch milliseconds, matching Recording.startedAt. */
@@ -19,6 +35,10 @@ export type SnoreEvent = {
   userNote?: string;
   /** Retained only for borderline review windows and local opt-in adaptation. */
   personalizationEmbedding?: number[];
+  partnerEmbedding?: number[];
+  medianDbfs?: number;
+  speakerLabel?: SpeakerLabel;
+  speakerClusterId?: 0 | 1;
 };
 export type SnoreReviewCandidate = SnoreEvent & {
   personalizationEmbedding: number[];
@@ -26,7 +46,10 @@ export type SnoreReviewCandidate = SnoreEvent & {
 export type RespiratoryAcousticEvent = {
   id: string;
   kind:
-    "pause-like-transition" | "gasp-like-sound" | "other-respiratory-pattern";
+    | "pause-like-transition"
+    | "gasp-like-sound"
+    | "other-respiratory-pattern"
+    | "rhythm-cycle";
   startSecond: number;
   endSecond: number;
   score: number;
@@ -35,6 +58,10 @@ export type RespiratoryAcousticEvent = {
 export type SnoreAnalysisStatus = "ready" | "unavailable" | "incomplete";
 export type Recording = {
   id: string;
+  bedroomMode?: BedroomMode;
+  bedroomDiarizationStatus?:
+    "solo" | "insufficient" | "ambiguous" | "separated";
+  rhythmModelAvailable?: boolean;
   startedAt: number;
   lastActivityAt?: number;
   endedAt?: number;
@@ -127,6 +154,7 @@ export type AlarmSettings = {
   extraSchedules?: AlarmSchedule[];
 };
 export type AppSettings = {
+  bedroomMode: BedroomMode;
   deviceId: string;
   bitrate: number;
   keepAwake: boolean;
@@ -142,9 +170,10 @@ type AudioPart = {
 };
 
 const DB_NAME = "hrapnet-local";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const RECORDING_STALE_AFTER_MS = 30_000;
 export const DEFAULT_SETTINGS: AppSettings = {
+  bedroomMode: "solo",
   deviceId: "",
   bitrate: 20_000,
   keepAwake: true,
@@ -180,7 +209,7 @@ function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     let settled = false;
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const db = request.result;
       if (!db.objectStoreNames.contains("recordings"))
         db.createObjectStore("recordings", { keyPath: "id" });
@@ -192,6 +221,31 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore("journal", { keyPath: "recordingId" });
       if (!db.objectStoreNames.contains("settings"))
         db.createObjectStore("settings", { keyPath: "key" });
+      // Legacy records have no explicit partner-session consent. Remove guessed fields.
+      if (event.oldVersion > 0 && event.oldVersion < 3 && request.transaction) {
+        const tx = request.transaction;
+        const settingsStore = tx.objectStore("settings");
+        settingsStore.delete("local-speaker-profile-v1");
+        const settingsCursor = settingsStore.get("app");
+        settingsCursor.onsuccess = () => {
+          const saved = settingsCursor.result as
+            { key: string; value?: Record<string, unknown> } | undefined;
+          if (saved && saved.value)
+            settingsStore.put({
+              ...saved,
+              value: { ...saved.value, bedroomMode: "solo" },
+            });
+        };
+        const cursorRequest = tx.objectStore("recordings").openCursor();
+        cursorRequest.onsuccess = () => {
+          const cursor = cursorRequest.result;
+          if (!cursor) return;
+          cursor.update(
+            sanitizeBedroomRecording({ ...cursor.value, bedroomMode: "solo" }),
+          );
+          cursor.continue();
+        };
+      }
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -334,7 +388,7 @@ function hasLiveRecording(rows: Recording[], now = Date.now()) {
 export async function createRecording(recording: Recording) {
   if (recording.status !== "recording")
     return run("recordings", (tx) =>
-      tx.objectStore("recordings").add(recording),
+      tx.objectStore("recordings").add(sanitizeBedroomRecording(recording)),
     );
   const db = await openDb();
   return new Promise<IDBValidKey>((resolve, reject) => {
@@ -352,7 +406,9 @@ export async function createRecording(recording: Recording) {
         tx.abort();
         return;
       }
-      const add = store.add({ ...recording, lastActivityAt: now });
+      const add = store.add(
+        sanitizeBedroomRecording({ ...recording, lastActivityAt: now }),
+      );
       add.onsuccess = () => {
         key = add.result;
       };
@@ -528,6 +584,7 @@ export const finishRecording = (recording: Recording) =>
         : undefined;
     return {
       ...recording,
+      bedroomMode: normalizeBedroomMode(stored.bedroomMode),
       recoveryPending: false,
       ...(snoreEvents ? { snoreEvents } : {}),
       samples: [...samplesBySecond.values()].sort(
@@ -555,7 +612,7 @@ function updateRecording(
             return;
           }
           try {
-            store.put(update(row));
+            store.put(sanitizeBedroomRecording(update(row)));
           } catch (error) {
             failure =
               error instanceof Error
@@ -870,7 +927,8 @@ const normalizeRespiratoryAcousticEvents = (
         item.id.length === 0 ||
         (item.kind !== "pause-like-transition" &&
           item.kind !== "gasp-like-sound" &&
-          item.kind !== "other-respiratory-pattern") ||
+          item.kind !== "other-respiratory-pattern" &&
+          item.kind !== "rhythm-cycle") ||
         !Number.isFinite(item.startSecond) ||
         item.startSecond! < 0 ||
         !Number.isFinite(item.endSecond) ||
@@ -896,6 +954,73 @@ const normalizeRespiratoryAcousticEvents = (
     .slice(0, 500);
 };
 
+const normalizeBedroomMode = (mode: unknown): BedroomMode =>
+  mode === "partner" ? "partner" : "solo";
+function sanitizeBedroomEvent(
+  event: SnoreEvent,
+  mode: BedroomMode,
+): SnoreEvent {
+  const clean = stripPartnerMetadata(event);
+  if (mode === "solo") return clean;
+  const embedding = normalizePartnerEmbedding(event.partnerEmbedding);
+  const label = event.speakerLabel;
+  return {
+    ...clean,
+    ...(embedding ? { partnerEmbedding: embedding } : {}),
+    ...(validMedianDbfs(event.medianDbfs)
+      ? { medianDbfs: event.medianDbfs }
+      : {}),
+    ...(label === "user" ||
+    label === "likely_user" ||
+    label === "partner" ||
+    label === "unknown"
+      ? { speakerLabel: label }
+      : {}),
+    ...(embedding &&
+    (event.speakerClusterId === 0 || event.speakerClusterId === 1)
+      ? { speakerClusterId: event.speakerClusterId }
+      : {}),
+  };
+}
+function sanitizeBedroomRecording(row: Recording): Recording {
+  const mode = normalizeBedroomMode(row.bedroomMode);
+  return {
+    ...row,
+    bedroomMode: mode,
+    ...(Array.isArray(row.snoreEvents)
+      ? {
+          snoreEvents: row.snoreEvents.map((event) =>
+            event && typeof event === "object"
+              ? sanitizeBedroomEvent(event, mode)
+              : event,
+          ),
+        }
+      : {}),
+    ...(Array.isArray(row.snoreReviewCandidates)
+      ? {
+          snoreReviewCandidates: row.snoreReviewCandidates.map((event) =>
+            event && typeof event === "object"
+              ? (stripPartnerMetadata(event) as SnoreReviewCandidate)
+              : event,
+          ),
+        }
+      : {}),
+    ...(mode === "solo" ? { bedroomDiarizationStatus: "solo" as const } : {}),
+  };
+}
+function stripBedroomExport(row: Recording): Recording {
+  return {
+    ...row,
+    snoreEvents: row.snoreEvents?.map((event) => {
+      const { partnerEmbedding, ...other } = event;
+      void partnerEmbedding;
+      return other;
+    }),
+    snoreReviewCandidates: row.snoreReviewCandidates?.map(
+      (event) => stripPartnerMetadata(event) as SnoreReviewCandidate,
+    ),
+  };
+}
 const normalizeRecording = (row: Recording): Recording => ({
   ...row,
   startedAt: validTimestamp(row.startedAt) ?? 0,
@@ -912,7 +1037,22 @@ const normalizeRecording = (row: Recording): Recording => ({
         : "interrupted",
   samples: normalizeSoundSamples(row.samples),
   biometrics: normalizeBiometrics(row.biometrics),
-  snoreEvents: normalizeSnoreEvents(row.snoreEvents),
+  bedroomMode: normalizeBedroomMode(row.bedroomMode),
+  bedroomDiarizationStatus:
+    normalizeBedroomMode(row.bedroomMode) === "solo"
+      ? "solo"
+      : ["insufficient", "ambiguous", "separated"].includes(
+            row.bedroomDiarizationStatus ?? "",
+          )
+        ? row.bedroomDiarizationStatus
+        : undefined,
+  rhythmModelAvailable:
+    typeof row.rhythmModelAvailable === "boolean"
+      ? row.rhythmModelAvailable
+      : undefined,
+  snoreEvents: normalizeSnoreEvents(row.snoreEvents)?.map((event) =>
+    sanitizeBedroomEvent(event, normalizeBedroomMode(row.bedroomMode)),
+  ),
   respiratoryAcousticEvents: normalizeRespiratoryAcousticEvents(
     row.respiratoryAcousticEvents,
   ),
@@ -921,7 +1061,8 @@ const normalizeRecording = (row: Recording): Recording => ({
       (event): event is SnoreReviewCandidate =>
         event.personalizationEmbedding !== undefined,
     )
-    .slice(0, 5),
+    .slice(0, 5)
+    .map((event) => stripPartnerMetadata(event) as SnoreReviewCandidate),
   snoreAnalysisStatus:
     row.snoreAnalysisStatus === "ready" ||
     row.snoreAnalysisStatus === "unavailable" ||
@@ -1394,6 +1535,7 @@ function normalizeSettingsValue(stored: unknown): AppSettings {
   const bitrate = value.bitrate;
   const snoreThreshold = value.snoreThreshold;
   return {
+    bedroomMode: normalizeBedroomMode(value.bedroomMode),
     deviceId:
       typeof value.deviceId === "string"
         ? value.deviceId
@@ -1483,10 +1625,149 @@ export async function saveSettings(
   });
 }
 
+const SPEAKER_PROFILE_KEY = "local-speaker-profile-v1";
+
+export async function getSpeakerProfile(): Promise<LocalSpeakerProfile | null> {
+  const stored = await run<unknown>(
+    "settings",
+    (tx) => tx.objectStore("settings").get(SPEAKER_PROFILE_KEY),
+    "readonly",
+  );
+  if (!isRecord(stored) || !isRecord(stored.value)) return null;
+  const embedding = normalizePartnerEmbedding(stored.value.embedding);
+  const createdAt = validTimestamp(
+    typeof stored.value.createdAt === "number"
+      ? stored.value.createdAt
+      : undefined,
+  );
+  if (!embedding || createdAt === undefined) return null;
+  return {
+    embedding,
+    createdAt,
+    ...(typeof stored.value.sourceRecordingId === "string"
+      ? { sourceRecordingId: stored.value.sourceRecordingId }
+      : {}),
+  };
+}
+
+/** Requires explicit selection of an event cluster from a finished partner session. */
+export async function confirmSpeakerProfile(
+  recordingId: string,
+  clusterId: 0 | 1,
+): Promise<LocalSpeakerProfile> {
+  if (clusterId !== 0 && clusterId !== 1)
+    throw new Error("Invalid speaker cluster");
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(["recordings", "settings"], "readwrite");
+    const store = tx.objectStore("recordings");
+    let profile: LocalSpeakerProfile;
+    let failure: Error | undefined;
+    const abort = (message: string) => {
+      failure = new Error(message);
+      tx.abort();
+    };
+    const request = store.get(recordingId);
+    request.onsuccess = () => {
+      const row = request.result as Recording | undefined;
+      if (!row || row.status !== "ready" || row.bedroomMode !== "partner") {
+        abort("A finished partner session is required");
+        return;
+      }
+      const normalized = normalizeRecording(row);
+      const partition = diarizeBedPartner(
+        normalized.snoreEvents ?? [],
+        "partner",
+      );
+      if (partition.status !== "separated") {
+        abort("Cannot confirm ambiguous clusters");
+        return;
+      }
+      const embedding = clusterCentroid(partition.events, clusterId);
+      if (!embedding) {
+        abort("Insufficient valid events");
+        return;
+      }
+      profile = {
+        embedding,
+        createdAt: Date.now(),
+        sourceRecordingId: recordingId,
+      };
+      tx.objectStore("settings").put({
+        key: SPEAKER_PROFILE_KEY,
+        value: profile,
+      });
+      store.put({
+        ...normalized,
+        bedroomDiarizationStatus: "separated",
+        snoreEvents: partition.events.map((event) => ({
+          ...event,
+          speakerLabel:
+            event.speakerClusterId === undefined
+              ? "unknown"
+              : event.speakerClusterId === clusterId
+                ? "user"
+                : "partner",
+        })),
+      });
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(profile!);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(failure ?? tx.error);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(failure ?? tx.error);
+    };
+  });
+}
+export async function resetSpeakerProfile(): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(["recordings", "settings"], "readwrite");
+    tx.objectStore("settings").delete(SPEAKER_PROFILE_KEY);
+    const request = tx.objectStore("recordings").openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const row = cursor.value as Recording;
+      if (row.bedroomMode === "partner" && Array.isArray(row.snoreEvents)) {
+        cursor.update({
+          ...row,
+          snoreEvents: row.snoreEvents.map((event) => ({
+            ...event,
+            speakerLabel: "unknown",
+          })),
+        });
+      }
+      cursor.continue();
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
 export async function removeRecording(id: string) {
   const db = await openDb();
   return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(["recordings", "parts", "journal"], "readwrite");
+    const tx = db.transaction(
+      ["recordings", "parts", "journal", "settings"],
+      "readwrite",
+    );
     const recordings = tx.objectStore("recordings");
     const parts = tx.objectStore("parts");
     let failure: Error | undefined;
@@ -1498,6 +1779,12 @@ export async function removeRecording(id: string) {
         tx.abort();
         return;
       }
+      const profileStore = tx.objectStore("settings");
+      const profileRequest = profileStore.get(SPEAKER_PROFILE_KEY);
+      profileRequest.onsuccess = () => {
+        if (profileRequest.result?.value?.sourceRecordingId === id)
+          profileStore.delete(SPEAKER_PROFILE_KEY);
+      };
       recordings.delete(id);
       tx.objectStore("journal").delete(id);
       const request = parts
@@ -1611,7 +1898,7 @@ export async function getLocalBackupSnapshot() {
         recordings: recordings
           .sort((left, right) => right.startedAt - left.startedAt)
           .map((recording) => ({
-            recording,
+            recording: stripBedroomExport(recording),
             journal: journalsById.get(recording.id) ?? null,
           })),
       });
@@ -1664,7 +1951,7 @@ export async function exportRecording(id: string) {
         .sort((left, right) => left.index - right.index)
         .map((part) => part.data);
       resolve({
-        recording,
+        recording: stripBedroomExport(recording),
         blob: new Blob(chunks, { type: chunks[0]?.type || "audio/webm" }),
         journal,
       });

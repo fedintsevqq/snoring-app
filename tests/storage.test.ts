@@ -125,7 +125,7 @@ test("normalizes malformed journal fields before returning them to the interface
     samples: [],
   });
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 2);
+    const request = indexedDB.open(DB_NAME, 3);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -970,7 +970,7 @@ test("recovery rechecks staleness before committing over a concurrent audio chun
     samples: [],
   });
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 2);
+    const request = indexedDB.open(DB_NAME, 3);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -1346,7 +1346,7 @@ test("normalizes corrupted alarm settings and drops unusable extra schedules", a
   const store = await import("../src/lib/recordings");
   await store.getSettings();
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 2);
+    const request = indexedDB.open(DB_NAME, 3);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -1456,7 +1456,7 @@ test("normalizes malformed profile and recorder preferences before returning set
   const store = await import("../src/lib/recordings");
   await store.getSettings();
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 2);
+    const request = indexedDB.open(DB_NAME, 3);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -1497,7 +1497,7 @@ test("saveSettings normalizes malformed stored preferences before returning and 
   const store = await import("../src/lib/recordings");
   await store.getSettings();
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 2);
+    const request = indexedDB.open(DB_NAME, 3);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -1655,4 +1655,151 @@ test("clears recordings, audio parts, journals, and saved settings together", as
   assert.equal(await store.getJournal(night.id), undefined);
   assert.equal((await store.getRecordingBlob(night.id)).size, 0);
   assert.deepEqual(await store.getSettings(), store.DEFAULT_SETTINGS);
+});
+
+test("partner metadata is opt-in, local, confirmable and resettable", async () => {
+  const store = await import("../src/lib/recordings");
+  const vector = (dim: number) =>
+    Array.from({ length: 768 }, (_, i) => (i === dim ? 1 : 0));
+  const events = Array.from({ length: 8 }, (_, i) => ({
+    id: "e" + i,
+    startSecond: i * 5,
+    endSecond: i * 5 + 5,
+    score: 0.9,
+    model: "v6.2",
+    partnerEmbedding: vector(i % 2),
+    medianDbfs: i % 2 ? -35 : -20,
+  }));
+  const recording: Recording = {
+    id: "partner",
+    startedAt: 1,
+    duration: 40,
+    size: 0,
+    mimeType: "audio/webm",
+    status: "ready",
+    samples: [],
+    bedroomMode: "partner",
+    snoreEvents: events,
+  };
+  await store.createRecording(recording);
+  await store.createRecording({
+    ...recording,
+    id: "legacy",
+    bedroomMode: undefined,
+  });
+  assert.ok(
+    (await store.getRecording("legacy"))?.snoreEvents?.every(
+      (e) => e.partnerEmbedding === undefined,
+    ),
+  );
+  await assert.rejects(store.confirmSpeakerProfile("legacy", 0));
+  assert.equal(await store.getSpeakerProfile(), null);
+  await store.confirmSpeakerProfile("partner", 0);
+  assert.deepEqual((await store.getSpeakerProfile())?.embedding, vector(0));
+  assert.equal(
+    (await store.getRecording("partner"))?.snoreEvents?.[0].speakerLabel,
+    "user",
+  );
+  const backup = await store.getLocalBackupSnapshot();
+  assert.ok(
+    backup.recordings.every(({ recording }) =>
+      recording.snoreEvents?.every((e) => e.partnerEmbedding === undefined),
+    ),
+  );
+  assert.ok(
+    (await store.exportRecording("partner")).recording.snoreEvents?.every(
+      (e) => e.partnerEmbedding === undefined,
+    ),
+  );
+  await store.resetSpeakerProfile();
+  assert.equal(await store.getSpeakerProfile(), null);
+  assert.ok(
+    (await store.getRecording("partner"))?.snoreEvents?.every(
+      (e) => e.speakerLabel === "unknown",
+    ),
+  );
+  await store.confirmSpeakerProfile("partner", 0);
+  await store.clearAllData();
+  assert.equal(await store.getSpeakerProfile(), null);
+  assert.equal((await store.getSettings()).bedroomMode, "solo");
+});
+test("bedroom setting explicitly opt-in and preserved in settings patch", async () => {
+  const store = await import("../src/lib/recordings");
+  assert.equal((await store.getSettings()).bedroomMode, "solo");
+  await store.saveSettings({ bedroomMode: "partner" });
+  assert.equal((await store.getSettings()).bedroomMode, "partner");
+  await store.saveSettings({ bitrate: 16000 });
+  assert.equal((await store.getSettings()).bedroomMode, "partner");
+  await store.saveSettings({ bedroomMode: "bad" as never });
+  assert.equal((await store.getSettings()).bedroomMode, "solo");
+});
+
+test("v2 migration drops partner fields without deleting legacy personalization", async () => {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 2);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore("recordings", { keyPath: "id" });
+      request.result
+        .createObjectStore("parts", { keyPath: "key" })
+        .createIndex("by-recording", "recordingId");
+      request.result.createObjectStore("journal", { keyPath: "recordingId" });
+      request.result.createObjectStore("settings", { keyPath: "key" });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(["recordings", "settings"], "readwrite");
+    tx.objectStore("settings").put({
+      key: "app",
+      value: { bedroomMode: "partner" },
+    });
+    tx.objectStore("recordings").put({
+      id: "old",
+      startedAt: 1,
+      duration: 5,
+      size: 0,
+      mimeType: "audio/webm",
+      status: "ready",
+      samples: [],
+      bedroomMode: "partner",
+      snoreEvents: [
+        {
+          id: "old-e",
+          startSecond: 0,
+          endSecond: 5,
+          model: "test",
+          score: 0.6,
+          partnerEmbedding: Array(768).fill(1),
+          personalizationEmbedding: Array(1024).fill(0.1),
+          speakerLabel: "user",
+          speakerClusterId: 0,
+        },
+      ],
+    });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+  const store = await import("../src/lib/recordings");
+  assert.equal((await store.getSettings()).bedroomMode, "solo");
+  const row = await store.getRecording("old");
+  assert.equal(row?.bedroomMode, "solo");
+  assert.equal(row?.snoreEvents?.[0].partnerEmbedding, undefined);
+  assert.equal(row?.snoreEvents?.[0].personalizationEmbedding?.length, 1024);
+  const upgraded = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 3);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const tx = upgraded.transaction("recordings", "readonly");
+    const request = tx.objectStore("recordings").get("old");
+    request.onsuccess = () => {
+      assert.equal(request.result.snoreEvents[0].partnerEmbedding, undefined);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  upgraded.close();
 });

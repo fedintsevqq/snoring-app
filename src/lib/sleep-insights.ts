@@ -101,7 +101,8 @@ export function getValidRespiratoryAcousticEvents(
         event.score <= 1 &&
         (event.kind === "pause-like-transition" ||
           event.kind === "gasp-like-sound" ||
-          event.kind === "other-respiratory-pattern"),
+          event.kind === "other-respiratory-pattern" ||
+          event.kind === "rhythm-cycle"),
     )
     .map((event) => ({
       ...event,

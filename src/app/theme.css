@@ -2624,7 +2624,7 @@ button:disabled {
   background: rgba(169, 148, 255, 0.09) !important;
   color: var(--ink) !important;
 }
-@media (max-width: 760px) {
+@media (max-width: 1050px) {
   .sleep-analytics-summary {
     grid-template-columns: 1fr;
   }
@@ -2815,6 +2815,11 @@ button,
   }
 }
 @media (max-width: 760px) {
+  .main-area {
+    margin-left: 0;
+    width: 100%;
+    min-width: 0;
+  }
   .sidebar {
     width: min(320px, 88vw);
     box-shadow: 28px 0 70px rgba(0, 0, 0, 0.42);
@@ -2855,6 +2860,11 @@ button,
 @media (max-width: 480px) {
   .page-content {
     padding-inline: 13px;
+  }
+  .breadcrumb {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .topbar {
     padding-inline: 10px;

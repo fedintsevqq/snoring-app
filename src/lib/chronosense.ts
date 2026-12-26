@@ -1,4 +1,9 @@
-import type { BiometricSample, NightJournal, Recording } from "./recordings";
+import {
+  hasContinuousAudioClock,
+  type BiometricSample,
+  type NightJournal,
+  type Recording,
+} from "./recordings";
 import {
   getNightAudioMetrics,
   getValidRespiratoryAcousticEvents,
@@ -235,9 +240,10 @@ export function createJsonBiometricsProvider(
     throw new Error(
       `Не найдено валидных измерений с timestamp. Некорректных временных меток: ${invalidTimestampCount}.`,
     );
-  const normalized = [...byTimestamp.values()]
-    .sort((a, b) => a.timestamp - b.timestamp)
-    .slice(-20_000);
+  // Сначала выбираем нужную ночь, иначе большой экспорт теряет ранние часы.
+  const normalized = [...byTimestamp.values()].sort(
+    (a, b) => a.timestamp - b.timestamp,
+  );
   return { getBiometrics: () => normalized };
 }
 
@@ -252,6 +258,10 @@ export function importBiometricsIntoSession(
     .filter(
       (sample) =>
         sample.timestamp >= recording.startedAt && sample.timestamp < end,
+    );
+  if (biometrics.length > 100_000)
+    throw new Error(
+      "В этой ночи более 100 000 измерений. Выберите экспорт с меньшей частотой.",
     );
   return { ...recording, biometrics: [...biometrics] };
 }
@@ -325,59 +335,72 @@ export function analyzeChronoSenseNight(
         eventKind: "respiratory-acoustic-pattern" as const,
       })),
   ];
-  const associations = acousticEvents.map((event) => {
-    const timestamp =
-      recording.startedAt + ((event.startSecond + event.endSecond) / 2) * 1_000;
-    const baseline = samples.filter(
-      (sample) =>
-        sample.timestamp >= timestamp - 120_000 &&
-        sample.timestamp < timestamp - 30_000,
-    );
-    const nearby = samples.filter(
-      (sample) =>
-        sample.timestamp >= timestamp - 30_000 &&
-        sample.timestamp <= timestamp + 120_000,
-    );
-    const baselineHeartRate = average(
-      baseline.flatMap((sample) =>
-        sample.heartRate === undefined ? [] : [sample.heartRate],
-      ),
-    );
-    const nearbyHeartRate = average(
-      nearby.flatMap((sample) =>
-        sample.heartRate === undefined ? [] : [sample.heartRate],
-      ),
-    );
-    const baselineSpo2 = average(
-      baseline.flatMap((sample) =>
-        sample.spo2 === undefined ? [] : [sample.spo2],
-      ),
-    );
-    const nearbySpo2 = average(
-      nearby.flatMap((sample) =>
-        sample.spo2 === undefined ? [] : [sample.spo2],
-      ),
-    );
-    return {
-      eventId: event.id,
-      eventKind: event.eventKind,
-      timestamp,
-      baselineHeartRate,
-      nearbyHeartRate,
-      heartRateChange:
-        baselineHeartRate === null || nearbyHeartRate === null
-          ? null
-          : nearbyHeartRate - baselineHeartRate,
-      baselineSpo2,
-      nearbySpo2,
-      spo2Change:
-        baselineSpo2 === null || nearbySpo2 === null
-          ? null
-          : nearbySpo2 - baselineSpo2,
-      baselineSamples: baseline.length,
-      nearbySamples: nearby.length,
-    };
-  });
+  const associations = (
+    hasContinuousAudioClock(recording) ? acousticEvents : []
+  )
+    .filter(
+      (event) =>
+        !recording.abpm?.readings.some(({ timestamp }) => {
+          const offset = (timestamp - recording.startedAt) / 1000;
+          return (
+            offset >= event.startSecond - 180 && offset <= event.endSecond + 180
+          );
+        }),
+    )
+    .map((event) => {
+      const timestamp =
+        recording.startedAt +
+        ((event.startSecond + event.endSecond) / 2) * 1_000;
+      const baseline = samples.filter(
+        (sample) =>
+          sample.timestamp >= timestamp - 120_000 &&
+          sample.timestamp < timestamp - 30_000,
+      );
+      const nearby = samples.filter(
+        (sample) =>
+          sample.timestamp >= timestamp - 30_000 &&
+          sample.timestamp <= timestamp + 120_000,
+      );
+      const baselineHeartRate = average(
+        baseline.flatMap((sample) =>
+          sample.heartRate === undefined ? [] : [sample.heartRate],
+        ),
+      );
+      const nearbyHeartRate = average(
+        nearby.flatMap((sample) =>
+          sample.heartRate === undefined ? [] : [sample.heartRate],
+        ),
+      );
+      const baselineSpo2 = average(
+        baseline.flatMap((sample) =>
+          sample.spo2 === undefined ? [] : [sample.spo2],
+        ),
+      );
+      const nearbySpo2 = average(
+        nearby.flatMap((sample) =>
+          sample.spo2 === undefined ? [] : [sample.spo2],
+        ),
+      );
+      return {
+        eventId: event.id,
+        eventKind: event.eventKind,
+        timestamp,
+        baselineHeartRate,
+        nearbyHeartRate,
+        heartRateChange:
+          baselineHeartRate === null || nearbyHeartRate === null
+            ? null
+            : nearbyHeartRate - baselineHeartRate,
+        baselineSpo2,
+        nearbySpo2,
+        spo2Change:
+          baselineSpo2 === null || nearbySpo2 === null
+            ? null
+            : nearbySpo2 - baselineSpo2,
+        baselineSamples: baseline.length,
+        nearbySamples: nearby.length,
+      };
+    });
   const aligned = associations.filter(
     (item) => item.heartRateChange !== null || item.spo2Change !== null,
   );

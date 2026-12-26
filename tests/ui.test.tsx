@@ -279,9 +279,8 @@ test("nested modal focus trapping keeps Tab navigation inside the top dialog", a
     const dialogs = screen.getAllByRole("dialog");
     const topDialog = dialogs[dialogs.length - 1];
     await user.tab();
-    assert.equal(
-      document.activeElement,
-      within(topDialog).getByRole("button", { name: "Алкоголь" }),
+    assert.ok(
+      document.activeElement === within(topDialog).getByLabelText("Утро — SYS"),
       "Tab should advance to the next control in the top dialog, not reset to the first control",
     );
   } finally {
@@ -2042,4 +2041,341 @@ test("print report shows only selected night acoustic intervals and no sensitive
   }
 });
 
+function cardioJournal(recordingId: string) {
+  return {
+    recordingId,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    position: "unknown" as const,
+    rested: 3,
+    note: "личные заметки",
+    updatedAt: 0,
+  };
+}
+
+test("Дневник проверяет давление и сохраняет вечерние и утренние показатели в IndexedDB", async () => {
+  const { render, screen, fireEvent, JournalEditor, store, waitFor } =
+    await ui();
+  await clearTestDatabase();
+  const night = makeNight("vitals", Date.now(), "ready");
+  await store.createRecording(night);
+  const initial = cardioJournal(night.id);
+  const view = render(
+    React.createElement(JournalEditor, {
+      night,
+      initial,
+      onClose: () => {},
+      onSave: (journal) => store.saveJournal(journal),
+    }),
+  );
+  try {
+    const change = (name: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(name), { target: { value } });
+    const save = screen.getByRole("button", { name: "Сохранить заметку" });
+    change("Вечер — SYS", "120");
+    assert.ok(save.hasAttribute("disabled"));
+    assert.ok(screen.getByRole("alert"));
+    change("Вечер — DIA", "80");
+    change("Вечер — ЧСС", "65");
+    change("Вечер — приём назначенных врачом препаратов", "no");
+    change("Утро — SYS", "126");
+    change("Утро — DIA", "83");
+    change("Утро — ЧСС", "221");
+    assert.ok(save.hasAttribute("disabled"));
+    change("Утро — ЧСС", "72");
+    change("Утро — приём назначенных врачом препаратов", "yes");
+    assert.equal(save.hasAttribute("disabled"), false);
+    fireEvent.click(save);
+    await waitFor(() =>
+      assert.ok(screen.getByRole("button", { name: "Сохранить заметку" })),
+    );
+    const saved = await store.getJournal(night.id);
+    assert.ok(saved);
+    assert.deepEqual(saved.eveningVitals, {
+      sys: 120,
+      dia: 80,
+      hr: 65,
+      medication: false,
+    });
+    assert.deepEqual(saved.morningVitals, {
+      sys: 126,
+      dia: 83,
+      hr: 72,
+      medication: true,
+    });
+    await assert.rejects(
+      store.saveJournal({ ...saved, morningVitals: { sys: 100 } }),
+      /давление/,
+    );
+    assert.deepEqual(await store.getJournal(night.id), saved);
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("Печать отчёта для врача учитывает период и скрывает личные заметки и храп партнёра", async () => {
+  const { render, screen, fireEvent } = await ui();
+  const { CardioReport } = await import("../src/components/CardioReport");
+  const date = (day: number) => new Date(2026, 0, day, 12).getTime();
+  const recent = {
+    ...makeNight("private-recent", date(17), "ready"),
+    bedroomMode: "partner" as const,
+    snoreEvents: [
+      {
+        id: "private-user",
+        model: "test",
+        score: 0.91,
+        startSecond: 10,
+        endSecond: 14,
+        speakerLabel: "user" as const,
+      },
+      {
+        id: "private-partner",
+        model: "test",
+        score: 0.99,
+        startSecond: 40,
+        endSecond: 44,
+        speakerLabel: "partner" as const,
+      },
+    ],
+  };
+  const older = makeNight("private-older", date(1), "ready");
+  const view = render(
+    React.createElement(CardioReport, {
+      recordings: [
+        recent,
+        older,
+        makeNight("private-expired", date(0), "ready"),
+      ],
+      journals: {
+        [recent.id]: {
+          ...cardioJournal(recent.id),
+          eveningVitals: { sys: 125, dia: 79, hr: 65, medication: false },
+          morningVitals: { sys: 129, dia: 83, hr: 72, medication: true },
+        },
+      },
+      now: date(30),
+    }),
+  );
+  const oldPrint = dom.window.print;
+  const reports: Element[] = [];
+  dom.window.print = () => {
+    const report = document.body.querySelector(
+      ":scope > .night-print-report.doctor-report",
+    );
+    if (report) reports.push(report);
+  };
+  try {
+    const print = screen.getByRole("button", { name: /Отчёт для врача/ });
+    const period = screen.getByLabelText("Период отчёта") as HTMLSelectElement;
+    assert.equal(period.value, "14");
+    fireEvent.click(print);
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].querySelectorAll("tbody tr").length, 1);
+    assert.equal(document.querySelector(".doctor-report"), null);
+    fireEvent.change(period, { target: { value: "30" } });
+    fireEvent.click(print);
+    assert.equal(reports.length, 2);
+    assert.equal(reports[1].querySelectorAll("tbody tr").length, 2);
+    const content = reports[1].textContent ?? "";
+    assert.match(content, /125\/79 · 65 · нет/);
+    assert.match(content, /129\/83 · 72 · да/);
+    assert.match(content, /00:00:10–00:00:14/);
+    assert.match(content, /не ставит диагнозы/);
+    assert.doesNotMatch(
+      content,
+      /private-|личные заметки|00:00:40|NaN|Infinity/,
+    );
+    assert.equal(document.querySelector(".doctor-report"), null);
+  } finally {
+    view.unmount();
+    dom.window.print = oldPrint;
+  }
+});
 after(() => dom.window.close());
+
+test("ABPM panel imports CSV locally, validates sleep bounds, saves and deletes", async () => {
+  const { render, screen, fireEvent, store, waitFor } = await ui();
+  const { AbpmPanel } = await import("../src/components/AbpmPanel");
+  await clearTestDatabase();
+  const startedAt = Date.parse("2026-03-03T23:00:00Z");
+  const night = {
+    ...makeNight("abpm-ui", startedAt, "ready"),
+    snoreAnalysisStatus: "ready" as const,
+  };
+  await store.createRecording(night);
+  const save = (session: import("../src/lib/abpm").AbpmSession | null) =>
+    store.saveRecordingAbpm(night.id, session);
+  const view = render(
+    React.createElement(AbpmPanel, { recording: night, onSave: save }),
+  );
+  try {
+    const input =
+      view.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const upload = (text: string) =>
+      fireEvent.change(input, {
+        target: {
+          files: [
+            {
+              name: "synthetic.csv",
+              size: text.length,
+              text: async () => text,
+            },
+          ],
+        },
+      });
+    upload("timestamp,sys,dia\n2026-03-03T23:15:00,120,80");
+    await waitFor(() =>
+      assert.match(screen.getByRole("status").textContent ?? "", /2026-03-03/),
+    );
+    assert.equal((await store.getRecording(night.id))?.abpm, undefined);
+    upload("timestamp,sys,dia,hr\n2026-03-03T23:15:00Z,120,80,68");
+    const saveButton = await screen.findByRole("button", {
+      name: "Сохранить СМАД",
+    });
+    const sleepStart =
+      view.container.querySelector<HTMLInputElement>('input[type="text"]')!;
+    const original = sleepStart.value;
+    fireEvent.change(sleepStart, { target: { value: "2000-01-01T01:00" } });
+    assert.ok(saveButton.hasAttribute("disabled"));
+    fireEvent.change(sleepStart, { target: { value: original } });
+    assert.ok(saveButton.hasAttribute("disabled"));
+    fireEvent.click(
+      view.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!,
+    );
+    assert.equal(saveButton.hasAttribute("disabled"), false);
+    fireEvent.click(saveButton);
+    await waitFor(async () =>
+      assert.equal(
+        (await store.getRecording(night.id))?.abpm?.readings[0].sys,
+        120,
+      ),
+    );
+    const saved = await store.getRecording(night.id);
+    assert.ok(saved);
+    view.rerender(
+      React.createElement(AbpmPanel, { recording: saved, onSave: save }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Удалить СМАД" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Подтвердить удаление" }),
+    );
+    await waitFor(async () =>
+      assert.equal((await store.getRecording(night.id))?.abpm, undefined),
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("paired pressure UI requires minute spacing and persists mean inputs", async () => {
+  const { render, screen, fireEvent, JournalEditor, store, waitFor } =
+    await ui();
+  await clearTestDatabase();
+  const night = makeNight("paired-ui", Date.now(), "ready");
+  await store.createRecording(night);
+  const view = render(
+    React.createElement(JournalEditor, {
+      night,
+      initial: cardioJournal(night.id),
+      onClose: () => {},
+      onSave: (journal) => store.saveJournal(journal),
+    }),
+  );
+  try {
+    const change = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const save = screen.getByRole("button", { name: "Сохранить заметку" });
+    change("Утро — SYS", "120");
+    change("Утро — DIA", "80");
+    change("Утро — SYS 2", "124");
+    change("Утро — DIA 2", "84");
+    change("Утро — время первого замера", "07:00");
+    change("Утро — время второго замера", "07:03");
+    assert.ok(save.hasAttribute("disabled"));
+    change("Утро — время второго замера", "07:01");
+    assert.equal(save.hasAttribute("disabled"), false);
+    assert.ok(screen.getByText(/122\/82/));
+    fireEvent.click(save);
+    await waitFor(async () =>
+      assert.deepEqual((await store.getJournal(night.id))?.morningVitals, {
+        sys: 120,
+        dia: 80,
+        sys2: 124,
+        dia2: 84,
+        time: "07:00",
+        time2: "07:01",
+      }),
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("cardio report displays measured response and does not invent missing values", async () => {
+  const { render } = await ui();
+  const { CardioReport } = await import("../src/components/CardioReport");
+  const startedAt = Date.parse("2026-03-03T22:00:00Z");
+  const recording = {
+    ...makeNight("response-ui", startedAt, "ready"),
+    endedAt: startedAt + 192000,
+    duration: 192,
+    snoreAnalysisStatus: "ready" as const,
+    snoreEvents: [
+      {
+        id: "snore",
+        startSecond: 40,
+        endSecond: 42,
+        score: 0.9,
+        model: "test",
+      },
+    ],
+    cardioRms: Array(192).fill(0.001),
+    biometrics: Array.from({ length: 192 }, (_, i) => ({
+      timestamp: startedAt + i * 1000,
+      heartRate: i >= 42 && i < 102 ? 66 : 60,
+      spo2: i >= 52 && i < 72 ? 95 : 98,
+      motion: 0,
+    })),
+  };
+  const now = startedAt + 192000;
+  const view = render(
+    React.createElement(CardioReport, {
+      recordings: [recording],
+      journals: {},
+      now,
+    }),
+  );
+  try {
+    const response = view.container.querySelector(".cardio-devices tbody tr");
+    assert.ok(response);
+    const cells = Array.from(
+      response.querySelectorAll("td"),
+      (td) => td.textContent,
+    );
+    assert.ok(cells.includes("1/1"));
+    assert.ok(cells.includes("+6,0"));
+    assert.ok(cells.includes("60,0"));
+    assert.doesNotMatch(response.textContent ?? "", /NaN|Infinity/);
+    view.rerender(
+      React.createElement(CardioReport, {
+        recordings: [{ ...recording, biometrics: [] }],
+        journals: {},
+        now,
+      }),
+    );
+    assert.equal(
+      view.container.querySelector(".cardio-devices tbody tr"),
+      null,
+    );
+  } finally {
+    view.unmount();
+  }
+});

@@ -96,6 +96,7 @@ import {
   saveSnoreEventReview,
   saveRespiratoryAcousticEvent,
   saveRecordingBiometrics,
+  saveRecordingAbpm,
   touchRecording,
   updateSnoreAnalysisStatus,
   type AppSettings,
@@ -154,6 +155,17 @@ import {
 import { AlarmPanel, BedtimeScene } from "./sleep-tools";
 import { CandidateSoundTrend, SleepDiaryAnalyticsPanel } from "./trend-tools";
 import { FeedbackDialog } from "./feedback-tools";
+import { VitalsFields } from "@/components/VitalsFields";
+import { AbpmPanel } from "@/components/AbpmPanel";
+import { EventResponse } from "@/components/EventResponse";
+import type { AbpmSession } from "@/lib/abpm";
+import {
+  CardioReport,
+  NightCardio,
+  vitalsSummary,
+} from "@/components/CardioReport";
+import { isValidVitals, type Vitals } from "@/lib/bp-correlation";
+import { buildCardioHistory, type CardioRow } from "@/lib/cardio-history";
 import { PrintNightReportButton } from "./night-print-report";
 import { isTopmostModalEscape, useModalFocus } from "./modal-focus";
 
@@ -307,6 +319,10 @@ export default function Home() {
     "idle" | "saving" | "saved" | "error"
   >("idle");
   const [persistentRequesting, setPersistentRequesting] = useState(false);
+  const [journalDrafts, setJournalDrafts] = useState<
+    Record<string, NightJournal>
+  >({});
+  const [eveningVitals, setEveningVitals] = useState<Vitals>({});
   const [eveningDevices, setEveningDevices] = useState<SleepDeviceId[]>([]);
   const [eveningContext, setEveningContext] = useState({
     alcohol: false,
@@ -361,6 +377,7 @@ export default function Home() {
   );
   const settingsRef = useRef(settings);
   const pausedRef = useRef(paused);
+  const audioClockDiscontinuousRef = useRef(false);
   const persistedSettingsRef = useRef(settings);
   const settingsSyncRequestRef = useRef(0);
   const settingsSaveTimerRef = useRef<number | undefined>(undefined);
@@ -680,6 +697,18 @@ export default function Home() {
     selectedNightRef.current = selectedNight;
   }, [selectedNight]);
 
+  const latestReady = recordings.find((r) => r.status === "ready");
+  const selectedCardio = useMemo(() => {
+    if (!selectedNight) return;
+    const history = buildCardioHistory(
+      recordings.map((r) => (r.id === selectedNight.id ? selectedNight : r)),
+      journals,
+    );
+    return {
+      row: history.rows.find((row) => row.recording.id === selectedNight.id),
+      insights: history.insights,
+    };
+  }, [recordings, journals, selectedNight]);
   const totalRecordedHours = useMemo(
     () =>
       recordings
@@ -950,6 +979,14 @@ export default function Home() {
       return false;
     }
     if (mode !== "idle" || activeRecordingIdRef.current !== null) return false;
+    if (!isValidVitals(eveningVitals)) {
+      setPage("record");
+      setNotice({
+        text: "Проверьте вечерние показатели в разделе «Перед сном» или очистите поля.",
+        tone: "warning",
+      });
+      return false;
+    }
     keepMotionSensorRef.current = true;
     setAudioMeterAvailable(false);
     setMotionSensorStatus("unavailable");
@@ -1087,16 +1124,16 @@ export default function Home() {
       };
       await createRecording(meta);
       activeRecordingIdRef.current = id;
-      await saveJournal({
+      const eveningEntry: NightJournal = {
         ...blankJournal(id),
         ...eveningContext,
+        ...(Object.keys(eveningVitals).length ? { eveningVitals } : {}),
         devicesUsed: [...eveningDevices],
         updatedAt: startedAt,
-      }).catch(() =>
-        setNotice({
-          text: "Запись началась, но не удалось сохранить вечерние отметки.",
-          tone: "warning",
-        }),
+      };
+      const savedEvening = await saveJournal(eveningEntry).then(
+        () => true,
+        () => false,
       );
       pendingMeta = meta;
       startAtRef.current = performance.now();
@@ -1160,6 +1197,7 @@ export default function Home() {
         window.setTimeout(() => stopRecordingRef.current(), 0);
       };
       recorder.onstop = async () => {
+        const stoppedAt = Date.now();
         try {
           await snoreStopRef.current?.catch(() => undefined);
           const detector = snoreDetectorRef.current;
@@ -1226,11 +1264,16 @@ export default function Home() {
           await appendSamples(id, persistedSamples);
           const finalRecord: Recording = {
             ...meta,
-            endedAt: Date.now(),
+            endedAt: stoppedAt,
+            audioClockDiscontinuous:
+              audioClockDiscontinuousRef.current || undefined,
             duration: finalDuration,
             size: savedBytesRef.current,
             status: writeFailedRef.current ? "interrupted" : "ready",
             samples: persistedSamples,
+            ...(persistedEvents.length >= 1 && detector?.cardioRms?.length
+              ? { cardioRms: detector.cardioRms.slice(0, finalDuration) }
+              : {}),
             snoreEvents: attributedEvents,
             bedroomDiarizationStatus,
             respiratoryAcousticEvents: respiratoryAcousticEventsRef.current
@@ -1302,6 +1345,18 @@ export default function Home() {
             text: "Запись прервана при сохранении. Все записанные аудиофрагменты сохранены, где это было возможно.",
             tone: "error",
           });
+        }
+        if (!savedEvening) {
+          try {
+            await saveJournal(eveningEntry);
+            await refresh();
+          } catch {
+            setJournalDrafts((current) => ({ ...current, [id]: eveningEntry }));
+            setNotice({
+              text: "Не удалось сохранить вечерние отметки. Откройте дневник этой ночи и сохраните черновик до закрытия приложения.",
+              tone: "warning",
+            });
+          }
         }
         activeRecordingIdRef.current = null;
         setMode("idle");
@@ -1477,9 +1532,17 @@ export default function Home() {
           "NotReadableError",
         );
       startAtRef.current = performance.now();
+      meta.startedAt = Date.now();
+      audioClockDiscontinuousRef.current = false;
       recorder.start(10_000);
+      setEveningVitals({});
       setMode("recording");
-      if (usedDefaultMicrophone)
+      if (!savedEvening)
+        setNotice({
+          text: "Не удалось сохранить вечерние отметки. Повторим попытку после записи.",
+          tone: "warning",
+        });
+      else if (usedDefaultMicrophone)
         setNotice({
           text: "Выбранный микрофон недоступен. Запись продолжится через микрофон по умолчанию.",
           tone: "warning",
@@ -1668,6 +1731,7 @@ export default function Home() {
         performance.now(),
       );
       recorder.pause();
+      audioClockDiscontinuousRef.current = true;
       pausedRef.current = true;
       setPaused(true);
       setElapsed(elapsedRef.current);
@@ -1903,6 +1967,14 @@ export default function Home() {
     }
   };
 
+  const clearJournalDraft = (id: string) =>
+    setJournalDrafts((current) => {
+      if (!current[id]) return current;
+      const drafts = { ...current };
+      delete drafts[id];
+      return drafts;
+    });
+
   const deleteNight = async (night: Recording) => {
     if (
       night.status === "recording" ||
@@ -1922,6 +1994,7 @@ export default function Home() {
       return;
     try {
       await removeRecording(night.id);
+      clearJournalDraft(night.id);
       await refresh();
       if (selectedNight?.id === night.id) pauseAudioPlayback();
       setNotice({
@@ -1946,6 +2019,7 @@ export default function Home() {
         journal.updatedAt,
       );
       await refresh();
+      clearJournalDraft(journal.recordingId);
       setJournalNight(null);
       setNotice({
         text: "Заметка сохранена только на этом устройстве.",
@@ -2447,6 +2521,12 @@ export default function Home() {
             </p>
           </div>
         </div>
+        <VitalsFields
+          period="evening"
+          value={eveningVitals}
+          disabled={mode !== "idle"}
+          onChange={setEveningVitals}
+        />
         <div className="evening-factor-list">
           {(
             [
@@ -2711,6 +2791,7 @@ export default function Home() {
         title="Динамика"
         subtitle="Прозрачная картина записей — без выдуманных диагнозов."
       />
+      <CardioReport recordings={recordings} journals={journals} now={now} />
       {recordings.length ? (
         <>
           <div className="trend-stats">
@@ -3390,6 +3471,8 @@ export default function Home() {
                   try {
                     pauseAudioPlayback();
                     await clearAllData();
+                    setEveningVitals({});
+                    setJournalDrafts({});
                     await resetPersonalExamples();
                     settingsRef.current = DEFAULT_SETTINGS;
                     persistedSettingsRef.current = DEFAULT_SETTINGS;
@@ -3609,6 +3692,22 @@ export default function Home() {
               </button>
             </div>
           )}
+          {(page === "overview" || page === "record") &&
+            mode === "idle" &&
+            latestReady &&
+            !Object.keys(journals[latestReady.id]?.morningVitals ?? {})
+              .length && (
+              <button
+                className="outline-button"
+                type="button"
+                style={{ whiteSpace: "normal", height: "auto", minHeight: 44 }}
+                onClick={() => setJournalNight(latestReady)}
+              >
+                <Sun size={16} />
+                Утренний чек-ин · {dateShort(latestReady.startedAt)} · добавить
+                АД и пульс
+              </button>
+            )}
           {page === "overview" && renderOverview()}
           {page === "record" && renderRecordPage()}
           {page === "nights" && renderNights()}
@@ -3675,6 +3774,7 @@ export default function Home() {
           key={selectedNight.id}
           night={selectedNight}
           journal={journals[selectedNight.id]}
+          cardio={selectedCardio}
           url={playerUrl}
           audioRef={audioRef}
           onClose={pauseAudioPlayback}
@@ -3688,6 +3788,16 @@ export default function Home() {
             await confirmSpeakerProfile(recordingId, clusterId);
             const updated = await getRecording(recordingId);
             if (updated && selectedNightRef.current?.id === recordingId)
+              setSelectedNight(updated);
+            await refresh();
+          }}
+          onSaveAbpm={async (session) => {
+            const id = selectedNight.id;
+            if (selectedNightRef.current?.id !== id)
+              throw new Error("Ночь уже закрыта.");
+            await saveRecordingAbpm(id, session, selectedNight.abpm ?? null);
+            const updated = await getRecording(id);
+            if (updated && selectedNightRef.current?.id === id)
               setSelectedNight(updated);
             await refresh();
           }}
@@ -3751,7 +3861,11 @@ export default function Home() {
       {journalNight && (
         <JournalEditor
           night={journalNight}
-          initial={journals[journalNight.id] ?? blankJournal(journalNight.id)}
+          initial={
+            journals[journalNight.id] ??
+            journalDrafts[journalNight.id] ??
+            blankJournal(journalNight.id)
+          }
           onClose={() => setJournalNight(null)}
           onSave={saveNightJournal}
         />
@@ -4440,7 +4554,11 @@ function SoundTrend({ recordings }: { recordings: Recording[] }) {
   );
 }
 function JournalTags({ journal }: { journal: NightJournal }) {
+  const evening = vitalsSummary(journal.eveningVitals),
+    morning = vitalsSummary(journal.morningVitals);
   const tags = [
+    [evening, "Вечер · " + evening],
+    [morning, "Утро · " + morning],
     [journal.alcohol, "Алкоголь"],
     [journal.caffeine, "Кофеин"],
     [journal.lateMeal, "Поздний ужин"],
@@ -4701,6 +4819,7 @@ function SnoreEventReviewForm({
 }
 
 function NightDetail({
+  cardio,
   night,
   journal,
   url,
@@ -4710,11 +4829,13 @@ function NightDetail({
   onJournal,
   onSaveReview,
   onImportBiometrics,
+  onSaveAbpm,
   onClearBiometrics,
   onConfirmSpeaker,
 }: {
   night: Recording;
   journal?: NightJournal;
+  cardio?: { row?: CardioRow; insights: string[] };
   url: string | null;
   audioRef: React.RefObject<HTMLAudioElement | null>;
   onClose: () => void;
@@ -4726,6 +4847,7 @@ function NightDetail({
     note: string,
   ) => Promise<void>;
   onImportBiometrics: (json: string) => Promise<number>;
+  onSaveAbpm: (session: AbpmSession | null) => Promise<void>;
   onClearBiometrics: () => Promise<void>;
   onConfirmSpeaker: (clusterId: 0 | 1) => Promise<void>;
 }) {
@@ -4876,7 +4998,10 @@ function NightDetail({
       if (requestId === playbackRequestRef.current) setPlaybackLoading(false);
     }
   };
-  const playEvent = async (event: SnoreEvent) => {
+  const playEvent = async (
+    event: Pick<SnoreEvent, "startSecond" | "endSecond"> | SnoreEvent,
+    padding = 2,
+  ) => {
     if (playbackLoading) return;
     const audio = audioRef.current;
     if (!audio || !url) return;
@@ -4887,8 +5012,8 @@ function NightDetail({
     try {
       await waitForAudioMetadata(audio);
       if (requestId !== playbackRequestRef.current) return;
-      const from = Math.max(0, event.startSecond - 2);
-      const to = Math.min(audio.duration || length, event.endSecond + 2);
+      const from = Math.max(0, event.startSecond - padding);
+      const to = Math.min(audio.duration || length, event.endSecond + padding);
       audio.currentTime = from;
       setCurrent(from);
       setClipEnd(to);
@@ -5113,6 +5238,26 @@ function NightDetail({
           автоматическая регулировка; эти данные не оценивают тяжесть
           заболевания.
         </p>
+        <NightCardio
+          row={cardio?.row}
+          insights={cardio?.insights}
+          onJournal={onJournal}
+        />
+        {night.status === "ready" && (
+          <>
+            <AbpmPanel
+              recording={night}
+              onSave={onSaveAbpm}
+              onPlay={
+                url && !playbackLoading
+                  ? (startSecond, endSecond) =>
+                      void playEvent({ startSecond, endSecond }, 0)
+                  : undefined
+              }
+            />
+            <EventResponse recording={night} />
+          </>
+        )}
         {morningReport.biometrics.alignedEventCount > 0 && (
           <section
             className="wearable-correlation"
@@ -5591,6 +5736,9 @@ export function JournalEditor({
 }) {
   const dialogRef = useModalFocus<HTMLElement>();
   const [journal, setJournal] = useState(initial);
+  const vitalsValid =
+    isValidVitals(journal.morningVitals ?? {}) &&
+    isValidVitals(journal.eveningVitals ?? {});
   const initialSnapshotRef = useRef(initial);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -5611,7 +5759,7 @@ export function JournalEditor({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [close, dialogRef]);
   const submit = async () => {
-    if (saving) return;
+    if (saving || !vitalsValid) return;
     setSaving(true);
     setSaveError("");
     try {
@@ -5685,6 +5833,22 @@ export function JournalEditor({
           </button>
         </div>
         <div className="journal-fields" aria-busy={saving}>
+          <VitalsFields
+            period="morning"
+            disabled={saving}
+            value={journal.morningVitals}
+            onChange={(morningVitals) =>
+              setJournal((current) => ({ ...current, morningVitals }))
+            }
+          />
+          <VitalsFields
+            period="evening"
+            disabled={saving}
+            value={journal.eveningVitals}
+            onChange={(eveningVitals) =>
+              setJournal((current) => ({ ...current, eveningVitals }))
+            }
+          />
           <div
             className="journal-flag-group"
             role="group"
@@ -5865,7 +6029,7 @@ export function JournalEditor({
           <button
             className="button-primary small"
             onClick={() => void submit()}
-            disabled={saving}
+            disabled={saving || !vitalsValid}
           >
             <Check size={14} />
             {saving ? "Сохраняем…" : "Сохранить заметку"}

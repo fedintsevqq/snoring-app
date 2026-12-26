@@ -1,4 +1,8 @@
 import {
+  analyzeCardioAcoustics,
+  type CardioAcoustics,
+} from "./cardio-acoustics";
+import {
   dbfs,
   isExactRhythmBase,
   loadRhythm,
@@ -488,7 +492,10 @@ export class AstSnoreHysteresisTracker {
     score: number;
     lastStart: number;
     partner?: PartnerAccumulator;
+    samples?: Float32Array;
   } | null = null;
+  private analyzedWindows = 0;
+  private periodicWindows = 0;
   private partner?: PartnerAccumulator;
   private active: SnoreEvent | null = null;
   private lastStart = -Infinity;
@@ -514,6 +521,7 @@ export class AstSnoreHysteresisTracker {
     startSecond: number,
     embedding?: Float32Array,
     level?: number,
+    samples?: Float32Array,
   ): void {
     const capture =
       this.capturePartner &&
@@ -541,6 +549,7 @@ export class AstSnoreHysteresisTracker {
 
     if (this.active) {
       if (score >= this.threshold * 0.8) {
+        this.includeWindow(samples);
         this.active.endSecond = startSecond + this.windowSeconds;
         this.active.score = Math.max(this.active.score, score);
         if (capture && level !== undefined)
@@ -565,6 +574,8 @@ export class AstSnoreHysteresisTracker {
         model: this.modelVersion,
       };
       this.partner = this.candidate.partner;
+      this.includeWindow(this.candidate.samples);
+      this.includeWindow(samples);
       if (capture && level !== undefined)
         this.partner = addPartner(this.partner, capture, level);
       this.candidate = null;
@@ -575,6 +586,7 @@ export class AstSnoreHysteresisTracker {
       start: startSecond,
       score,
       lastStart: startSecond,
+      samples,
       ...(capture && level !== undefined
         ? { partner: addPartner(undefined, capture, level) }
         : {}),
@@ -586,15 +598,68 @@ export class AstSnoreHysteresisTracker {
     this.finish();
   }
 
+  // Считаем только подтверждённые окна. Для длинного эпизода храним
+  // скользящее среднее признаков, без массива звуковых фрагментов.
+  private includeWindow(samples?: Float32Array) {
+    if (!this.active || !samples) return;
+    const next = analyzeCardioAcoustics(samples);
+    if (!next) return;
+    const previous = this.active.acoustics;
+    this.analyzedWindows++;
+    if (next.jitterPct !== null) this.periodicWindows++;
+    if (!previous) {
+      this.active.acoustics = next;
+      return;
+    }
+    const blend = (a: number, b: number) => a + (b - a) / this.analyzedWindows;
+    // Все три показателя требуют надёжного периода в одном и том же окне.
+    const periodic = (
+      key: keyof Pick<CardioAcoustics, "jitterPct" | "shimmerPct" | "hnrDb">,
+    ) => {
+      const a = previous[key],
+        b = next[key];
+      if (a === null || b === null) return b ?? a;
+      return a + (b - a) / this.periodicWindows;
+    };
+    this.active.acoustics = {
+      jitterPct: periodic("jitterPct"),
+      shimmerPct: periodic("shimmerPct"),
+      hnrDb: periodic("hnrDb"),
+      tiltDb: blend(previous.tiltDb, next.tiltDb),
+      mfcc: previous.mfcc.map((value, i) => blend(value, next.mfcc[i])),
+    };
+  }
+
   private finish(): void {
     this.active = null;
+    this.analyzedWindows = this.periodicWindows = 0;
     this.partner = undefined;
+  }
+}
+
+// Огибающая по часам аудиопотока. В фоне браузер может остановить
+// requestAnimationFrame, поэтому счётчик интерфейса здесь не подходит.
+export class SecondRms {
+  readonly values: number[] = [];
+  private energy = 0;
+  private count = 0;
+
+  add(samples: Float32Array) {
+    for (const sample of samples) {
+      this.energy += sample * sample;
+      if (++this.count === YAMNET_RATE) {
+        this.values.push(Math.min(1, Math.sqrt(this.energy / YAMNET_RATE)));
+        this.energy = 0;
+        this.count = 0;
+      }
+    }
   }
 }
 
 export type SnoreDetectionSession = {
   stop: (expectedDurationSeconds?: number) => Promise<void>;
   readonly coverage: number;
+  readonly cardioRms?: readonly number[];
 };
 
 export function startWorkletPort(
@@ -881,8 +946,14 @@ export async function attachSnoreDetection(
     }
     const score = applyPersonalLayer(factoryScore, embedding, personalLayer);
     const startSecond = startSample / YAMNET_RATE;
-    if (tracker instanceof AstSnoreHysteresisTracker && capturePartner)
-      tracker.add(score, startSecond, embedding, dbfs(samples));
+    if (tracker instanceof AstSnoreHysteresisTracker)
+      tracker.add(
+        score,
+        startSecond,
+        embedding,
+        capturePartner ? dbfs(samples) : undefined,
+        samples,
+      );
     else tracker.add(score, startSecond);
     if (rhythm && rolling) {
       try {
@@ -968,9 +1039,11 @@ export async function attachSnoreDetection(
       });
   };
 
+  const secondRms = isAstLogitModel ? new SecondRms() : undefined;
   const onMessage = (message: MessageEvent<Float32Array>) => {
     if (disposed) return;
     const resampled = resampler.process(message.data);
+    secondRms?.add(resampled);
     for (const sample of resampled) buffered.push(sample);
     while (buffered.length >= encoder.windowSamples) {
       const startSample = bufferStart;
@@ -1002,6 +1075,7 @@ export async function attachSnoreDetection(
   });
 
   return {
+    cardioRms: secondRms?.values,
     get coverage() {
       const total = expectedWindowCount ?? windowCount;
       return total ? Math.min(1, completedCount / total) : 0;

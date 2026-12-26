@@ -1,3 +1,6 @@
+import { isAbpmSession, type AbpmSession } from "./abpm";
+import { isValidVitals, type Vitals } from "./bp-correlation";
+import { isCardioAcoustics, type CardioAcoustics } from "./cardio-values";
 import {
   clusterCentroid,
   diarizeBedPartner,
@@ -33,6 +36,7 @@ export type SnoreEvent = {
   model: string;
   userReview?: SnoreEventReview;
   userNote?: string;
+  acoustics?: CardioAcoustics;
   /** Retained only for borderline review windows and local opt-in adaptation. */
   personalizationEmbedding?: number[];
   partnerEmbedding?: number[];
@@ -65,14 +69,19 @@ export type Recording = {
   startedAt: number;
   lastActivityAt?: number;
   endedAt?: number;
+  /** Paused recorder time omits wall-clock intervals; absolute event alignment is unsafe. */
+  audioClockDiscontinuous?: boolean;
   recoveryPending?: boolean;
   duration: number;
   size: number;
   mimeType: string;
   status: RecordingStatus;
   samples: SoundSample[];
+  /** Среднеквадратичная амплитуда каждой полной секунды по шкале AST. */
+  cardioRms?: number[];
   /** Optional wearable/HealthKit time series; kept local and aligned by epoch-ms timestamp. */
   biometrics?: BiometricSample[];
+  abpm?: AbpmSession;
   snoreEvents?: SnoreEvent[];
   /** Optional outputs from future audio-pattern heads; never interpreted as a diagnosis. */
   respiratoryAcousticEvents?: RespiratoryAcousticEvent[];
@@ -81,6 +90,16 @@ export type Recording = {
   snoreAnalysisCoverage?: number;
   note?: string;
 };
+export function hasContinuousAudioClock(recording: Recording): boolean {
+  if (recording.audioClockDiscontinuous === true) return false;
+  return (
+    recording.endedAt === undefined ||
+    (Number.isFinite(recording.endedAt) &&
+      Math.abs(
+        recording.endedAt - recording.startedAt - recording.duration * 1000,
+      ) <= 10_000)
+  );
+}
 export const SLEEP_DEVICE_OPTIONS = [
   { id: "nasal_aid", label: "Назальная полоска / расширитель" },
   {
@@ -96,6 +115,8 @@ export type SleepDeviceId = (typeof SLEEP_DEVICE_OPTIONS)[number]["id"];
 
 export type NightJournal = {
   recordingId: string;
+  eveningVitals?: Vitals;
+  morningVitals?: Vitals;
   alcohol: boolean;
   caffeine: boolean;
   lateMeal: boolean;
@@ -572,6 +593,9 @@ export const finishRecording = (recording: Recording) =>
       const storedEvent = eventsById.get(event.id);
       eventsById.set(event.id, {
         ...event,
+        ...(event.acoustics === undefined && storedEvent?.acoustics
+          ? { acoustics: storedEvent.acoustics }
+          : {}),
         userReview: event.userReview ?? storedEvent?.userReview,
         userNote: event.userNote ?? storedEvent?.userNote,
       });
@@ -672,6 +696,9 @@ export function saveSnoreEvent(recordingId: string, event: SnoreEvent) {
     else
       events[existing] = {
         ...event,
+        ...(event.acoustics === undefined && events[existing].acoustics
+          ? { acoustics: events[existing].acoustics }
+          : {}),
         userReview: event.userReview ?? events[existing].userReview,
         userNote: event.userNote ?? events[existing].userNote,
       };
@@ -742,6 +769,31 @@ export function touchRecording(recordingId: string, now = Date.now()) {
         lastActivityAt: now,
       };
     return row;
+  });
+}
+
+export function saveRecordingAbpm(
+  recordingId: string,
+  session: AbpmSession | null,
+  expected?: AbpmSession | null,
+) {
+  return updateRecording(recordingId, (row) => {
+    if (row.status !== "ready")
+      throw new Error("Для СМАД нужна завершённая запись.");
+    const current = isAbpmSession(row.abpm, row) ? row.abpm : null;
+    if (
+      expected !== undefined &&
+      JSON.stringify(current) !== JSON.stringify(expected)
+    )
+      throw new Error("СМАД изменился в другой вкладке. Откройте ночь заново.");
+    if (session === null) {
+      const clean = { ...row };
+      delete clean.abpm;
+      return clean;
+    }
+    if (!isAbpmSession(session, row))
+      throw new Error("Проверьте время сна и показания СМАД.");
+    return { ...row, abpm: session };
   });
 }
 
@@ -818,7 +870,7 @@ const normalizeBiometrics = (
   }
   return [...byTimestamp.values()]
     .sort((a, b) => a.timestamp - b.timestamp)
-    .slice(-20_000);
+    .slice(-100_000);
 };
 
 const isSoundSample = (value: unknown): value is SoundSample => {
@@ -861,8 +913,13 @@ const isSnoreEvent = (value: unknown): value is SnoreEvent => {
 };
 
 const normalizeSnoreEvent = (event: SnoreEvent): SnoreEvent => {
-  const { userReview, userNote, personalizationEmbedding, ...modelEvent } =
-    event;
+  const {
+    userReview,
+    userNote,
+    personalizationEmbedding,
+    acoustics,
+    ...modelEvent
+  } = event;
   const validEmbedding =
     event.score >= 0.45 &&
     event.score <= 0.8 &&
@@ -873,6 +930,7 @@ const normalizeSnoreEvent = (event: SnoreEvent): SnoreEvent => {
     );
   return {
     ...modelEvent,
+    ...(isCardioAcoustics(acoustics) ? { acoustics } : {}),
     ...(validEmbedding ? { personalizationEmbedding } : {}),
     ...(userReview === "sounds_like_snore" || userReview === "other_sound"
       ? { userReview }
@@ -1026,6 +1084,8 @@ const normalizeRecording = (row: Recording): Recording => ({
   startedAt: validTimestamp(row.startedAt) ?? 0,
   lastActivityAt: validTimestamp(row.lastActivityAt),
   endedAt: validTimestamp(row.endedAt),
+  audioClockDiscontinuous:
+    row.audioClockDiscontinuous === true ? true : undefined,
   recoveryPending: row.recoveryPending === true,
   status:
     row.status === undefined
@@ -1036,7 +1096,16 @@ const normalizeRecording = (row: Recording): Recording => ({
         ? row.status
         : "interrupted",
   samples: normalizeSoundSamples(row.samples),
+  cardioRms:
+    Array.isArray(row.cardioRms) &&
+    row.cardioRms.length <= row.duration &&
+    row.cardioRms.every(
+      (level) => Number.isFinite(level) && level >= 0 && level <= 1,
+    )
+      ? row.cardioRms
+      : undefined,
   biometrics: normalizeBiometrics(row.biometrics),
+  abpm: isAbpmSession(row.abpm, row) ? row.abpm : undefined,
   bedroomMode: normalizeBedroomMode(row.bedroomMode),
   bedroomDiarizationStatus:
     normalizeBedroomMode(row.bedroomMode) === "solo"
@@ -1210,6 +1279,12 @@ function normalizeJournal(
   const updatedAt = value.updatedAt;
   return {
     recordingId,
+    ...(isValidVitals(value.eveningVitals)
+      ? { eveningVitals: value.eveningVitals }
+      : {}),
+    ...(isValidVitals(value.morningVitals)
+      ? { morningVitals: value.morningVitals }
+      : {}),
     alcohol: typeof value.alcohol === "boolean" ? value.alcohol : false,
     caffeine: typeof value.caffeine === "boolean" ? value.caffeine : false,
     lateMeal: typeof value.lateMeal === "boolean" ? value.lateMeal : false,
@@ -1280,6 +1355,10 @@ export async function saveJournal(
 ) {
   if (typeof journal.recordingId !== "string" || !journal.recordingId)
     throw new Error("Не указана запись для дневника.");
+  for (const vitals of [journal.eveningVitals, journal.morningVitals]) {
+    if (vitals !== undefined && !isValidVitals(vitals))
+      throw new Error("Проверьте давление и пульс в дневнике.");
+  }
   const normalized = normalizeJournal(journal, journal.recordingId);
   if (!normalized) throw new Error("Данные дневника имеют неверный формат.");
   const expectedVersion =

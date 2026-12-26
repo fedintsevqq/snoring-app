@@ -80,7 +80,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Download verified AST model
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ast-v6-model
           path: public/models
@@ -121,7 +121,7 @@ jobs:
           node-version: 22
           cache: npm
       - name: Download prebuilt static frontend and verified model
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-static-frontend
           path: .
@@ -172,7 +172,7 @@ jobs:
       - name: Install NSIS
         run: choco install nsis --yes --no-progress
       - name: Download prebuilt static frontend and verified model
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-static-frontend
           path: .
@@ -254,7 +254,7 @@ jobs:
           node-version: 22
           cache: npm
       - name: Download prebuilt static frontend and verified model
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-static-frontend
           path: .
@@ -288,7 +288,7 @@ jobs:
       contents: write
     steps:
       - name: Download all platform installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: xrapa-release-*
           path: release-assets

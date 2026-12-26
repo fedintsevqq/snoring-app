@@ -54,7 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: npm run model:fetch
       - name: Share verified model with platform builds
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ast-v6-model
           path: |
@@ -87,7 +87,7 @@ jobs:
       - name: Build static app with the verified model
         run: npm run build
       - name: Share the static frontend with platform builds
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-static-frontend
           path: |
@@ -147,7 +147,7 @@ jobs:
             (cd release-assets && shasum -a 256 "$name" > "$name.sha256")
           done
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xrapa-release-${{ matrix.asset_prefix }}
           path: release-assets/*
@@ -208,7 +208,7 @@ jobs:
           }
       - name: Upload Windows build logs
         if: failure() || steps.msi.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-bundle-diagnostics
           path: |
@@ -227,7 +227,7 @@ jobs:
           test -n "$(find release-assets -type f -print -quit)"
           (cd release-assets && sha256sum * > SHA256SUMS)
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xrapa-release-windows-x64
           path: release-assets/*
@@ -273,7 +273,7 @@ jobs:
           test -n "$(find release-assets -type f -print -quit)"
           (cd release-assets && sha256sum * > SHA256SUMS)
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xrapa-release-linux-x64
           path: release-assets/*

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import React from "react";
 import { JSDOM } from "jsdom";
 
@@ -64,7 +64,6 @@ test("Escape closes only the topmost modal when dialogs are nested", async () =>
     );
   } finally {
     view.unmount();
-    dom.window.close();
   }
 });
 
@@ -99,7 +98,6 @@ test("Escape follows the focused modal even if a background modal comes later in
     assert.equal(isTopmostModalEscape(event, background), false);
   } finally {
     view.unmount();
-    dom.window.close();
   }
 });
 
@@ -142,6 +140,53 @@ test("Tab navigation in stacked modals is trapped only by the topmost modal", as
     );
   } finally {
     view.unmount();
-    dom.window.close();
+  }
+});
+
+after(() => dom.window.close());
+
+test("collapsed disclosure is skipped by modal tab trap and preserves draft", async () => {
+  const { render, screen, fireEvent } = await import("@testing-library/react");
+  const { useModalFocus } = await import("../src/app/modal-focus");
+  const { Disclosure } = await import("../src/components/Disclosure");
+  function Dialog() {
+    const ref = useModalFocus<HTMLElement>();
+    return (
+      <section ref={ref} role="dialog" aria-modal="true">
+        <button>First</button>
+        <Disclosure title="More">
+          <input aria-label="Draft" />
+        </Disclosure>
+      </section>
+    );
+  }
+  const view = render(<Dialog />);
+  try {
+    const first = screen.getByRole("button", { name: "First" });
+    const toggle = screen.getByRole("button", { name: "More" });
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(screen.queryByRole("textbox"), null);
+    fireEvent.click(toggle);
+    const input = screen.getByRole("textbox", {
+      name: "Draft",
+    }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "unsaved draft" } });
+    input.focus();
+    assert.equal(fireEvent.keyDown(document, { key: "Tab" }), false);
+    assert.equal(document.activeElement, first);
+    fireEvent.click(toggle);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(screen.queryByRole("textbox"), null);
+    toggle.focus();
+    assert.equal(fireEvent.keyDown(document, { key: "Tab" }), false);
+    assert.equal(document.activeElement, first);
+    fireEvent.click(toggle);
+    assert.equal(
+      (screen.getByRole("textbox", { name: "Draft" }) as HTMLInputElement)
+        .value,
+      "unsaved draft",
+    );
+  } finally {
+    view.unmount();
   }
 });

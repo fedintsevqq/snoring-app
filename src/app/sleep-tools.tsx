@@ -1424,27 +1424,19 @@ export function BedtimeScene({
     setDark(false);
     setMessage("");
     try {
-      if (
-        usesMacNativeServices(
-          isTauri(),
-          typeof navigator === "undefined" ? undefined : navigator.platform,
-        )
-      ) {
+      let displayHeld = false;
+      if (isTauri()) {
         try {
           await displayAssertionLock.setWanted(true);
           if (!mountedRef.current || requestId !== displayRequestRef.current)
             return;
-          setMessage(
-            "Спокойная сцена включена. Через выбранное время экран приглушится до почти чёрного.",
-          );
+          displayHeld = true;
         } catch {
           if (!mountedRef.current || requestId !== displayRequestRef.current)
             return;
-          setMessage(
-            "Не удалось удержать экран включённым. Запись всё ещё можно начать.",
-          );
         }
-      } else if ("wakeLock" in navigator) {
+      }
+      if (!displayHeld && "wakeLock" in navigator) {
         try {
           const sentinel = await navigator.wakeLock.request("screen");
           if (!mountedRef.current || requestId !== displayRequestRef.current) {
@@ -1455,18 +1447,11 @@ export function BedtimeScene({
           sentinel.addEventListener("release", () => {
             if (wakeLockRef.current === sentinel) wakeLockRef.current = null;
           });
-          setMessage(
-            "Экран временно остаётся включённым, затем сцена погаснет.",
-          );
+          displayHeld = true;
         } catch {
           if (!mountedRef.current || requestId !== displayRequestRef.current)
             return;
-          setMessage(
-            "Браузер не разрешил удерживать экран. Не закрывайте вкладку.",
-          );
         }
-      } else {
-        setMessage("Удержание экрана недоступно в этой среде.");
       }
       if (!mountedRef.current || requestId !== displayRequestRef.current)
         return;
@@ -1487,7 +1472,11 @@ export function BedtimeScene({
         );
         return;
       }
-      setMessage("Запись началась. Экран приглушится через выбранное время.");
+      setMessage(
+        displayHeld
+          ? "Запись началась. Экран приглушится через выбранное время."
+          : "Запись началась. Не удалось удержать экран активным; проверьте настройки энергосбережения.",
+      );
       timerRef.current = window.setTimeout(() => {
         setDark(true);
         releaseDisplay();

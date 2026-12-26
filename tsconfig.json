@@ -29,5 +29,11 @@
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],
-  "exclude": ["node_modules"]
+  "exclude": [
+    "node_modules",
+    "out",
+    ".qa",
+    "training-artifacts",
+    "src-tauri/target"
+  ]
 }

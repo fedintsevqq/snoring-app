@@ -102,6 +102,7 @@ import {
   type AppSettings,
   type NightJournal,
   SLEEP_DEVICE_OPTIONS,
+  hasContinuousAudioClock,
   type Recording,
   type RecordingStatus,
   type RespiratoryAcousticEvent,
@@ -158,6 +159,7 @@ import { FeedbackDialog } from "./feedback-tools";
 import { VitalsFields } from "@/components/VitalsFields";
 import { AbpmPanel } from "@/components/AbpmPanel";
 import { EventResponse } from "@/components/EventResponse";
+import { Disclosure } from "@/components/Disclosure";
 import type { AbpmSession } from "@/lib/abpm";
 import {
   CardioReport,
@@ -288,6 +290,7 @@ function profileHasInvalidValues(profile: UserProfile) {
 }
 
 export default function Home() {
+  const desktopNativeServices = isTauri();
   const macNativeServices = usesMacNativeServices(
     isTauri(),
     typeof navigator === "undefined" ? undefined : navigator.platform,
@@ -772,7 +775,7 @@ export default function Home() {
       recorderRef.current?.state === "inactive"
     )
       return;
-    if (macNativeServices) {
+    if (desktopNativeServices) {
       try {
         await sleepAssertionLock.setWanted(true);
         return;
@@ -839,7 +842,7 @@ export default function Home() {
       )
         window.setTimeout(() => void ensureWakeLock(), 0);
     }
-  }, [macNativeServices, settings.keepAwake, sleepAssertionLock]);
+  }, [desktopNativeServices, settings.keepAwake, sleepAssertionLock]);
 
   useEffect(() => {
     if (mode === "recording" && !paused && settings.keepAwake)
@@ -1503,6 +1506,12 @@ export default function Home() {
             text: "Локальный анализ включён. Предполагаемые звуки храпа будут отмечены на записи.",
             tone: "success",
           });
+          if (snoreDetectorRef.current.modelVersion?.startsWith("yamnet")) {
+            setNotice({
+              text: "Работает базовый локальный YAMNet; разделение спальни, ритм и AST-кардиоакустика недоступны.",
+              tone: "warning",
+            });
+          }
         } catch (error) {
           snoreAnalysisStatusRef.current = "unavailable";
           meta.snoreAnalysisStatus = "unavailable";
@@ -1825,7 +1834,7 @@ export default function Home() {
     nativeSuccessText: string,
     browserSuccessText: string,
   ) => {
-    if (macNativeServices) {
+    if (desktopNativeServices) {
       setNotice({
         text: "Выберите папку для сохранения файла…",
         tone: "info",
@@ -2521,12 +2530,27 @@ export default function Home() {
             </p>
           </div>
         </div>
-        <VitalsFields
-          period="evening"
-          value={eveningVitals}
-          disabled={mode !== "idle"}
-          onChange={setEveningVitals}
-        />
+        {!isValidVitals(eveningVitals) && (
+          <p className="sleep-safety-note" role="alert">
+            Проверьте вечерние измерения в раскрытом разделе или очистите их
+            перед записью.
+          </p>
+        )}
+        <Disclosure
+          title={
+            "Вечерние АД и пульс (необязательно)" +
+            (Object.keys(eveningVitals).length ? " · введены данные" : "")
+          }
+          defaultOpen={Object.keys(eveningVitals).length > 0}
+          forceOpen={!isValidVitals(eveningVitals)}
+        >
+          <VitalsFields
+            period="evening"
+            value={eveningVitals}
+            disabled={mode !== "idle"}
+            onChange={setEveningVitals}
+          />
+        </Disclosure>
         <div className="evening-factor-list">
           {(
             [
@@ -3326,9 +3350,9 @@ export default function Home() {
             <ToggleRow
               title="Не давать устройству уснуть"
               detail={
-                macNativeServices
-                  ? "Приложение Mac предотвращает системный сон"
-                  : "Используется Screen Wake Lock, если он доступен в этой среде"
+                desktopNativeServices
+                  ? "Настольное приложение поддерживает удержание сна устройства, если доступно"
+                  : "Используем Screen Wake Lock, если он доступен в этой среде"
               }
               checked={settings.keepAwake}
               onChange={(value) => {
@@ -5089,7 +5113,7 @@ function NightDetail({
         className="night-detail-modal"
         role="dialog"
         aria-modal="true"
-
+        tabIndex={-1}
         aria-labelledby="detail-title"
       >
         <div className="modal-top">
@@ -5116,63 +5140,132 @@ function NightDetail({
             <LockKeyhole size={13} /> Только локально
           </span>
         </div>
-        <section
-          className="wearable-correlation wearable-import"
-          aria-labelledby="wearable-import-title"
-        >
-          <h3 id="wearable-import-title">Биометрия с часов</h3>
-          <p>
-            {night.biometrics?.length
-              ? `К этой ночи привязано измерений: ${night.biometrics.length}.`
-              : "Данные с часов не загружены."}{" "}
-            Импорт остаётся локально в этой ночной сессии.
-          </p>
-          <div className="wearable-import-actions">
-            <input
-              ref={biometricFileRef}
-              type="file"
-              accept=".json,application/json"
-              hidden
-              aria-label="Выбрать JSON-файл с данными часов"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                if (file) void importBiometricFile(file);
-              }}
-            />
-            <button
-              type="button"
-              disabled={biometricBusy}
-              onClick={() => biometricFileRef.current?.click()}
-            >
-              {biometricBusy
-                ? "Обрабатываем…"
-                : "Загрузить данные с часов (JSON)"}
-            </button>
-            <button
-              type="button"
-              disabled={biometricBusy || !night.biometrics?.length}
-              onClick={() => void clearBiometrics()}
-            >
-              Удалить данные часов
-            </button>
-          </div>
-          <small>
-            Поддерживаются Health Auto Export и массив BiometricSample.
-            Например:{" "}
-            <code>
-              {
-                '[{"timestamp":1767225600000,"heartRate":62,"spo2":97,"motion":0.1,"sleepStage":"REM"}]'
+        <div className="night-playback">
+          <audio
+            ref={audioRef}
+            preload="metadata"
+            onTimeUpdate={(event) => {
+              const time = event.currentTarget.currentTime;
+              setCurrent(time);
+              if (clipEnd !== null && time >= clipEnd) {
+                event.currentTarget.pause();
+                setClipEnd(null);
               }
-            </code>
-            . timestamp — Unix-время в миллисекундах; измерения вне интервала
-            этой записи не импортируются.
-          </small>
-          {biometricStatus && (
-            <p role="status" aria-live="polite">
-              {biometricStatus}
+            }}
+            onLoadedMetadata={(event) => {
+              if (Number.isFinite(event.currentTarget.duration))
+                setLength(event.currentTarget.duration);
+            }}
+            onEnded={() => setPlaying(false)}
+            onPlay={() => {
+              setPlaybackError("");
+              setPlaying(true);
+            }}
+            onPause={() => setPlaying(false)}
+            onError={() => {
+              if (url) {
+                setPlaying(false);
+                setPlaybackError(
+                  "Не удалось загрузить аудио. Проверьте, что запись полностью сохранена и формат поддерживается браузером.",
+                );
+              }
+            }}
+          />
+          {playbackLoading && (
+            <p className="audio-loading" role="status" aria-live="polite">
+              Подготавливаем аудио…
             </p>
           )}
-        </section>
+          {playbackError && (
+            <p
+              className="audio-playback-error"
+              role="status"
+              aria-live="polite"
+            >
+              {playbackError}
+            </p>
+          )}
+          {url && (
+            <div className="audio-controls">
+              <button
+                type="button"
+                className="button-primary audio-toggle"
+                onClick={toggle}
+                disabled={playbackLoading}
+                aria-label={playing ? "Пауза" : "Воспроизвести"}
+              >
+                {playing ? (
+                  <Pause size={17} fill="currentColor" />
+                ) : (
+                  <Play size={17} fill="currentColor" />
+                )}
+                <span>{playing ? "Пауза" : "Прослушать ночь"}</span>
+              </button>
+              <input
+                aria-label="Позиция воспроизведения"
+                type="range"
+                min="0"
+                max={length || 1}
+                step="1"
+                value={Math.min(current, length)}
+                onChange={(event) => seek(Number(event.target.value))}
+                style={
+                  {
+                    "--range-progress": `${length ? (current / length) * 100 : 0}%`,
+                  } as React.CSSProperties
+                }
+              />
+              <span className="player-time">
+                {fmt(current)} / {fmt(length)}
+              </span>
+            </div>
+          )}
+          <div className="waveform-box">
+            <div
+              className="waveform"
+              role="img"
+              aria-label="График уровня сигнала микрофона"
+            >
+              {waveformBuckets.map((bucket, index) => {
+                const rms = bucket.count ? bucket.sum / bucket.count : null;
+                const height =
+                  rms === null
+                    ? index % 7 === 0
+                      ? 19
+                      : 7
+                    : Math.max(4, Math.min(100, rms * 900 + bucket.peak * 35));
+                return (
+                  <i
+                    key={index}
+                    className={bucket.count ? "wave-has-data" : "wave-no-data"}
+                    style={{ height: `${height}%` }}
+                  />
+                );
+              })}
+            </div>
+            <div className="wave-axis">
+              <span>{fmt(current)}</span>
+              <span>УРОВЕНЬ СИГНАЛА И ОТМЕТКИ МОДЕЛИ</span>
+              <span>{fmt(length)}</span>
+            </div>
+          </div>
+          {!url && (
+            <div className="night-empty-audio">
+              <p>
+                {night.size
+                  ? "Аудио пока недоступно для воспроизведения."
+                  : "Аудиофайл этой ночи отсутствует. Сохранённые показатели и дневник остаются доступны."}
+              </p>
+              <button
+                type="button"
+                className="button-primary small"
+                onClick={onJournal}
+              >
+                <BookOpen size={16} /> Дневник
+              </button>
+            </div>
+          )}
+        </div>
         <div
           className="night-metric-grid"
           aria-label="Акустические показатели ночи"
@@ -5238,122 +5331,6 @@ function NightDetail({
           автоматическая регулировка; эти данные не оценивают тяжесть
           заболевания.
         </p>
-        <NightCardio
-          row={cardio?.row}
-          insights={cardio?.insights}
-          onJournal={onJournal}
-        />
-        {night.status === "ready" && (
-          <>
-            <AbpmPanel
-              recording={night}
-              onSave={onSaveAbpm}
-              onPlay={
-                url && !playbackLoading
-                  ? (startSecond, endSecond) =>
-                      void playEvent({ startSecond, endSecond }, 0)
-                  : undefined
-              }
-            />
-            <EventResponse recording={night} />
-          </>
-        )}
-        {morningReport.biometrics.alignedEventCount > 0 && (
-          <section
-            className="wearable-correlation"
-            aria-label="Сопоставление с данными часов"
-          >
-            <h3>Синхронизация с данными часов</h3>
-            <p>
-              Для {morningReport.biometrics.alignedEventCount} из{" "}
-              {morningReport.biometrics.eventCount} модельных звуковых меток
-              найдены близкие по времени измерения.
-              {morningReport.biometrics.heartRateChangeBpm !== null &&
-                ` Среднее изменение пульса: ${morningReport.biometrics.heartRateChangeBpm >= 0 ? "+" : ""}${morningReport.biometrics.heartRateChangeBpm.toFixed(1)} уд/мин.`}
-              {morningReport.biometrics.spo2ChangePercentagePoints !== null &&
-                ` Среднее изменение SpO₂: ${morningReport.biometrics.spo2ChangePercentagePoints >= 0 ? "+" : ""}${morningReport.biometrics.spo2ChangePercentagePoints.toFixed(1)} п.п.`}
-            </p>
-            <ol
-              className="wearable-event-timeline"
-              aria-label="Совпадения биометрии с акустическими эпизодами"
-            >
-              {morningReport.biometrics.eventAssociations
-                .filter(
-                  (association) =>
-                    association.heartRateChange !== null ||
-                    association.spo2Change !== null,
-                )
-                .slice(0, 20)
-                .map((association) => (
-                  <li key={association.eventId}>
-                    <b>
-                      {fmt((association.timestamp - night.startedAt) / 1_000)}
-                    </b>
-                    <span>
-                      {association.eventKind === "snore-marker"
-                        ? "Метка храпа"
-                        : "Акустический паттерн"}
-                    </span>
-                    {association.heartRateChange !== null && (
-                      <span>
-                        Пульс {association.baselineHeartRate!.toFixed(0)} →{" "}
-                        {association.nearbyHeartRate!.toFixed(0)} уд/мин (
-                        {association.heartRateChange >= 0 ? "+" : ""}
-                        {association.heartRateChange.toFixed(1)})
-                      </span>
-                    )}
-                    {association.spo2Change !== null && (
-                      <span>
-                        SpO₂ {association.baselineSpo2!.toFixed(1)} →{" "}
-                        {association.nearbySpo2!.toFixed(1)}% (
-                        {association.spo2Change >= 0 ? "+" : ""}
-                        {association.spo2Change.toFixed(1)} п.п.)
-                      </span>
-                    )}
-                  </li>
-                ))}
-            </ol>
-            <ul>
-              {morningReport.recommendations.map((recommendation, index) => (
-                <li key={index}>{recommendation}</li>
-              ))}
-            </ul>
-            <small>
-              Только временное совпадение измерений; не диагноз и не оценка
-              риска апноэ. Точность и периодичность датчика зависят от
-              устройства.
-            </small>
-          </section>
-        )}
-        <div className="waveform-box">
-          <div
-            className="waveform"
-            role="img"
-            aria-label="График уровня сигнала микрофона"
-          >
-            {waveformBuckets.map((bucket, index) => {
-              const rms = bucket.count ? bucket.sum / bucket.count : null;
-              const height =
-                rms === null
-                  ? index % 7 === 0
-                    ? 19
-                    : 7
-                  : Math.max(4, Math.min(100, rms * 900 + bucket.peak * 35));
-              return (
-                <i
-                  key={index}
-                  className={bucket.count ? "wave-has-data" : "wave-no-data"}
-                  style={{ height: `${height}%` }}
-                />
-              );
-            })}
-          </div>
-          <div className="wave-axis">
-            <span>{fmt(current)}</span>
-            <span>УРОВЕНЬ СИГНАЛА И ОТМЕТКИ МОДЕЛИ</span>
-            <span>{fmt(length)}</span>
-          </div>
-        </div>
         <section
           className="snore-results"
           aria-label="Предполагаемые звуки храпа"
@@ -5630,79 +5607,191 @@ function NightDetail({
             сну; для диагностики может потребоваться исследование сна.
           </p>
         </section>
-        <audio
-          ref={audioRef}
-          preload="metadata"
-          onTimeUpdate={(event) => {
-            const time = event.currentTarget.currentTime;
-            setCurrent(time);
-            if (clipEnd !== null && time >= clipEnd) {
-              event.currentTarget.pause();
-              setClipEnd(null);
-            }
-          }}
-          onLoadedMetadata={(event) => {
-            if (Number.isFinite(event.currentTarget.duration))
-              setLength(event.currentTarget.duration);
-          }}
-          onEnded={() => setPlaying(false)}
-          onPlay={() => {
-            setPlaybackError("");
-            setPlaying(true);
-          }}
-          onPause={() => setPlaying(false)}
-          onError={() => {
-            if (url) {
-              setPlaying(false);
-              setPlaybackError(
-                "Не удалось загрузить аудио. Проверьте, что запись полностью сохранена и формат поддерживается браузером.",
-              );
-            }
-          }}
-        />
-        {playbackLoading && (
-          <p className="audio-loading" role="status" aria-live="polite">
-            Подготавливаем аудио…
+        <p className="night-cardio-notice">
+          Акустические показатели и данные приборов — наблюдения, а не
+          диагностика. Сопоставление по времени не устанавливает причину
+          изменений. Данные остаются на устройстве.
+        </p>
+        {!hasContinuousAudioClock(night) && (
+          <p className="sleep-safety-note" role="status">
+            Временная шкала аудио и измерений различается; сравнение с
+            биометрией недоступно.
           </p>
         )}
-        {playbackError && (
-          <p className="audio-playback-error" role="status" aria-live="polite">
-            {playbackError}
+        {night.bedroomMode === "partner" && (
+          <p className="night-cardio-notice">
+            В режиме с партнёром персональные показатели доступны только для
+            собственных подтверждённых эпизодов.
           </p>
         )}
-        {url && (
-          <div className="audio-controls">
-            <button
-              className="audio-toggle"
-              onClick={toggle}
-              disabled={playbackLoading}
-              aria-label={playing ? "Пауза" : "Воспроизвести"}
-            >
-              {playing ? (
-                <Pause size={17} fill="currentColor" />
-              ) : (
-                <Play size={17} fill="currentColor" />
-              )}
-            </button>
-            <input
-              aria-label="Позиция воспроизведения"
-              type="range"
-              min="0"
-              max={length || 1}
-              step="1"
-              value={Math.min(current, length)}
-              onChange={(event) => seek(Number(event.target.value))}
-              style={
-                {
-                  "--range-progress": `${length ? (current / length) * 100 : 0}%`,
-                } as React.CSSProperties
-              }
+        {morningReport.biometrics.alignedEventCount > 0 && (
+          <ul className="night-cardio-notice">
+            {morningReport.recommendations.map((recommendation, index) => (
+              <li key={index}>{recommendation}</li>
+            ))}
+          </ul>
+        )}
+        <div className="night-cardio-groups">
+          <Disclosure title="Дневник и акустические признаки">
+            <NightCardio
+              row={cardio?.row}
+              insights={cardio?.insights}
+              onJournal={onJournal}
             />
-            <span className="player-time">
-              {fmt(current)} / {fmt(length)}
-            </span>
-          </div>
-        )}
+          </Disclosure>
+          <Disclosure
+            title={
+              "Данные часов и СМАД · " +
+              (night.biometrics?.length
+                ? night.biometrics.length + " измерений"
+                : "нет данных")
+            }
+          >
+            <section
+              className="wearable-correlation wearable-import"
+              aria-labelledby="wearable-import-title"
+            >
+              <h3 id="wearable-import-title">Биометрия с часов</h3>
+              <p>
+                {night.biometrics?.length
+                  ? `К этой ночи привязано измерений: ${night.biometrics.length}.`
+                  : "Данные с часов не загружены."}{" "}
+                Импорт остаётся локально в этой ночной сессии.
+              </p>
+              <div className="wearable-import-actions">
+                <input
+                  ref={biometricFileRef}
+                  type="file"
+                  accept=".json,application/json"
+                  hidden
+                  aria-label="Выбрать JSON-файл с данными часов"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    if (file) void importBiometricFile(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={biometricBusy}
+                  onClick={() => biometricFileRef.current?.click()}
+                >
+                  {biometricBusy
+                    ? "Обрабатываем…"
+                    : "Загрузить данные с часов (JSON)"}
+                </button>
+                <button
+                  type="button"
+                  disabled={biometricBusy || !night.biometrics?.length}
+                  onClick={() => void clearBiometrics()}
+                >
+                  Удалить данные часов
+                </button>
+              </div>
+              <small>
+                Поддерживаются Health Auto Export и массив BiometricSample.
+                Например:{" "}
+                <code>
+                  {
+                    '[{"timestamp":1767225600000,"heartRate":62,"spo2":97,"motion":0.1,"sleepStage":"REM"}]'
+                  }
+                </code>
+                . timestamp — Unix-время в миллисекундах; измерения вне
+                интервала этой записи не импортируются.
+              </small>
+              {biometricStatus && (
+                <p role="status" aria-live="polite">
+                  {biometricStatus}
+                </p>
+              )}
+            </section>
+            {night.status === "ready" && (
+              <>
+                <AbpmPanel
+                  recording={night}
+                  onSave={onSaveAbpm}
+                  onPlay={
+                    url && !playbackLoading
+                      ? (startSecond, endSecond) =>
+                          void playEvent({ startSecond, endSecond }, 0)
+                      : undefined
+                  }
+                />
+              </>
+            )}
+          </Disclosure>
+          <Disclosure title="Сопоставление звука и показателей">
+            {night.status === "ready" ? (
+              <EventResponse recording={night} />
+            ) : (
+              <p>Сопоставление доступно после завершения ночной записи.</p>
+            )}
+            {morningReport.biometrics.alignedEventCount > 0 && (
+              <section
+                className="wearable-correlation"
+                aria-label="Сопоставление с данными часов"
+              >
+                <h3>Синхронизация с данными часов</h3>
+                <p>
+                  Для {morningReport.biometrics.alignedEventCount} из{" "}
+                  {morningReport.biometrics.eventCount} модельных звуковых меток
+                  найдены близкие по времени измерения.
+                  {morningReport.biometrics.heartRateChangeBpm !== null &&
+                    ` Среднее изменение пульса: ${morningReport.biometrics.heartRateChangeBpm >= 0 ? "+" : ""}${morningReport.biometrics.heartRateChangeBpm.toFixed(1)} уд/мин.`}
+                  {morningReport.biometrics.spo2ChangePercentagePoints !==
+                    null &&
+                    ` Среднее изменение SpO₂: ${morningReport.biometrics.spo2ChangePercentagePoints >= 0 ? "+" : ""}${morningReport.biometrics.spo2ChangePercentagePoints.toFixed(1)} п.п.`}
+                </p>
+                <ol
+                  className="wearable-event-timeline"
+                  aria-label="Совпадения биометрии с акустическими эпизодами"
+                >
+                  {morningReport.biometrics.eventAssociations
+                    .filter(
+                      (association) =>
+                        association.heartRateChange !== null ||
+                        association.spo2Change !== null,
+                    )
+                    .slice(0, 20)
+                    .map((association) => (
+                      <li key={association.eventId}>
+                        <b>
+                          {fmt(
+                            (association.timestamp - night.startedAt) / 1_000,
+                          )}
+                        </b>
+                        <span>
+                          {association.eventKind === "snore-marker"
+                            ? "Метка храпа"
+                            : "Акустический паттерн"}
+                        </span>
+                        {association.heartRateChange !== null && (
+                          <span>
+                            Пульс {association.baselineHeartRate!.toFixed(0)} →{" "}
+                            {association.nearbyHeartRate!.toFixed(0)} уд/мин (
+                            {association.heartRateChange >= 0 ? "+" : ""}
+                            {association.heartRateChange.toFixed(1)})
+                          </span>
+                        )}
+                        {association.spo2Change !== null && (
+                          <span>
+                            SpO₂ {association.baselineSpo2!.toFixed(1)} →{" "}
+                            {association.nearbySpo2!.toFixed(1)}% (
+                            {association.spo2Change >= 0 ? "+" : ""}
+                            {association.spo2Change.toFixed(1)} п.п.)
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                </ol>
+                <small>
+                  Только временное совпадение измерений; не диагноз и не оценка
+                  риска апноэ. Точность и периодичность датчика зависят от
+                  устройства.
+                </small>
+              </section>
+            )}
+          </Disclosure>
+        </div>
         <div className="detail-note">
           <Info size={15} />
           <span>
@@ -5711,10 +5800,21 @@ function NightDetail({
           </span>
         </div>
         <div className="modal-actions">
-          <button className="outline-button" onClick={onJournal}>
-            <BookOpen size={14} /> Дневник
-          </button>
-          <button className="button-primary small" onClick={onDownload}>
+          {url && (
+            <button
+              type="button"
+              className="outline-button"
+              onClick={onJournal}
+            >
+              <BookOpen size={14} /> Дневник
+            </button>
+          )}
+          <button
+            type="button"
+            className="outline-button"
+            disabled={!night.size}
+            onClick={onDownload}
+          >
             <Download size={14} /> Скачать аудио
           </button>
         </div>

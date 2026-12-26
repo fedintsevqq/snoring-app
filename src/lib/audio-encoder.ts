@@ -35,6 +35,7 @@ export type AudioEncoderConfig =
       sampleRate?: number;
       executionProvider?: "wasm" | "webgpu";
       verifyModelSha256?: boolean;
+      expectedModelSha256?: string;
     };
 
 export const DEFAULT_AUDIO_ENCODER_CONFIG: Readonly<AudioEncoderConfig> = {
@@ -166,7 +167,10 @@ class OnnxAudioEncoder implements AudioEncoderProvider {
     const ort = await import("onnxruntime-web");
     let bytes: ArrayBuffer | undefined;
     let modelSha256: string | undefined;
-    if (config.verifyModelSha256 && globalThis.crypto?.subtle) {
+    if (
+      (config.verifyModelSha256 || config.expectedModelSha256) &&
+      globalThis.crypto?.subtle
+    ) {
       try {
         const response = await fetch(config.modelUrl);
         if (response.ok) {
@@ -179,6 +183,12 @@ class OnnxAudioEncoder implements AudioEncoderProvider {
       } catch {
         bytes = undefined;
       }
+    }
+    if (
+      config.expectedModelSha256 &&
+      modelSha256 !== config.expectedModelSha256
+    ) {
+      throw new Error("ONNX model checksum mismatch or unavailable.");
     }
     const providers = {
       executionProviders: [config.executionProvider ?? "wasm"],
@@ -249,6 +259,136 @@ class OnnxAudioEncoder implements AudioEncoderProvider {
   }
 }
 
+type WorkerResponse = {
+  id: number;
+  error?: string;
+  modelSha256?: string;
+  embedding?: Float32Array;
+  logit?: number;
+};
+class WorkerOnnxAudioEncoder implements AudioEncoderProvider {
+  readonly kind = "onnx" as const;
+  readonly windowSamples: number;
+  readonly hopSamples: number;
+  readonly windowSeconds: number;
+  readonly embeddingDimensions: number;
+  modelSha256?: string;
+  private nextId = 0;
+  private pending = new Map<
+    number,
+    {
+      resolve: (value: WorkerResponse) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+  private closed = false;
+  private constructor(
+    private worker: Worker,
+    config: Extract<AudioEncoderConfig, { kind: "onnx" }>,
+  ) {
+    this.windowSeconds = config.windowSeconds ?? 5;
+    this.windowSamples = Math.round(
+      (config.sampleRate ?? AUDIO_RATE) * this.windowSeconds,
+    );
+    this.hopSamples = Math.round(
+      (config.sampleRate ?? AUDIO_RATE) * (config.hopSeconds ?? 0.48),
+    );
+    this.embeddingDimensions = config.embeddingDimensions;
+    worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
+      const item = this.pending.get(data.id);
+      if (!item) return;
+      clearTimeout(item.timer);
+      this.pending.delete(data.id);
+      if (data.error) item.reject(new Error(data.error));
+      else item.resolve(data);
+    };
+    worker.onerror = (event) => {
+      event.preventDefault();
+      this.fail(new Error("Local ONNX worker unavailable."));
+    };
+    worker.onmessageerror = () =>
+      this.fail(new Error("Local ONNX worker communication failed."));
+  }
+  static async create(config: Extract<AudioEncoderConfig, { kind: "onnx" }>) {
+    // Dedicated local worker prevents slow AST inference from blocking stop/pause.
+    const worker = new Worker(
+      new URL("./onnx-audio.worker.ts", import.meta.url),
+      { type: "module" },
+    );
+    const encoder = new WorkerOnnxAudioEncoder(worker, config);
+    try {
+      const result = await encoder.call(
+        {
+          type: "init",
+          config: {
+            ...config,
+            modelUrl: new URL(config.modelUrl, window.location.origin).href,
+          },
+        },
+        60_000,
+      );
+      if (
+        config.expectedModelSha256 &&
+        result.modelSha256 !== config.expectedModelSha256
+      )
+        throw new Error("ONNX worker checksum mismatch.");
+      encoder.modelSha256 = result.modelSha256;
+      return encoder;
+    } catch (error) {
+      encoder.dispose();
+      throw error;
+    }
+  }
+  private call(message: object, timeout: number): Promise<WorkerResponse> {
+    if (this.closed) return Promise.reject(new Error("ONNX worker closed."));
+    const id = ++this.nextId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => this.fail(new Error("Local ONNX worker timed out.")),
+        timeout,
+      );
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.worker.postMessage({ ...message, id });
+      } catch (error) {
+        this.fail(
+          error instanceof Error
+            ? error
+            : new Error("ONNX worker message failed."),
+        );
+      }
+    });
+  }
+  private fail(error: Error) {
+    this.closed = true;
+    this.worker.terminate();
+    for (const item of this.pending.values()) {
+      clearTimeout(item.timer);
+      item.reject(error);
+    }
+    this.pending.clear();
+  }
+  async encode(samples: Float32Array) {
+    if (samples.length !== this.windowSamples)
+      throw new Error("ONNX encoder received an unexpected waveform length.");
+    // Do not transfer caller's buffer: local acoustic features also read it.
+    const result = await this.call({ type: "encode", samples }, 30_000);
+    if (
+      !(result.embedding instanceof Float32Array) ||
+      result.embedding.length !== this.embeddingDimensions
+    )
+      throw new Error("ONNX worker returned invalid embedding.");
+    return {
+      embedding: result.embedding,
+      snoreProbability: probabilityFromLogit(Number(result.logit)),
+    };
+  }
+  dispose() {
+    if (!this.closed) this.fail(new Error("ONNX worker closed."));
+  }
+}
+
 export async function createAudioEncoderProvider(
   tfRuntime: typeof import("@tensorflow/tfjs") | null,
   config: AudioEncoderConfig = DEFAULT_AUDIO_ENCODER_CONFIG,
@@ -264,6 +404,15 @@ export async function createAudioEncoderProvider(
       throw new Error(
         "ONNX embedding dimensions must be an integer from 1 to 4096.",
       );
+    if (
+      config.expectedModelSha256 &&
+      (config.executionProvider ?? "wasm") === "wasm" &&
+      typeof window !== "undefined"
+    ) {
+      if (typeof Worker === "undefined")
+        throw new Error("Dedicated ONNX worker unsupported.");
+      return WorkerOnnxAudioEncoder.create(config);
+    }
     return OnnxAudioEncoder.create(config);
   }
   if (config.kind !== "yamnet")

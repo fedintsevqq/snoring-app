@@ -1,5 +1,6 @@
 "use client";
 import { createPortal } from "react-dom";
+import { useState } from "react";
 import type { NightJournal, Recording } from "@/lib/recordings";
 import {
   getValidRespiratoryAcousticEvents,
@@ -145,15 +146,32 @@ export function PrintNightReportButton({
   night: Recording;
   journal?: NightJournal;
 }) {
+  const [printing, setPrinting] = useState(false);
+  const [error, setError] = useState("");
+  const print = () => {
+    if (printing) return;
+    setError("");
+    setPrinting(true);
+    try {
+      // Tauri Wry supports the webview print dialog through window.print() on all desktop OSes.
+      window.print();
+    } catch {
+      setError("Не удалось открыть диалог печати. Попробуйте ещё раз.");
+    } finally {
+      setPrinting(false);
+    }
+  };
   return (
     <>
       <button
         type="button"
         className="button-secondary small"
-        onClick={() => window.print()}
+        disabled={printing}
+        onClick={print}
       >
         Печатный отчёт для сомнолога
       </button>
+      {error && <p role="alert">{error}</p>}
       {createPortal(
         <NightPrintReport night={night} journal={journal} />,
         document.body,

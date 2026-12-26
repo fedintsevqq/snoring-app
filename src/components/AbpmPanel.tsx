@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { Disclosure } from "./Disclosure";
 import { hasContinuousAudioClock, type Recording } from "@/lib/recordings";
 import {
   type AbpmSession,
@@ -61,6 +62,12 @@ function Profile({
         полноты данных, а не диагностика. Часовые интервалы отсчитываются от
         первого замера каждой группы. Для сравнения нужны оба средних.
       </small>
+      <p>
+        Dipper — заметное снижение среднего давления во сне; Non-Dipper —
+        небольшое или отсутствующее снижение. Это термины анализа СМАД
+        специалистом; приложение не классифицирует профиль. Здесь указан только
+        процент различия средних значений давления.
+      </p>
       {!continuous && (
         <p role="status">
           Аудиозапись содержит паузу или разрыв временной шкалы. Реальные замеры
@@ -68,10 +75,7 @@ function Profile({
           фрагментов недоступны.
         </p>
       )}
-      <details>
-        <summary style={{ cursor: "pointer", marginBlock: 12 }}>
-          Все замеры · {session.readings.length}
-        </summary>
+      <Disclosure title={"Все замеры · " + session.readings.length}>
         <small>
           Время показано в часовом поясе устройства:{" "}
           {Intl.DateTimeFormat().resolvedOptions().timeZone}. Сопоставление
@@ -134,7 +138,7 @@ function Profile({
             );
           })}
         </ol>
-      </details>
+      </Disclosure>
     </>
   );
 }

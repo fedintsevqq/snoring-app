@@ -53,6 +53,11 @@ test("static server sets headers, serves HEAD safely, and rejects write methods"
   const root = join(parent, "public");
   await mkdir(root);
   await writeFile(join(root, "index.html"), "<main>private-night-log</main>");
+  await writeFile(join(root, "worker.mjs"), "export {};");
+  await writeFile(
+    join(root, "runtime.wasm"),
+    new Uint8Array([0, 97, 115, 109]),
+  );
   await writeFile(
     join(root, "security-headers.json"),
     JSON.stringify({
@@ -87,6 +92,14 @@ test("static server sets headers, serves HEAD safely, and rejects write methods"
     String(Buffer.byteLength("<main>private-night-log</main>")),
   );
 
+  assert.equal(
+    (await rawRequest(origin, "/worker.mjs")).headers["content-type"],
+    "text/javascript; charset=utf-8",
+  );
+  assert.equal(
+    (await rawRequest(origin, "/runtime.wasm")).headers["content-type"],
+    "application/wasm",
+  );
   const post = await rawRequest(origin, "/", "POST");
   assert.equal(post.status, 405);
   assert.equal(post.headers.allow, "GET, HEAD");

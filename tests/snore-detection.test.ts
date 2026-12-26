@@ -4,10 +4,17 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { basename, join } from "node:path";
 import { test } from "node:test";
-import { YAMNET_SNORING_CLASS_INDEX } from "../src/lib/audio-encoder";
+import {
+  YAMNET_SNORING_CLASS_INDEX,
+  DEFAULT_AUDIO_ENCODER_CONFIG,
+  V6_ONNX_ENCODER_CONFIG,
+  type AudioEncoderConfig,
+} from "../src/lib/audio-encoder";
 import {
   AstSnoreHysteresisTracker,
   hasV6OnnxBundle,
+  selectAudioBackend,
+  V62_HEAD_SHA256,
   isValidModelScore,
   parseYamnetHeadArtifact,
   resolveActiveSnoreThreshold,
@@ -424,4 +431,146 @@ test("bundled YAMNet files match their pinned SHA-256 provenance", async () => {
     const actual = createHash("sha256").update(data).digest("hex");
     assert.equal(actual, expected.sha256, `${file} must match provenance`);
   }
+});
+
+test("build without verified AST skips probing and never attempts AST", async () => {
+  const calls: unknown[] = [];
+  const result = await selectAudioBackend(
+    async (config, exact) => {
+      calls.push([config, exact]);
+      return config.kind;
+    },
+    undefined,
+    "0",
+    async () => {
+      throw new Error("probe must not run");
+    },
+  );
+  assert.equal(result, "yamnet");
+  assert.deepEqual(calls, [[DEFAULT_AUDIO_ENCODER_CONFIG, false]]);
+});
+
+test("build includes exact AST and falls back only if load rejects", async () => {
+  const calls: unknown[] = [];
+  const probe = async () => {
+    throw new Error("probe must not run");
+  };
+  const load = async (config: AudioEncoderConfig, exact: boolean) => {
+    calls.push([config, exact]);
+    return config.kind;
+  };
+  assert.equal(await selectAudioBackend(load, undefined, "1", probe), "onnx");
+  assert.deepEqual(calls, [[V6_ONNX_ENCODER_CONFIG, true]]);
+  calls.length = 0;
+  assert.equal(
+    await selectAudioBackend(
+      async (config, exact) => {
+        await load(config, exact);
+        if (config.kind === "onnx") throw new Error("checksum rejected");
+        return config.kind;
+      },
+      undefined,
+      "1",
+      probe,
+    ),
+    "yamnet",
+  );
+  assert.deepEqual(calls, [
+    [V6_ONNX_ENCODER_CONFIG, true],
+    [DEFAULT_AUDIO_ENCODER_CONFIG, false],
+  ]);
+});
+
+test("explicit encoders bypass build default and never switch on failure", async () => {
+  const explicit: AudioEncoderConfig = {
+    ...V6_ONNX_ENCODER_CONFIG,
+    modelUrl: "/test/custom.onnx",
+  };
+  const probe = async () => {
+    throw new Error("probe must not run");
+  };
+  const calls: unknown[] = [];
+  await assert.rejects(
+    selectAudioBackend(
+      async (config, exact) => {
+        calls.push([config, exact]);
+        throw new Error("explicit load failed");
+      },
+      explicit,
+      "0",
+      probe,
+    ),
+    /explicit load failed/,
+  );
+  assert.deepEqual(calls, [[explicit, false]]);
+});
+
+test("unknown build probes once and defaults to fallback when assets absent", async () => {
+  for (const present of [false, true]) {
+    let probes = 0;
+    const calls: unknown[] = [];
+    const result = await selectAudioBackend(
+      async (config, exact) => {
+        calls.push([config, exact]);
+        return config.kind;
+      },
+      undefined,
+      "unknown",
+      async () => {
+        probes++;
+        return present;
+      },
+    );
+    assert.equal(probes, 1);
+    assert.equal(result, present ? "onnx" : "yamnet");
+    assert.deepEqual(
+      calls,
+      present
+        ? [[V6_ONNX_ENCODER_CONFIG, true]]
+        : [[DEFAULT_AUDIO_ENCODER_CONFIG, false]],
+    );
+  }
+});
+
+test("unknown build falls back when probe rejects", async () => {
+  const calls: unknown[] = [];
+  let probes = 0;
+  const result = await selectAudioBackend(
+    async (config, exact) => {
+      calls.push([config, exact]);
+      return config.kind;
+    },
+    undefined,
+    "unknown",
+    async () => {
+      probes++;
+      throw new Error("probe failed");
+    },
+  );
+  assert.equal(probes, 1);
+  assert.equal(result, "yamnet");
+  assert.deepEqual(calls, [[DEFAULT_AUDIO_ENCODER_CONFIG, false]]);
+});
+
+test("optional local AST v6.2 head matches pinned checksum when present", async (t) => {
+  const path = join(
+    process.cwd(),
+    "public",
+    "models",
+    "snore-ast-v6-head.json",
+  );
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      t.skip("Optional local AST head not included");
+      return;
+    }
+    throw error;
+  }
+  assert.equal(
+    createHash("sha256").update(bytes).digest("hex"),
+    V62_HEAD_SHA256,
+  );
 });

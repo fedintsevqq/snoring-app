@@ -1,9 +1,20 @@
 name: Desktop release installers
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
+    inputs:
+      include_ast:
+        description: Include verified AST v6.2 model (otherwise bundled YAMNet)
+        type: boolean
+        default: false
+      allow_public_model_artifacts:
+        description: Allow explicitly selected model weights in potentially public Actions artifacts
+        type: boolean
+        default: false
+      include_rhythm:
+        description: Include separately verified optional rhythm model
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,6 +25,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Require AST for optional rhythm
+        if: inputs.include_rhythm && !inputs.include_ast
+        run: |
+          echo "Rhythm requires AST v6.2 in the same candidate."
+          exit 1
+      - name: Prevent unapproved public model staging
+        if: ${{ !github.event.repository.private && (inputs.include_ast || inputs.include_rhythm) && !inputs.allow_public_model_artifacts }}
+        run: |
+          echo "Explicit consent to public model artifacts required."
+          exit 1
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Set up Node.js
@@ -36,7 +57,8 @@ jobs:
         run: npm audit --audit-level=moderate
 
   model:
-    name: Verify and stage AST v6.2 model
+    name: Verify explicitly selected models
+    if: inputs.include_ast || inputs.include_rhythm
     needs: [quality]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -51,8 +73,10 @@ jobs:
           node-version: 22
       - name: Download and verify AST v6.2
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: npm run model:fetch
+          GH_TOKEN: ${{ secrets.MODEL_READ_TOKEN || github.token }}
+          SNORE_RHYTHM_V72_URL: ${{ inputs.include_rhythm && vars.SNORE_RHYTHM_V72_URL || '' }}
+          SNORE_RHYTHM_V72_SHA256: ${{ inputs.include_rhythm && 'c963611208d0274fb91423930f20463ff76acc708923e5cc4246dac0fba56043' || '' }}
+        run: node scripts/fetch-snore-model.mjs ${{ inputs.include_ast && '--ast' || '--rhythm-only' }}
       - name: Share verified model with platform builds
         uses: actions/upload-artifact@v4
         with:
@@ -60,6 +84,7 @@ jobs:
           path: |
             public/models/snore-ast-v6.onnx
             public/models/snore-ast-v6-head.json
+            public/models/snore-rhythm-v7.2.onnx
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -67,6 +92,7 @@ jobs:
   frontend:
     name: Build verified static frontend
     needs: [quality, model]
+    if: ${{ always() && needs.quality.result == 'success' && (needs.model.result == 'success' || needs.model.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -79,13 +105,22 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Download verified AST model
+      - name: Download verified optional models
+        if: inputs.include_ast || inputs.include_rhythm
         uses: actions/download-artifact@v4
         with:
           name: ast-v6-model
           path: public/models
+      - name: Verify downloaded model hashes before packaging
+        if: inputs.include_ast || inputs.include_rhythm
+        env:
+          SNORE_RHYTHM_V72_URL: ${{ inputs.include_rhythm && vars.SNORE_RHYTHM_V72_URL || '' }}
+          SNORE_RHYTHM_V72_SHA256: ${{ inputs.include_rhythm && 'c963611208d0274fb91423930f20463ff76acc708923e5cc4246dac0fba56043' || '' }}
+        run: node scripts/fetch-snore-model.mjs --verify-local ${{ inputs.include_ast && '--ast' || '--rhythm-only' }}
       - name: Build static app with the verified model
         run: npm run build
+      - name: Verify static model payload and frozen build hook
+        run: node scripts/fetch-snore-model.mjs --verify-packaged ${{ inputs.include_ast && '--expect-ast' || '' }} ${{ inputs.include_rhythm && '--expect-rhythm' || '' }}
       - name: Share the static frontend with platform builds
         uses: actions/upload-artifact@v4
         with:
@@ -131,6 +166,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
+      - name: Recheck packaged model payload before installer build
+        run: node scripts/fetch-snore-model.mjs --verify-packaged ${{ inputs.include_ast && '--expect-ast' || '' }} ${{ inputs.include_rhythm && '--expect-rhythm' || '' }}
       - name: Build unsigned macOS DMG
         run: npx tauri build --config src-tauri/security.generated.conf.json --target ${{ matrix.rust_target }} --bundles dmg
       - name: Prepare release assets and checksums
@@ -178,6 +215,8 @@ jobs:
           path: .
       - name: Install dependencies
         run: npm ci
+      - name: Recheck packaged model payload before installer build
+        run: node scripts/fetch-snore-model.mjs --verify-packaged ${{ inputs.include_ast && '--expect-ast' || '' }} ${{ inputs.include_rhythm && '--expect-rhythm' || '' }}
       - name: Build NSIS installer
         shell: pwsh
         run: |
@@ -245,7 +284,7 @@ jobs:
       - name: Install Tauri system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libfuse2 libwebkit2gtk-4.1-dev
+          sudo apt-get install --yes build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev patchelf libfuse2 libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libdbus-1-dev
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: Set up Node.js
@@ -260,6 +299,8 @@ jobs:
           path: .
       - name: Install dependencies
         run: npm ci
+      - name: Recheck packaged model payload before installer build
+        run: node scripts/fetch-snore-model.mjs --verify-packaged ${{ inputs.include_ast && '--expect-ast' || '' }} ${{ inputs.include_rhythm && '--expect-rhythm' || '' }}
       - name: Build AppImage and deb packages
         run: npx tauri build --config src-tauri/security.generated.conf.json --bundles appimage,deb
       - name: Prepare release assets and checksums
@@ -279,32 +320,3 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
           retention-days: 7
-
-  publish:
-    name: Publish GitHub release
-    runs-on: ubuntu-latest
-    needs: [macos, windows, linux]
-    permissions:
-      contents: write
-    steps:
-      - name: Download all platform installers
-        uses: actions/download-artifact@v4
-        with:
-          pattern: xrapa-release-*
-          path: release-assets
-          merge-multiple: true
-      - name: Publish installers to the tagged GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag="$GITHUB_REF_NAME"
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --draft --verify-tag --title "ХрапаНет $tag" --notes "Готовые установщики ХрапаНет для macOS, Windows и Linux. Архивы не подписаны. MSI включается только при доступности WiX; на Windows всегда прикладывается NSIS установщик. Файлы SHA-256 входят в список assets."
-          fi
-          for asset in release-assets/*; do
-            echo "Uploading $(basename "$asset")"
-            gh release upload "$tag" "$asset" --clobber
-          done
-          gh release edit "$tag" --draft=false

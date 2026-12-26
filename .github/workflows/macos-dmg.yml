@@ -1,9 +1,6 @@
 name: Unsigned macOS DMG
 
 on:
-  push:
-    branches:
-      - arena/01e6bee2-snoring-app
   workflow_dispatch:
 
 permissions:
@@ -32,16 +29,17 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Download and verify AST v6.2
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: npm run model:fetch
+
       - name: Set up Rust toolchain and target
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
+      - name: Build YAMNet-only frontend
+        run: npm run build
+      - name: Verify static model payload and frozen build hook
+        run: node scripts/fetch-snore-model.mjs --verify-packaged
       - name: Build unsigned DMG
-        run: npm run desktop:build -- --target ${{ matrix.rust_target }}
+        run: npx tauri build --config src-tauri/security.generated.conf.json --target ${{ matrix.rust_target }} --bundles dmg
       - name: Verify DMG image
         shell: bash
         run: |

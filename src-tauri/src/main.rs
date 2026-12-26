@@ -20,11 +20,97 @@ struct ExportSession {
 #[derive(Default)]
 struct ExportSessions(Mutex<HashMap<String, ExportSession>>);
 
+impl Drop for ExportSessions {
+    fn drop(&mut self) {
+        let sessions = match self.0.get_mut() {
+            Ok(sessions) => sessions,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        for (_, session) in sessions.drain() {
+            let path = session.temporary_path.clone();
+            drop(session);
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 #[derive(Default)]
 struct SleepAssertion(Mutex<Option<u32>>);
 
 #[derive(Default)]
 struct DisplayAssertion(Mutex<Option<u32>>);
+
+#[cfg(target_os = "windows")]
+fn windows_power(system: Option<bool>, display: Option<bool>) -> Result<(), String> {
+    use std::sync::{mpsc, OnceLock};
+    type Request = (Option<bool>, Option<bool>, mpsc::Sender<Result<(), String>>);
+    static WORKER: OnceLock<mpsc::Sender<Request>> = OnceLock::new();
+    let worker = WORKER.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel::<Request>();
+        std::thread::spawn(move || {
+            #[link(name = "kernel32")]
+            extern "system" { fn SetThreadExecutionState(es_flags: u32) -> u32; }
+            const CONTINUOUS: u32 = 0x80000000;
+            let (mut current_system, mut current_display) = (false, false);
+            while let Ok((system, display, reply)) = receiver.recv() {
+                let next_system = system.unwrap_or(current_system);
+                let next_display = display.unwrap_or(current_display);
+                let flags = CONTINUOUS | (if next_system { 1 } else { 0 }) | (if next_display { 2 } else { 0 });
+                if unsafe { SetThreadExecutionState(flags) } == 0 { let _ = reply.send(Err("Windows power request failed.".into())); }
+                else {
+                    current_system = next_system; current_display = next_display;
+                    let _ = reply.send(Ok(()));
+                }
+            }
+            unsafe { SetThreadExecutionState(CONTINUOUS); }
+        });
+        sender
+    });
+    let (reply, result) = mpsc::channel();
+    worker.send((system, display, reply)).map_err(|_| "Windows power worker unavailable".to_string())?;
+    result.recv_timeout(std::time::Duration::from_secs(3)).map_err(|_| "Windows power request timed out".to_string())?
+}
+
+#[cfg(target_os = "linux")]
+fn linux_power(active: bool) -> Result<(), String> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Child, Stdio};
+    use std::sync::{mpsc, OnceLock};
+    static INHIBITOR: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
+    let mut slot = INHIBITOR.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Linux inhibitor lock unavailable".to_string())?;
+    if let Some(child) = slot.as_mut() {
+        if active && matches!(child.try_wait(), Ok(None)) { return Ok(()); }
+        // Close stdin to let the child release its idle inhibitor normally.
+        drop(child.stdin.take());
+        for _ in 0..10 {
+            if matches!(child.try_wait(), Ok(Some(_))) { break; }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if matches!(child.try_wait(), Ok(None)) { let _ = child.kill(); }
+        let _ = child.wait();
+        *slot = None;
+    }
+    if !active { return Ok(()); }
+    let mut child = Command::new("systemd-inhibit")
+        .args(["--what=idle:sleep", "--mode=block", "--who=XrapaNet", "--why=Local audio recording", "/bin/sh", "-c", "echo READY; cat >/dev/null"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|_| "Linux idle inhibitor unavailable.".to_string())?;
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill(); let _ = child.wait(); return Err("Linux inhibitor handshake unavailable.".into());
+    };
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let ok = BufReader::new(stdout).read_line(&mut line).is_ok() && line.trim() == "READY";
+        let _ = send.send(ok);
+    });
+    if !matches!(receive.recv_timeout(std::time::Duration::from_secs(3)), Ok(true)) || !matches!(child.try_wait(), Ok(None)) {
+        drop(child.stdin.take()); let _ = child.kill(); let _ = child.wait();
+        return Err("Linux idle inhibit is unsupported by this desktop/session.".into());
+    }
+    *slot = Some(child);
+    Ok(())
+}
 
 #[tauri::command]
 fn prevent_system_sleep(state: State<'_, SleepAssertion>) -> Result<(), String> {
@@ -68,11 +154,12 @@ fn prevent_system_sleep(state: State<'_, SleepAssertion>) -> Result<(), String> 
         *stored = Some(assertion_id);
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = state;
-        Err("Предотвращение сна пока поддерживается только на macOS".to_string())
-    }
+    #[cfg(target_os = "windows")]
+    { let _ = state; windows_power(Some(true), None) }
+    #[cfg(target_os = "linux")]
+    { let _ = state; linux_power(true) }
+    #[cfg(not(any(target_os="macos",target_os="windows",target_os="linux")))]
+    { let _ = state; Err("System idle inhibit unavailable".into()) }
 }
 
 #[tauri::command]
@@ -91,11 +178,12 @@ fn allow_system_sleep(state: State<'_, SleepAssertion>) -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = state;
-        Ok(())
-    }
+    #[cfg(target_os = "windows")]
+    { let _ = state; windows_power(Some(false), None) }
+    #[cfg(target_os = "linux")]
+    { let _ = state; linux_power(false) }
+    #[cfg(not(any(target_os="macos",target_os="windows",target_os="linux")))]
+    { let _ = state; Ok(()) }
 }
 
 #[tauri::command]
@@ -139,11 +227,10 @@ fn prevent_display_sleep(state: State<'_, DisplayAssertion>) -> Result<(), Strin
         *stored = Some(assertion_id);
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = state;
-        Err("Удержание экрана поддерживается только на macOS".to_string())
-    }
+    #[cfg(target_os = "windows")]
+    { let _ = state; windows_power(None, Some(true)) }
+    #[cfg(not(any(target_os="macos",target_os="windows")))]
+    { let _ = state; Err("Native display inhibit unavailable; use screen wake lock if supported.".into()) }
 }
 
 #[tauri::command]
@@ -162,11 +249,10 @@ fn allow_display_sleep(state: State<'_, DisplayAssertion>) -> Result<(), String>
         }
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = state;
-        Ok(())
-    }
+    #[cfg(target_os = "windows")]
+    { let _ = state; windows_power(None, Some(false)) }
+    #[cfg(not(any(target_os="macos",target_os="windows")))]
+    { let _ = state; Ok(()) }
 }
 
 fn choose_export_path(default_name: &str) -> Result<Option<PathBuf>, String> {
@@ -208,17 +294,17 @@ fn choose_export_path(default_name: &str) -> Result<Option<PathBuf>, String> {
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = default_name;
-        Err("Нативный выбор папки поддерживается только в версии для macOS".to_string())
+        Ok(rfd::FileDialog::new().set_title("XrapaNet - Save file").set_file_name(default_name).save_file())
     }
 }
 
 #[tauri::command]
-fn begin_export_file(
+async fn begin_export_file(
     default_name: String,
     sessions: State<'_, ExportSessions>,
 ) -> Result<Option<String>, String> {
-    let Some(final_path) = choose_export_path(&default_name)? else {
+    let selection = tauri::async_runtime::spawn_blocking(move || choose_export_path(&default_name)).await.map_err(|error| error.to_string())??;
+    let Some(final_path) = selection else {
         return Ok(None);
     };
     let parent = final_path
@@ -235,10 +321,14 @@ fn begin_export_file(
             .as_nanos()
     );
     let temporary_path = parent.join(format!(".xrapa-export-{id}.partial"));
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary_path)
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(&temporary_path)
         .map_err(|error| format!("Не удалось создать временный файл: {error}"))?;
     let mut stored = match sessions.0.lock() {
         Ok(stored) => stored,
@@ -364,6 +454,7 @@ fn main() {
             write_export_chunk,
             finish_export_file,
             cancel_export_file,
+
             open_filevault_settings
         ])
         .run(tauri::generate_context!())

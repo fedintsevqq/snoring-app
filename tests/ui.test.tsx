@@ -1260,6 +1260,23 @@ test("history shows model-marked events and plays only their nearby audio interv
       1,
       "samples beyond the saved duration must not distort the waveform timeline",
     );
+    const clinicSections = [
+      "Дневник и акустические признаки",
+      "Данные часов и СМАД · нет данных",
+      "Сопоставление звука и показателей",
+    ];
+    for (const name of clinicSections) {
+      const section = screen.getByRole("button", { name });
+      assert.equal(section.getAttribute("aria-expanded"), "false");
+      const panel = document.getElementById(
+        section.getAttribute("aria-controls")!,
+      );
+      assert.ok(panel?.hidden);
+      await user.click(section);
+      assert.equal(panel?.hidden, false);
+      await user.click(section);
+      assert.ok(panel?.hidden);
+    }
     const axe = (await import("axe-core")).default;
     const accessibility = await axe.run(document);
     assert.deepEqual(
@@ -1601,6 +1618,71 @@ test("microphone preflight captures a live meter then releases the device withou
   }
 });
 
+test("optional evening pressure starts collapsed and cannot hide invalid inputs", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, within, Home, store } =
+    await ui();
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(
+      within(
+        screen.getByRole("navigation", { name: "Основная навигация" }),
+      ).getByRole("button", { name: /Записать ночь/ }),
+    );
+    const section = screen.getByRole("button", { name: /Вечерние АД и пульс/ });
+    const panel = document.getElementById(
+      section.getAttribute("aria-controls")!,
+    );
+    assert.ok(panel?.hidden);
+    assert.equal(section.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      screen.queryByRole("spinbutton", { name: "Вечер — SYS" }),
+      null,
+    );
+    section.focus();
+    await user.tab();
+    assert.ok(!panel?.contains(document.activeElement));
+    section.focus();
+    await user.keyboard("{Enter}");
+    assert.equal(section.getAttribute("aria-expanded"), "true");
+    const sys = screen.getByRole("spinbutton", { name: "Вечер — SYS" });
+    await user.tab();
+    assert.equal(document.activeElement, sys);
+    await user.type(sys, "120");
+    assert.equal(section.getAttribute("aria-disabled"), "true");
+    assert.ok(screen.getByText(/Проверьте вечерние измерения/));
+    section.focus();
+    await user.keyboard("{Enter}");
+    assert.equal(section.getAttribute("aria-expanded"), "true");
+    assert.equal(panel?.hidden, false);
+    await user.type(
+      screen.getByRole("spinbutton", { name: "Вечер — DIA" }),
+      "80",
+    );
+    assert.equal(section.getAttribute("aria-disabled"), null);
+    await user.click(section);
+    assert.equal(section.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      screen.queryByRole("spinbutton", { name: "Вечер — SYS" }),
+      null,
+    );
+    await user.click(section);
+    assert.equal(
+      (
+        screen.getByRole("spinbutton", {
+          name: "Вечер — SYS",
+        }) as HTMLInputElement
+      ).value,
+      "120",
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
 test("microphone permission denial is explained and never creates an empty recording", async () => {
   await clearTestDatabase();
   const { render, screen, waitFor, userEvent, within, Home, store } =
@@ -2320,7 +2402,7 @@ test("paired pressure UI requires minute spacing and persists mean inputs", asyn
 });
 
 test("cardio report displays measured response and does not invent missing values", async () => {
-  const { render } = await ui();
+  const { render, screen, userEvent } = await ui();
   const { CardioReport } = await import("../src/components/CardioReport");
   const startedAt = Date.parse("2026-03-03T22:00:00Z");
   const recording = {
@@ -2354,6 +2436,16 @@ test("cardio report displays measured response and does not invent missing value
     }),
   );
   try {
+    const summary = screen.getByRole("button", {
+      name: "Сводка данных устройств по ночам",
+    });
+    assert.equal(summary.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      view.container.querySelector(".cardio-devices tbody tr"),
+      null,
+    );
+    await userEvent.setup().click(summary);
+    assert.equal(summary.getAttribute("aria-expanded"), "true");
     const response = view.container.querySelector(".cardio-devices tbody tr");
     assert.ok(response);
     const cells = Array.from(

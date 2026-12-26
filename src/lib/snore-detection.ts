@@ -10,6 +10,8 @@ import {
   normalizedEmbedding,
   RHYTHM_THRESHOLD,
   RhythmRolling,
+  sha256Buffer,
+  V62_SHA256,
   type RhythmProvider,
 } from "./rhythm-detection";
 import type {
@@ -56,6 +58,8 @@ export const DEFAULT_SNORE_DETECTION_CONFIG: Readonly<SnoreDetectionConfig> = {
 export const YAMNET_MODEL_VERSION = "approved-snore-head-v4";
 export const YAMNET_BASE_MODEL_VERSION = "yamnet-tfjs-v1";
 export const SNORE_HEAD_ARTIFACT_URL = "/models/snore-head-v4.json";
+export const V62_HEAD_SHA256 =
+  "47aeb0c175efd192342cac9f7997012bd2e8ba3b99b9d0233baaaf0064b68427";
 
 export async function hasV6OnnxBundle(
   origin = typeof window === "undefined"
@@ -657,6 +661,7 @@ export class SecondRms {
 }
 
 export type SnoreDetectionSession = {
+  readonly modelVersion?: string;
   stop: (expectedDurationSeconds?: number) => Promise<void>;
   readonly coverage: number;
   readonly cardioRms?: readonly number[];
@@ -690,6 +695,26 @@ export function startWorkletPort(
   }
 }
 
+export async function selectAudioBackend<T>(
+  load: (config: AudioEncoderConfig, exactDefault: boolean) => Promise<T>,
+  explicit?: AudioEncoderConfig,
+  includedAtBuild = process.env.NEXT_PUBLIC_SNORE_AST_V62_PRESENT,
+  probe: () => Promise<boolean> = hasV6OnnxBundle,
+): Promise<T> {
+  if (explicit) return load(explicit, false);
+  const astPresent =
+    includedAtBuild === "1" ||
+    (includedAtBuild !== "0" && (await probe().catch(() => false)));
+  if (astPresent) {
+    try {
+      return await load(V6_ONNX_ENCODER_CONFIG, true);
+    } catch {
+      // A broken or inaccessible AST bundle must not prevent local recording.
+    }
+  }
+  return load(DEFAULT_AUDIO_ENCODER_CONFIG, false);
+}
+
 export async function attachSnoreDetection(
   context: AudioContext,
   stream: MediaStream,
@@ -712,67 +737,92 @@ export async function attachSnoreDetection(
   if (!context.audioWorklet || typeof AudioWorkletNode === "undefined")
     throw new Error("Этот браузер не поддерживает локальный анализ микрофона.");
 
-  const encoderConfig =
-    options.encoder ??
-    ((await hasV6OnnxBundle())
-      ? V6_ONNX_ENCODER_CONFIG
-      : DEFAULT_AUDIO_ENCODER_CONFIG);
-  let tf: typeof import("@tensorflow/tfjs") | null = null;
-  if (encoderConfig.kind === "yamnet") {
-    tf = await import("@tensorflow/tfjs");
-    await tf.ready();
-  }
-  const defaultHeadUrl =
-    encoderConfig.kind === "onnx"
-      ? encoderConfig.modelUrl.replace(/\.onnx$/i, "-head.json")
-      : SNORE_HEAD_ARTIFACT_URL;
-  const headUrl = new URL(
-    options.headArtifactUrl ?? defaultHeadUrl,
-    window.location.origin,
-  );
-  const [encoderResult, headResult] = await Promise.allSettled([
-    createAudioEncoderProvider(
-      tf,
-      encoderConfig.kind === "onnx" &&
-        (options.bedroomMode === "partner" ||
-          options.onRespiratoryPattern !== undefined)
-        ? { ...encoderConfig, verifyModelSha256: true }
-        : encoderConfig,
-    ),
-    (async (): Promise<LoadedAudioHeads> => {
-      const response = await fetch(headUrl);
-      if (!response.ok)
-        throw new Error(
-          "Не удалось загрузить локальную модель звуковых паттернов.",
-        );
-      return parseYamnetHeadArtifact(await response.json());
-    })(),
-  ]);
-  if (encoderResult.status === "rejected") throw encoderResult.reason;
-  const encoder: AudioEncoderProvider = encoderResult.value;
-  const headArtifact: LoadedAudioHeads =
-    headResult.status === "fulfilled"
-      ? headResult.value
-      : encoder.kind === "yamnet"
-        ? {
-            snore: null,
-            respiratoryAcousticPattern: null,
-            embeddingDimensions: encoder.embeddingDimensions,
-            threshold: YAMNET_SCORE_THRESHOLD,
-            scoreSource: "linear-head",
-            modelVersion: "yamnet-audioset-fallback",
-          }
-        : (() => {
-            encoder.dispose();
-            throw headResult.reason;
-          })();
-  const head = headArtifact.snore;
-  if (encoder.embeddingDimensions !== headArtifact.embeddingDimensions) {
-    encoder.dispose();
-    throw new Error(
-      "Размерность ONNX/YAMNet эмбеддинга не совпадает с файлом головы.",
+  const loadBackend = async (
+    encoderConfig: AudioEncoderConfig,
+    exactDefault: boolean,
+  ) => {
+    let tf: typeof import("@tensorflow/tfjs") | null = null;
+    if (encoderConfig.kind === "yamnet") {
+      tf = await import("@tensorflow/tfjs");
+      await tf.ready();
+    }
+    const defaultHeadUrl =
+      encoderConfig.kind === "onnx"
+        ? encoderConfig.modelUrl.replace(/\.onnx$/i, "-head.json")
+        : SNORE_HEAD_ARTIFACT_URL;
+    const headUrl = new URL(
+      options.headArtifactUrl ?? defaultHeadUrl,
+      window.location.origin,
     );
-  }
+    const [encoderResult, headResult] = await Promise.allSettled([
+      createAudioEncoderProvider(
+        tf,
+        encoderConfig.kind === "onnx" && exactDefault
+          ? {
+              ...encoderConfig,
+              verifyModelSha256: true,
+              expectedModelSha256: V62_SHA256,
+            }
+          : encoderConfig.kind === "onnx" &&
+              (options.bedroomMode === "partner" ||
+                options.onRespiratoryPattern !== undefined)
+            ? { ...encoderConfig, verifyModelSha256: true }
+            : encoderConfig,
+      ),
+      (async (): Promise<LoadedAudioHeads> => {
+        if (
+          encoderConfig.kind === "yamnet" &&
+          !options.headArtifactUrl &&
+          process.env.NEXT_PUBLIC_SNORE_YAMNET_HEAD_PRESENT === "0"
+        )
+          throw new Error("No optional YAMNet head in the build.");
+        const response = await fetch(headUrl);
+        if (!response.ok)
+          throw new Error(
+            "Не удалось загрузить локальную модель звуковых паттернов.",
+          );
+        if (exactDefault) {
+          const bytes = await response.arrayBuffer();
+          if ((await sha256Buffer(bytes)) !== V62_HEAD_SHA256)
+            throw new Error("AST head checksum mismatch.");
+          return parseYamnetHeadArtifact(
+            JSON.parse(new TextDecoder().decode(bytes)),
+          );
+        }
+        return parseYamnetHeadArtifact(await response.json());
+      })(),
+    ]);
+    if (encoderResult.status === "rejected") throw encoderResult.reason;
+    const encoder: AudioEncoderProvider = encoderResult.value;
+    const headArtifact: LoadedAudioHeads =
+      headResult.status === "fulfilled"
+        ? headResult.value
+        : encoder.kind === "yamnet"
+          ? {
+              snore: null,
+              respiratoryAcousticPattern: null,
+              embeddingDimensions: encoder.embeddingDimensions,
+              threshold: YAMNET_SCORE_THRESHOLD,
+              scoreSource: "linear-head",
+              modelVersion: "yamnet-audioset-fallback",
+            }
+          : (() => {
+              encoder.dispose();
+              throw headResult.reason;
+            })();
+    if (encoder.embeddingDimensions !== headArtifact.embeddingDimensions) {
+      encoder.dispose();
+      throw new Error(
+        "Размерность ONNX/YAMNet эмбеддинга не совпадает с файлом головы.",
+      );
+    }
+    return { encoder, headArtifact };
+  };
+  const { encoder, headArtifact } = await selectAudioBackend(
+    loadBackend,
+    options.encoder,
+  );
+  const head = headArtifact.snore;
   let personalLayer: PersonalLayer | null = null;
   try {
     personalLayer = await getPersonalLayer();
@@ -1075,6 +1125,7 @@ export async function attachSnoreDetection(
   });
 
   return {
+    modelVersion: headArtifact.modelVersion,
     cardioRms: secondRms?.values,
     get coverage() {
       const total = expectedWindowCount ?? windowCount;

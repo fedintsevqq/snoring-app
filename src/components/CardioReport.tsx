@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Printer } from "lucide-react";
+import { Disclosure } from "./Disclosure";
 import type { NightJournal, Recording } from "@/lib/recordings";
 import { meanPressure, type Vitals } from "@/lib/bp-correlation";
 import { summarizeAbpm } from "@/lib/abpm";
@@ -58,6 +59,32 @@ export function vitalsSummary(v?: Vitals) {
     .join(" · ");
 }
 
+function AcousticGlossary() {
+  return (
+    <dl className="cardio-glossary">
+      <dt>Jitter</dt>
+      <dd>Изменчивость длительности соседних периодов звуковой волны.</dd>
+      <dt>Shimmer</dt>
+      <dd>Изменчивость амплитуды этих периодов.</dd>
+      <dt>Spectral Tilt</dt>
+      <dd>Отношение энергии низких и высоких частот в децибелах.</dd>
+      <dt>HNR</dt>
+      <dd>Отношение гармонической составляющей к шуму.</dd>
+      <dt>Dipper / Non-Dipper</dt>
+      <dd>
+        Термины анализа СМАД специалистом: заметное снижение среднего давления
+        во сне или небольшое/отсутствующее снижение. Приложение не
+        классифицирует этот профиль.
+      </dd>
+      <dt>Hypoxic burden</dt>
+      <dd>
+        Клиническая оценка глубины и длительности падений SpO₂; наша площадь
+        отклонения после звука не эквивалентна этой оценке.
+      </dd>
+    </dl>
+  );
+}
+
 export function NightCardio({
   row,
   insights = [],
@@ -91,6 +118,10 @@ export function NightCardio({
           недоступно.
         </p>
       )}
+      <small>
+        Индекс «акустическое напряжение» условный, не измеряет нагрузку на
+        сердце. Признаки зависят от микрофона и условий записи.
+      </small>
       {night?.index == null && <p>Для расчёта пока мало звуковых данных.</p>}
       {night?.baseline == null && <p>{baselineNote}</p>}
       <p>
@@ -104,6 +135,13 @@ export function NightCardio({
         Shimmer · {number(night?.acoustics?.shimmerPct, 2)} % · HNR ·{" "}
         {number(night?.acoustics?.hnrDb)} дБ
       </p>
+      <AcousticGlossary />
+      {night?.cycles == null && (
+        <p>
+          Недостаточно подходящих звуковых эпизодов для оценки акустических
+          циклов.
+        </p>
+      )}
       {night?.cycles != null && (
         <p>
           Серия храпа, тишина 10–45 с и резкий всхрап · {night.cycles} за запись
@@ -159,7 +197,8 @@ function DeviceSummary({ rows }: { rows: CardioRow[] }) {
       }),
     [rows],
   );
-  if (!devices.length) return null;
+  if (!devices.length)
+    return <p>Нет пригодных сопоставленных измерений за этот период.</p>;
   const average = (p: { sys: number; dia: number } | null | undefined) =>
     p ? number(p.sys) + "/" + number(p.dia) : missing;
   return (
@@ -169,8 +208,14 @@ function DeviceSummary({ rows }: { rows: CardioRow[] }) {
         Среднее АД по манжете в мм рт. ст. Снижение верхнего АД во сне указано
         относительно бодрствования. Отрицательное значение означает рост.
       </p>
+      <p>
+        Процент снижения среднего САД во сне — описательное сравнение, а не
+        определение клинического профиля Dipper. Площадь снижения SpO₂ после
+        звука — расчётное отклонение от уровня до эпизода, не клиническая
+        hypoxic burden (гипоксическая нагрузка).
+      </p>
       <div
-        style={{ overflowX: "auto" }}
+        className="cardio-responsive-table"
         tabIndex={0}
         role="region"
         aria-label="Данные устройств по датам"
@@ -192,15 +237,19 @@ function DeviceSummary({ rows }: { rows: CardioRow[] }) {
           <tbody>
             {devices.map(({ date, abpm, response }) => (
               <tr key={date}>
-                <td>{day(date).slice(0, 5)}</td>
-                <td>{average(abpm?.day)}</td>
-                <td>{average(abpm?.night)}</td>
-                <td>{signed(abpm?.sysDip)}</td>
-                <td>
+                <th scope="row">{day(date).slice(0, 5)}</th>
+                <td data-label="АД бодрствования">{average(abpm?.day)}</td>
+                <td data-label="АД сна">{average(abpm?.night)}</td>
+                <td data-label="Изменение САД, %">{signed(abpm?.sysDip)}</td>
+                <td data-label="Подошло / всего">
                   {response ? response.count + "/" + response.total : missing}
                 </td>
-                <td>{signed(response?.meanHrDelta)}</td>
-                <td>{number(response?.meanArea)}</td>
+                <td data-label="Пульс, изменение">
+                  {signed(response?.meanHrDelta)}
+                </td>
+                <td data-label="Снижение SpO₂, п. п. × с">
+                  {number(response?.meanArea)}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -384,6 +433,7 @@ export function CardioReport({
 }) {
   const [days, setDays] = useState(14);
   const [printing, setPrinting] = useState(false);
+  const [printError, setPrintError] = useState("");
   const history = useMemo(
     () => buildCardioHistory(recordings, journals),
     [recordings, journals],
@@ -400,9 +450,15 @@ export function CardioReport({
     [from, to, history.rows],
   );
   function print() {
+    if (printing) return;
+    setPrintError("");
     flushSync(() => setPrinting(true));
     try {
       window.print();
+    } catch {
+      setPrintError(
+        "Не удалось открыть диалог печати. Проверьте доступность системной печати или откройте отчёт в браузере.",
+      );
     } finally {
       setPrinting(false);
     }
@@ -448,13 +504,14 @@ export function CardioReport({
         <button
           type="button"
           className="outline-button"
-          disabled={!rows.length}
+          disabled={!rows.length || printing}
           style={{ height: "auto", whiteSpace: "normal", minHeight: 44 }}
           onClick={print}
         >
           <Printer size={16} /> Отчёт для врача (кардиолога / сомнолога)
         </button>
       </div>
+      {printError && <p role="alert">{printError}</p>}
       {printing &&
         createPortal(
           <DoctorReport rows={rows} from={from} to={to} />,
@@ -468,7 +525,8 @@ export function CardioReport({
       )}
       {rows.length ? (
         <div
-          style={{ overflowX: "auto", marginBlock: 12 }}
+          className="cardio-responsive-table"
+          style={{ marginBlock: 12 }}
           role="region"
           aria-label="Индекс по датам"
           tabIndex={0}
@@ -495,11 +553,13 @@ export function CardioReport({
               {rows.map((row) => (
                 <tr key={row.recording.id}>
                   <th scope="row">{day(row.date).slice(0, 5)}</th>
-                  <td>{number(row.night.index, 0)}</td>
-                  <td>{number(row.night.baseline)}</td>
-                  <td>{signed(row.night.delta)}</td>
-                  <td>{pressure(row.evening)}</td>
-                  <td>{pressure(row.morning)}</td>
+                  <td data-label="Индекс">{number(row.night.index, 0)}</td>
+                  <td data-label="Личная норма">
+                    {number(row.night.baseline)}
+                  </td>
+                  <td data-label="Разница">{signed(row.night.delta)}</td>
+                  <td data-label="АД вечером">{pressure(row.evening)}</td>
+                  <td data-label="АД утром">{pressure(row.morning)}</td>
                 </tr>
               ))}
             </tbody>
@@ -512,7 +572,23 @@ export function CardioReport({
         Звёздочка у АД означает среднее двух замеров. Для импорта СМАД и
         показаний часов откройте нужную ночь в истории.
       </p>
-      <DeviceSummary rows={rows} />
+      <p className="night-cardio-notice">
+        Акустический индекс не является медицинским измерением. Данные устройств
+        и дневника показывают совпадения по времени, не причинную связь. При
+        отсутствии измерений показатели не рассчитываются.
+      </p>
+      {rows.some(
+        ({ recording }) => recording.abpm || recording.biometrics?.length,
+      ) ? (
+        <Disclosure title="Сводка данных устройств по ночам">
+          <DeviceSummary rows={rows} />
+        </Disclosure>
+      ) : (
+        <p>Нет локальных данных СМАД или часов за выбранный период.</p>
+      )}
+      <Disclosure title="Что значат акустические признаки">
+        <AcousticGlossary />
+      </Disclosure>
       <h3>Связь с давлением за всю историю</h3>
       <p>
         {comparison} Учитываем время измерений, длительность записи и отметки о

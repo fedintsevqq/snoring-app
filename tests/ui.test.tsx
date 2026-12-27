@@ -2471,3 +2471,70 @@ test("cardio report displays measured response and does not invent missing value
     view.unmount();
   }
 });
+
+test("support clipboard copy rejects stale success and failure while pending", async () => {
+  const { render, screen, fireEvent, act } =
+    await import("@testing-library/react");
+  const { FeedbackDialog } = await import("../src/app/feedback-tools");
+  const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+    navigator,
+    "clipboard",
+  );
+  const pending: { text: string; resolve: () => void; reject: () => void }[] =
+    [];
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: (text: string) =>
+        new Promise<void>((resolve, reject) => {
+          pending.push({
+            text,
+            resolve,
+            reject: () => reject(new Error("denied")),
+          });
+        }),
+    },
+  });
+  const view = render(<FeedbackDialog onClose={() => undefined} />);
+  try {
+    const [description, steps] = view.container.querySelectorAll("textarea");
+    const button = view.container.querySelector<HTMLButtonElement>(
+      ".feedback-actions .button-primary",
+    )!;
+    fireEvent.change(description, { target: { value: "first report" } });
+    fireEvent.click(button);
+    assert.equal(button.disabled, true);
+    fireEvent.click(button);
+    assert.equal(pending.length, 1, "pending copy blocks a second request");
+    fireEvent.change(steps, { target: { value: "edited steps" } });
+    await act(async () => pending[0].resolve());
+    assert.equal(
+      screen.queryByRole("status"),
+      null,
+      "stale success must not appear",
+    );
+    assert.equal(button.disabled, false);
+
+    fireEvent.click(button);
+    fireEvent.change(description, { target: { value: "final report" } });
+    await act(async () => pending[1].reject());
+    assert.equal(
+      screen.queryByRole("status"),
+      null,
+      "stale failure must not appear",
+    );
+    assert.equal(button.disabled, false);
+
+    fireEvent.click(button);
+    assert.match(pending[2].text, /final report/);
+    assert.match(pending[2].text, /edited steps/);
+    await act(async () => pending[2].resolve());
+    assert.ok(screen.getByRole("status"));
+    assert.equal(button.disabled, false);
+  } finally {
+    view.unmount();
+    if (clipboardDescriptor)
+      Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});

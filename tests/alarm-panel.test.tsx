@@ -2295,3 +2295,92 @@ test("invalid extra alarm times cannot be silently dropped by settings normaliza
     view.unmount();
   }
 });
+
+test("motion updates preserve the wake timer and its latest movement signal", async () => {
+  const { render, act } = await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const RealDate = globalThis.Date;
+  const now = new RealDate(2027, 0, 4, 7, 0, 0, 0).getTime();
+  class FakeDate extends RealDate {
+    constructor(...args: ConstructorParameters<typeof Date>) {
+      if (args.length) super(...args);
+      else super(now);
+    }
+    static now() {
+      return now;
+    }
+  }
+  const callbacks = new Map<number, () => void>();
+  let nextId = 0;
+  const set = dom.window.setInterval;
+  const clear = dom.window.clearInterval;
+  Object.defineProperty(globalThis, "Date", {
+    configurable: true,
+    value: FakeDate,
+  });
+  Object.defineProperty(dom.window, "setInterval", {
+    configurable: true,
+    value: (callback: () => void) => {
+      callbacks.set(++nextId, callback);
+      return nextId;
+    },
+  });
+  Object.defineProperty(dom.window, "clearInterval", {
+    configurable: true,
+    value: (id: number) => callbacks.delete(id),
+  });
+  let ringCount = 0;
+  const props = {
+    settings: { ...initialSettings, wakeWindowMinutes: 10 },
+    recordingActive: true,
+    currentLevel: 0,
+    audioMeterAvailable: false,
+    motionSensorStatus: "ready" as const,
+    open: true,
+    startAfterSave: false,
+    onClose: () => undefined,
+    onStartRecording: () => undefined,
+    onAlarmStart: () => undefined,
+    onRinging: () => {
+      ringCount++;
+    },
+    onSave: async () => true,
+  };
+  const view = render(<AlarmPanel {...props} motionEvents={[]} />);
+  try {
+    assert.equal(callbacks.size, 1);
+    const timerId = [...callbacks.keys()][0];
+    view.rerender(<AlarmPanel {...props} motionEvents={[now - 1000]} />);
+    assert.ok(
+      callbacks.has(timerId),
+      "one motion burst must not replace the scheduled timer",
+    );
+    await act(async () => callbacks.get(timerId)?.());
+    assert.equal(ringCount, 0);
+    view.rerender(<AlarmPanel {...props} motionEvents={[now - 1000, now]} />);
+    assert.ok(
+      callbacks.has(timerId),
+      "subsequent motion must not replace the timer",
+    );
+    await act(async () => callbacks.get(timerId)?.());
+    assert.equal(
+      ringCount,
+      1,
+      "the existing timer must see the latest motion bursts",
+    );
+  } finally {
+    view.unmount();
+    Object.defineProperty(globalThis, "Date", {
+      configurable: true,
+      value: RealDate,
+    });
+    Object.defineProperty(dom.window, "setInterval", {
+      configurable: true,
+      value: set,
+    });
+    Object.defineProperty(dom.window, "clearInterval", {
+      configurable: true,
+      value: clear,
+    });
+  }
+});

@@ -251,6 +251,8 @@ async function fetchModel() {
   }
 }
 
+const rhythmV72Name = "snore-rhythm-v7.2.onnx";
+const rhythmV72Size = 531330;
 export const rhythmV72Sha256 =
   "c963611208d0274fb91423930f20463ff76acc708923e5cc4246dac0fba56043";
 /** @param {Record<string, string | undefined>} env */
@@ -258,11 +260,23 @@ export function parseRhythmModelConfig(env = process.env) {
   const url = env.SNORE_RHYTHM_V72_URL?.trim(),
     file = env.SNORE_RHYTHM_V72_FILE?.trim();
   const sha = env.SNORE_RHYTHM_V72_SHA256?.trim().toLowerCase();
-  if (!url && !file && !sha) return null;
-  if (Boolean(url) === Boolean(file) || sha !== rhythmV72Sha256)
+  const flag = env.SNORE_RHYTHM_V72_RELEASE?.trim();
+  if (flag && flag !== "0" && flag !== "1")
+    throw new Error("Rhythm release flag must be 0 or 1.");
+  const release = flag === "1";
+  if (!url && !file && !release && !sha) return null;
+  if (
+    [url, file, release].filter(Boolean).length !== 1 ||
+    sha !== rhythmV72Sha256
+  )
     throw new Error("Specify exactly one rhythm source and pinned SHA-256.");
   if (url) {
-    const parsed = new URL(url);
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error("Rhythm model URL must be credential-free HTTPS.");
+    }
     if (
       parsed.protocol !== "https:" ||
       parsed.username ||
@@ -272,31 +286,92 @@ export function parseRhythmModelConfig(env = process.env) {
       throw new Error("Rhythm model URL must be credential-free HTTPS.");
   }
   if (file) absolute(file);
-  return { url, file, sha };
+  return { url, file, release, sha };
 }
-export async function fetchOptionalRhythm(config = parseRhythmModelConfig()) {
+/** Download one named asset using gh's authenticated API; no credentials in args or output. */
+export function downloadRhythmRelease(directory, run = spawnSync) {
+  const result = run(
+    "gh",
+    [
+      "release",
+      "download",
+      "v6.2",
+      "--repo",
+      "fedintsevqq/snore-ast-model",
+      "--pattern",
+      rhythmV72Name,
+      "--dir",
+      directory,
+    ],
+    {
+      windowsHide: true,
+      stdio: "ignore",
+      timeout: 120_000,
+      env: { ...process.env, GH_PROMPT_DISABLED: "1" },
+    },
+  );
+  if (result.error || result.status !== 0)
+    throw new Error("Optional rhythm release retrieval unavailable.");
+  return path.join(directory, rhythmV72Name);
+}
+export async function verifyLocalRhythm(directory = modelsDirectory) {
+  await verify(
+    path.join(directory, rhythmV72Name),
+    rhythmV72Size,
+    rhythmV72Sha256,
+  );
+}
+export async function fetchOptionalRhythm(
+  config = parseRhythmModelConfig(),
+  {
+    directory = modelsDirectory,
+    downloadRelease = downloadRhythmRelease,
+    request = fetch,
+  } = {},
+) {
   if (!config) return false;
-  await mkdir(modelsDirectory, { recursive: true });
-  const target = path.join(modelsDirectory, "snore-rhythm-v7.2.onnx"),
+  config = parseRhythmModelConfig({
+    SNORE_RHYTHM_V72_FILE: config.file,
+    SNORE_RHYTHM_V72_URL: config.url,
+    SNORE_RHYTHM_V72_RELEASE: config.release ? "1" : "0",
+    SNORE_RHYTHM_V72_SHA256: config.sha,
+  });
+  if (!config)
+    throw new Error("Specify exactly one rhythm source and pinned SHA-256.");
+  await mkdir(directory, { recursive: true });
+  const target = path.join(directory, rhythmV72Name),
     staged = target + ".tmp-" + process.pid;
   let created = false;
+  let releaseDirectory;
   try {
-    if (config.file) {
-      await verify(config.file, 531330, rhythmV72Sha256);
-      await copyFile(config.file, staged, 1);
+    if (config.file || config.release) {
+      let source = config.file;
+      if (config.release) {
+        releaseDirectory = await mkdtemp(
+          path.join(os.tmpdir(), "snore-rhythm-fetch-"),
+        );
+        source = downloadRelease(releaseDirectory);
+      }
+      await verify(source, rhythmV72Size, rhythmV72Sha256);
+      await copyFile(source, staged, 1);
       created = true;
     } else {
-      const response = await fetch(config.url, {
-        redirect: "error",
-        signal: AbortSignal.timeout(30000),
-      });
+      let response;
+      try {
+        response = await request(config.url, {
+          redirect: "error",
+          signal: AbortSignal.timeout(30000),
+        });
+      } catch {
+        throw new Error("Could not retrieve optional rhythm model.");
+      }
       if (!response.ok || !response.body)
         throw new Error("Could not retrieve optional rhythm model.");
       let count = 0;
       const cap = async function* (source) {
         for await (const chunk of source) {
           count += chunk.length;
-          if (count > 531330) throw new Error("Unexpected rhythm size.");
+          if (count > rhythmV72Size) throw new Error("Unexpected rhythm size.");
           yield chunk;
         }
       };
@@ -304,14 +379,14 @@ export async function fetchOptionalRhythm(config = parseRhythmModelConfig()) {
       created = true;
       await pipeline(response.body, cap, h.createWriteStream());
     }
-    if (config.sha !== rhythmV72Sha256)
-      throw new Error("Rhythm checksum configuration mismatch.");
-    await verify(staged, 531330, rhythmV72Sha256);
+    await verify(staged, rhythmV72Size, rhythmV72Sha256);
     await rename(staged, target);
     console.log("Installed verified optional rhythm v7.2 locally.");
     return true;
   } finally {
     if (created) await rm(staged, { force: true });
+    if (releaseDirectory)
+      await rm(releaseDirectory, { recursive: true, force: true });
   }
 }
 // Research checksum only: no copying, inference or publication.
@@ -397,20 +472,18 @@ async function main() {
     await verifyCardioResearch(process.env.SNORE_CARDIO_RESEARCH_FILE);
     return;
   }
-  const config = parseRhythmModelConfig();
   if (args.includes("--verify-local")) {
-    if (args.includes("--rhythm-only") && !config)
-      throw new Error("Configure optional rhythm model first.");
     if (!args.includes("--rhythm-only")) await verifyLocalAst();
-    if (config)
-      await verify(
-        path.join(modelsDirectory, "snore-rhythm-v7.2.onnx"),
-        531330,
-        rhythmV72Sha256,
-      );
+    if (
+      args.includes("--rhythm-only") ||
+      args.includes("--expect-rhythm") ||
+      parseRhythmModelConfig()
+    )
+      await verifyLocalRhythm();
     console.log("Local model hashes verified.");
     return;
   }
+  const config = parseRhythmModelConfig();
   if (!args.includes("--rhythm-only")) await fetchModel();
   if (config) await fetchOptionalRhythm(config);
   else if (args.includes("--rhythm-only"))

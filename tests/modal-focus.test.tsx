@@ -190,3 +190,109 @@ test("collapsed disclosure is skipped by modal tab trap and preserves draft", as
     view.unmount();
   }
 });
+
+test("focus trap skips CSS-hidden and disabled fields and restores escaped focus", async () => {
+  const { render, screen, fireEvent } = await import("@testing-library/react");
+  const { isTopmostModalEscape, useModalFocus } =
+    await import("../src/app/modal-focus");
+  function Dialog() {
+    const ref = useModalFocus<HTMLElement>();
+    return (
+      <section ref={ref} role="dialog" aria-modal="true" aria-label="modal">
+        <button>First</button>
+        <button style={{ display: "none" }} data-initial-focus>
+          Hidden target
+        </button>
+        <input type="hidden" />
+        <fieldset disabled>
+          <input aria-label="Disabled inside fieldset" />
+        </fieldset>
+        <button tabIndex={-1}>Negative tabindex</button>
+        <button>Last</button>
+        <div style={{ visibility: "hidden" }}>
+          <input aria-label="Hidden ancestor" />
+        </div>
+      </section>
+    );
+  }
+  const view = render(
+    <>
+      <button>Outside</button>
+      <Dialog />
+    </>,
+  );
+  try {
+    const dialog = screen.getByRole("dialog");
+    const first = screen.getByRole("button", { name: "First" });
+    const last = screen.getByRole("button", { name: "Last" });
+    assert.equal(document.activeElement, first);
+    first.focus();
+    assert.equal(
+      fireEvent.keyDown(document, { key: "Tab", shiftKey: true }),
+      false,
+    );
+    assert.equal(document.activeElement, last);
+    assert.equal(fireEvent.keyDown(document, { key: "Tab" }), false);
+    assert.equal(document.activeElement, first);
+    screen.getByRole("button", { name: "Outside" }).focus();
+    assert.equal(fireEvent.keyDown(document, { key: "Tab" }), false);
+    assert.equal(document.activeElement, first);
+    assert.equal(
+      isTopmostModalEscape(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          isComposing: true,
+        }),
+        dialog,
+      ),
+      false,
+    );
+    const handled = new dom.window.KeyboardEvent("keydown", {
+      key: "Escape",
+      cancelable: true,
+    });
+    handled.preventDefault();
+    assert.equal(isTopmostModalEscape(handled, dialog), false);
+    screen.getByRole("button", { name: "Outside" }).focus();
+    assert.equal(
+      isTopmostModalEscape(
+        new dom.window.KeyboardEvent("keydown", { key: "Escape" }),
+        dialog,
+      ),
+      true,
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
+test("dismissing a background modal preserves the foreground focus", async () => {
+  const { render, screen } = await import("@testing-library/react");
+  const { useModalFocus } = await import("../src/app/modal-focus");
+  function Modal({ name }: { name: string }) {
+    const ref = useModalFocus<HTMLElement>();
+    return (
+      <section ref={ref} role="dialog" aria-modal="true" aria-label={name}>
+        <button>{name} action</button>
+      </section>
+    );
+  }
+  function Stack({ outer }: { outer: boolean }) {
+    return (
+      <>
+        <button>Outside</button>
+        {outer && <Modal key="outer" name="outer" />}
+        <Modal key="inner" name="inner" />
+      </>
+    );
+  }
+  const view = render(<Stack outer />);
+  try {
+    const foreground = screen.getByRole("button", { name: "inner action" });
+    assert.equal(document.activeElement, foreground);
+    view.rerender(<Stack outer={false} />);
+    assert.equal(document.activeElement, foreground);
+  } finally {
+    view.unmount();
+  }
+});

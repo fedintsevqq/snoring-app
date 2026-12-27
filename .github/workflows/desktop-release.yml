@@ -36,9 +36,9 @@ jobs:
           echo "Explicit consent to public model artifacts required."
           exit 1
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -66,19 +66,20 @@ jobs:
       contents: read
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Download and verify AST v6.2
         env:
           GH_TOKEN: ${{ secrets.MODEL_READ_TOKEN || github.token }}
           SNORE_RHYTHM_V72_URL: ${{ inputs.include_rhythm && vars.SNORE_RHYTHM_V72_URL || '' }}
+          SNORE_RHYTHM_V72_RELEASE: ${{ inputs.include_rhythm && !vars.SNORE_RHYTHM_V72_URL && '1' || '' }}
           SNORE_RHYTHM_V72_SHA256: ${{ inputs.include_rhythm && 'c963611208d0274fb91423930f20463ff76acc708923e5cc4246dac0fba56043' || '' }}
         run: node scripts/fetch-snore-model.mjs ${{ inputs.include_ast && '--ast' || '--rhythm-only' }}
       - name: Share verified model with platform builds
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ast-v6-model
           path: |
@@ -97,9 +98,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -107,7 +108,7 @@ jobs:
         run: npm ci
       - name: Download verified optional models
         if: inputs.include_ast || inputs.include_rhythm
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ast-v6-model
           path: public/models
@@ -115,6 +116,7 @@ jobs:
         if: inputs.include_ast || inputs.include_rhythm
         env:
           SNORE_RHYTHM_V72_URL: ${{ inputs.include_rhythm && vars.SNORE_RHYTHM_V72_URL || '' }}
+          SNORE_RHYTHM_V72_RELEASE: ${{ inputs.include_rhythm && !vars.SNORE_RHYTHM_V72_URL && '1' || '' }}
           SNORE_RHYTHM_V72_SHA256: ${{ inputs.include_rhythm && 'c963611208d0274fb91423930f20463ff76acc708923e5cc4246dac0fba56043' || '' }}
         run: node scripts/fetch-snore-model.mjs --verify-local ${{ inputs.include_ast && '--ast' || '--rhythm-only' }}
       - name: Build static app with the verified model
@@ -122,7 +124,7 @@ jobs:
       - name: Verify static model payload and frozen build hook
         run: node scripts/fetch-snore-model.mjs --verify-packaged ${{ inputs.include_ast && '--expect-ast' || '' }} ${{ inputs.include_rhythm && '--expect-rhythm' || '' }}
       - name: Share the static frontend with platform builds
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-static-frontend
           path: |
@@ -149,14 +151,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - name: Download prebuilt static frontend and verified model
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-static-frontend
           path: .
@@ -184,7 +186,7 @@ jobs:
             (cd release-assets && shasum -a 256 "$name" > "$name.sha256")
           done
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xrapa-release-${{ matrix.asset_prefix }}
           path: release-assets/*
@@ -198,9 +200,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -209,7 +211,7 @@ jobs:
       - name: Install NSIS
         run: choco install nsis --yes --no-progress
       - name: Download prebuilt static frontend and verified model
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-static-frontend
           path: .
@@ -247,7 +249,7 @@ jobs:
           }
       - name: Upload Windows build logs
         if: failure() || steps.msi.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-bundle-diagnostics
           path: |
@@ -266,7 +268,7 @@ jobs:
           test -n "$(find release-assets -type f -print -quit)"
           (cd release-assets && sha256sum * > SHA256SUMS)
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xrapa-release-windows-x64
           path: release-assets/*
@@ -280,7 +282,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Install Tauri system dependencies
         run: |
           sudo apt-get update
@@ -288,12 +290,12 @@ jobs:
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - name: Download prebuilt static frontend and verified model
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-static-frontend
           path: .
@@ -314,7 +316,7 @@ jobs:
           test -n "$(find release-assets -type f -print -quit)"
           (cd release-assets && sha256sum * > SHA256SUMS)
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xrapa-release-linux-x64
           path: release-assets/*

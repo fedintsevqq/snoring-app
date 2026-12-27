@@ -21,9 +21,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -55,7 +55,7 @@ jobs:
             shasum -a 256 "$image" | tee "$image.sha256"
           done
       - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xrapa-macos-${{ matrix.arch }}-unsigned
           path: src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg

@@ -246,6 +246,7 @@ export function AlarmPanel({
   const [scheduleRevision, setScheduleRevision] = useState(0);
   const [scheduleMessage, setScheduleMessage] = useState("");
   const levelRef = useRef(currentLevel);
+  const motionEventsRef = useRef(motionEvents);
   const audioContextRef = useRef<AudioContext | null>(null);
   const soundRequestRef = useRef(0);
   const customAudioReadRef = useRef(0);
@@ -295,7 +296,8 @@ export function AlarmPanel({
 
   useEffect(() => {
     levelRef.current = currentLevel;
-  }, [currentLevel]);
+    motionEventsRef.current = motionEvents;
+  }, [currentLevel, motionEvents]);
   const stopSound = useCallback(() => {
     soundRequestRef.current += 1;
     const player = soundRef.current;
@@ -601,7 +603,7 @@ export function AlarmPanel({
         activeWakeWindow.targetAt - activeWakeWindow.wakeWindowMinutes * 60_000;
       if (
         motionSensorStatus === "ready" &&
-        hasRecentMotionWakeSignal(motionEvents, now, windowStart)
+        hasRecentMotionWakeSignal(motionEventsRef.current, now, windowStart)
       ) {
         ring(activeWakeWindow);
         setScheduleMessage(
@@ -635,7 +637,6 @@ export function AlarmPanel({
     return () => window.clearInterval(timer);
   }, [
     audioMeterAvailable,
-    motionEvents,
     motionSensorStatus,
     recordingActive,
     recordingInProgress,

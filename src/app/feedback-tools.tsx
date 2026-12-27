@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { buildSupportReport } from "@/lib/feedback";
 import { isTopmostModalEscape, useModalFocus } from "./modal-focus";
@@ -10,6 +10,8 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
   const [description, setDescription] = useState("");
   const [steps, setSteps] = useState("");
   const [status, setStatus] = useState("");
+  const revision = useRef(0);
+  const [copying, setCopying] = useState(false);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isTopmostModalEscape(event, dialogRef.current)) onClose();
@@ -31,14 +33,21 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
   );
 
   const copyReport = async () => {
-    if (!report) return;
+    if (!report || copying) return;
+    const version = revision.current;
+    setCopying(true);
+    setStatus("");
     try {
       await navigator.clipboard.writeText(report);
+      if (version !== revision.current) return;
       setStatus("Отчёт скопирован. Вы сами решаете, куда его отправить.");
     } catch {
+      if (version !== revision.current) return;
       setStatus(
         "Не удалось скопировать автоматически. Выделите и скопируйте текст отчёта ниже.",
       );
+    } finally {
+      setCopying(false);
     }
   };
 
@@ -93,6 +102,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
             value={description}
             onChange={(event) => {
               setDescription(event.target.value);
+              revision.current += 1;
               setStatus("");
             }}
             placeholder="Что вы ожидали и что произошло? Не добавляйте личные или медицинские сведения."
@@ -106,6 +116,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
             value={steps}
             onChange={(event) => {
               setSteps(event.target.value);
+              revision.current += 1;
               setStatus("");
             }}
             placeholder="1. Открыл раздел… 2. Нажал…"
@@ -131,7 +142,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
           <button
             className="button-primary small"
             type="button"
-            disabled={!description.trim()}
+            disabled={!description.trim() || copying}
             onClick={() => void copyReport()}
           >
             Скопировать отчёт

@@ -2029,9 +2029,18 @@ export async function exportRecording(id: string) {
       const chunks = parts
         .sort((left, right) => left.index - right.index)
         .map((part) => part.data);
+      const audioMime = /^audio\/[a-z0-9.+-]+(?:\s*;|$)/i;
+      const firstAudioPartMimeType = chunks
+        .find((chunk) => audioMime.test(chunk.type.trim()))
+        ?.type.trim();
+      const recordingMimeType =
+        typeof recording.mimeType === "string" ? recording.mimeType.trim() : "";
+      const blobMimeType =
+        firstAudioPartMimeType ??
+        (audioMime.test(recordingMimeType) ? recordingMimeType : "audio/webm");
       resolve({
         recording: stripBedroomExport(recording),
-        blob: new Blob(chunks, { type: chunks[0]?.type || "audio/webm" }),
+        blob: new Blob(chunks, { type: blobMimeType }),
         journal,
       });
     };

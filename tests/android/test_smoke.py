@@ -4,6 +4,7 @@ import xml.etree.ElementTree as ET
 
 from smoke import (
     AVD, PACKAGE, NAV, TABS, Bounds, Failure, matching, nav_nodes, parse_tree,
+    destination_header,
     safe_area, unique_visible, verify_identity,
 )
 
@@ -18,13 +19,17 @@ def add(parent, *, label="", description="", box="[0,0][0,0]",
     })
 
 
-def fixture(overlap=False, status=True, navbar=True):
+def fixture(overlap=False, status=True, navbar=True, webview=False):
     tree = ET.Element("hierarchy", rotation="0")
     frame = add(tree, box="[0,0][1080,2340]")
+    content = frame
+    if webview:
+        content = add(frame, box="[0,136][1080,2208]", class_name="android.webkit.WebView")
+        content = add(content, box="[0,136][1080,2210]", class_name="android.webkit.WebView")
     # Mirrors observed WebView AX: same header label is not a navigation button.
-    add(frame, label="Сегодня", box="[24,80][165,130]", class_name="android.widget.TextView")
+    add(content, label="Сегодня", box="[24,199][165,246]" if webview else "[24,80][165,130]", class_name="android.widget.TextView")
     nav_top, nav_bottom = (2134, 2318) if overlap else (1990, 2190)
-    nav = add(frame, label=NAV, box=f"[33,{nav_top}][1050,{nav_bottom}]")
+    nav = add(content, label=NAV, box=f"[33,{nav_top}][1050,{nav_bottom}]")
     for idx, label in enumerate(TABS):
         start = 46 + 198 * idx
         add(nav, label=label, box=f"[{start},{nav_top+15}][{start+196},{nav_bottom-15}]",
@@ -82,14 +87,41 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual(len(seen), 2)
 
     def test_missing_status_bar_is_reported_not_invented(self):
-        tree, _, _ = fixture(status=False)
+        tree, _, _ = fixture(status=False, webview=True)
         area, seen = safe_area(tree)
-        self.assertEqual(area.top, 0)
+        self.assertEqual(area.top, 136)
         self.assertEqual(seen, ["android:id/navigationBarBackground"])
 
     def test_missing_system_bars_do_not_get_assumed_geometry(self):
         tree, _, _ = fixture(status=False, navbar=False)
-        self.assertEqual(safe_area(tree), (Bounds(0,0,1080,2340), []))
+        with self.assertRaisesRegex(Failure, "safe viewport"):
+            safe_area(tree)
+
+    def test_missing_bars_use_outer_native_webview_not_virtual_inner(self):
+        tree, _, _ = fixture(status=False, navbar=False, webview=True)
+        self.assertEqual(safe_area(tree), (Bounds(0,136,1080,2208), []))
+        self.assertEqual(list(nav_nodes(tree)), list(TABS))
+
+    def test_missing_bars_webview_clipping_rejected(self):
+        tree, _, _ = fixture(overlap=True, status=False, navbar=False, webview=True)
+        with self.assertRaisesRegex(Failure, "overlaps system bar or app viewport"):
+            nav_nodes(tree)
+
+    def test_multiple_independent_webviews_rejected(self):
+        tree, frame, _ = fixture(status=False, navbar=False, webview=True)
+        add(frame, box="[0,136][1080,2208]", class_name="android.webkit.WebView")
+        with self.assertRaises(Failure):
+            safe_area(tree)
+
+    def test_destination_headers_match_actual_page_titles(self):
+        tree, frame, _ = fixture()
+        for tab, title in zip(TABS, ("Сегодня", "Запись ночи", "История", "Динамика", "Настройки")):
+            if tab != "Сегодня":
+                add(frame, label=title, box="[24,199][225,246]", class_name="android.widget.TextView")
+            self.assertIn(title, destination_header(tree, tab).get("text"))
+        with self.assertRaises(Failure):
+            destination_header(tree, "unknown")
+
 
     def test_ambiguous_package_root_rejected(self):
         tree, _, _ = fixture()

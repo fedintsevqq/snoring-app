@@ -3,6 +3,10 @@ name: Desktop release installers
 on:
   workflow_dispatch:
     inputs:
+      qa_beta:
+        description: Isolated QA beta installers (public-safe YAMNet fallback only)
+        type: boolean
+        default: false
       include_ast:
         description: Include verified AST v6.2 model (otherwise bundled YAMNet)
         type: boolean
@@ -25,6 +29,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Require public-safe fallback for QA beta
+        if: inputs.qa_beta && (inputs.include_ast || inputs.include_rhythm)
+        run: |
+          echo "QA beta uses the public-safe YAMNet fallback; AST and Rhythm are not allowed."
+          exit 1
       - name: Require AST for optional rhythm
         if: inputs.include_rhythm && !inputs.include_ast
         run: |
@@ -40,7 +49,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ inputs.qa_beta && '24' || '22' }}
           cache: npm
       - name: Install dependencies
         run: npm ci
@@ -58,7 +67,7 @@ jobs:
 
   model:
     name: Verify explicitly selected models
-    if: inputs.include_ast || inputs.include_rhythm
+    if: "!inputs.qa_beta && (inputs.include_ast || inputs.include_rhythm)"
     needs: [quality]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -70,7 +79,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ inputs.qa_beta && '24' || '22' }}
       - name: Download and verify AST v6.2
         env:
           GH_TOKEN: ${{ secrets.MODEL_READ_TOKEN || github.token }}
@@ -102,7 +111,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ inputs.qa_beta && '24' || '22' }}
           cache: npm
       - name: Install dependencies
         run: npm ci
@@ -126,7 +135,7 @@ jobs:
       - name: Share the static frontend with platform builds
         uses: actions/upload-artifact@v7
         with:
-          name: release-static-frontend
+          name: ${{ inputs.qa_beta && 'xrapa-qa-static-frontend' || 'release-static-frontend' }}
           path: |
             out/
             src-tauri/security.generated.conf.json
@@ -156,12 +165,12 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ inputs.qa_beta && '24' || '22' }}
           cache: npm
       - name: Download prebuilt static frontend and verified model
         uses: actions/download-artifact@v8
         with:
-          name: release-static-frontend
+          name: ${{ inputs.qa_beta && 'xrapa-qa-static-frontend' || 'release-static-frontend' }}
           path: .
       - name: Install dependencies
         run: npm ci
@@ -172,14 +181,35 @@ jobs:
       - name: Recheck packaged model payload before installer build
         run: node scripts/fetch-snore-model.mjs --verify-packaged ${{ inputs.include_ast && '--expect-ast' || '' }} ${{ inputs.include_rhythm && '--expect-rhythm' || '' }}
       - name: Build unsigned macOS DMG
+        if: "!inputs.qa_beta"
         run: npx tauri build --config src-tauri/security.generated.conf.json --target ${{ matrix.rust_target }} --bundles dmg
+      - name: Build local-ad-hoc QA macOS DMG
+        if: inputs.qa_beta
+        shell: bash
+        run: |
+          npx tauri build --config src-tauri/security.generated.conf.json --config '{"productName":"ХрапаНет QA","identifier":"net.xrapa.hrapanet.qa","mainBinaryName":"xrapa-net-qa","bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}' --target ${{ matrix.rust_target }} --bundles dmg
+      - name: Verify ad-hoc QA app identity and integrity (not notarized)
+        if: inputs.qa_beta
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/ХрапаНет QA.app"
+          test -d "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = 'net.xrapa.hrapanet.qa'
+          codesign --verify --deep --strict --verbose=2 "$app"
+          signature="$(codesign -dv --verbose=4 "$app" 2>&1)"
+          grep -qx 'Signature=adhoc' <<< "$signature"
+          if grep -q '^Authority=' <<< "$signature"; then
+            echo "QA build must not use a distribution certificate."
+            exit 1
+          fi
       - name: Prepare release assets and checksums
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-assets
           while IFS= read -r -d '' bundle; do
-            cp "$bundle" "release-assets/${{ matrix.asset_prefix }}-$(basename "$bundle")"
+            cp "$bundle" "release-assets/${{ inputs.qa_beta && 'xrapa-qa-' || '' }}${{ matrix.asset_prefix }}-$(basename "$bundle")"
           done < <(find src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg -type f -name '*.dmg' -print0)
           test -n "$(find release-assets -type f -name '*.dmg' -print -quit)"
           for asset in release-assets/*.dmg; do
@@ -189,7 +219,7 @@ jobs:
       - name: Upload installers
         uses: actions/upload-artifact@v7
         with:
-          name: xrapa-release-${{ matrix.asset_prefix }}
+          name: ${{ inputs.qa_beta && 'xrapa-qa' || 'xrapa-release' }}-${{ matrix.asset_prefix }}
           path: release-assets/*
           if-no-files-found: error
           retention-days: 7
@@ -206,7 +236,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ inputs.qa_beta && '24' || '22' }}
           cache: npm
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -215,7 +245,7 @@ jobs:
       - name: Download prebuilt static frontend and verified model
         uses: actions/download-artifact@v8
         with:
-          name: release-static-frontend
+          name: ${{ inputs.qa_beta && 'xrapa-qa-static-frontend' || 'release-static-frontend' }}
           path: .
       - name: Install dependencies
         run: npm ci
@@ -228,7 +258,15 @@ jobs:
       - name: Build NSIS installer
         shell: pwsh
         run: |
-          $output = & npx tauri build --config src-tauri/security.generated.conf.json --bundles nsis 2>&1
+          if ('${{ inputs.qa_beta }}' -eq 'true') {
+            # Pass a literal UTF-8 file rather than JSON through npx.cmd native argument quoting.
+            $qaConfig = '{"productName":"ХрапаНет QA","identifier":"net.xrapa.hrapanet.qa","mainBinaryName":"xrapa-net-qa","bundle":{"createUpdaterArtifacts":false,"windows":{"nsis":{"installMode":"currentUser"}}}}'
+            $qaConfigPath = Join-Path $env:RUNNER_TEMP 'xrapa-qa-windows.json'
+            Set-Content -LiteralPath $qaConfigPath -Value $qaConfig -Encoding utf8NoBOM
+            $output = & npx tauri build --config src-tauri/security.generated.conf.json --config $qaConfigPath --bundles nsis --no-sign 2>&1
+          } else {
+            $output = & npx tauri build --config src-tauri/security.generated.conf.json --bundles nsis 2>&1
+          }
           $exitCode = $LASTEXITCODE
           $output | Out-File -FilePath windows-bundle.log -Encoding utf8
           if ($exitCode -ne 0) {
@@ -239,6 +277,7 @@ jobs:
             exit $exitCode
           }
       - name: Build MSI installer (best effort)
+        if: "!inputs.qa_beta"
         id: msi
         continue-on-error: true
         shell: pwsh
@@ -257,7 +296,7 @@ jobs:
         if: failure() || steps.msi.outcome == 'failure'
         uses: actions/upload-artifact@v7
         with:
-          name: windows-bundle-diagnostics
+          name: ${{ inputs.qa_beta && 'xrapa-qa-windows-bundle-diagnostics' || 'windows-bundle-diagnostics' }}
           path: |
             windows-bundle.log
             windows-msi.log
@@ -268,15 +307,21 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets
+          if [ "${{ inputs.qa_beta }}" = "true" ]; then
+            if [ -n "$(find src-tauri/target/release/bundle -type f -name '*.msi' -print -quit)" ]; then
+              echo "QA beta must not upload MSI."
+              exit 1
+            fi
+          fi
           while IFS= read -r -d '' bundle; do
-            cp "$bundle" "release-assets/windows-x64-$(basename "$bundle")"
+            cp "$bundle" "release-assets/${{ inputs.qa_beta && 'xrapa-qa-' || '' }}windows-x64-$(basename "$bundle")"
           done < <(find src-tauri/target/release/bundle -type f \( -name '*.msi' -o -name '*-setup.exe' \) -print0)
           test -n "$(find release-assets -type f -print -quit)"
           (cd release-assets && sha256sum * > SHA256SUMS)
       - name: Upload installers
         uses: actions/upload-artifact@v7
         with:
-          name: xrapa-release-windows-x64
+          name: ${{ inputs.qa_beta && 'xrapa-qa' || 'xrapa-release' }}-windows-x64
           path: release-assets/*
           if-no-files-found: error
           retention-days: 7
@@ -299,33 +344,50 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ inputs.qa_beta && '24' || '22' }}
           cache: npm
       - name: Download prebuilt static frontend and verified model
         uses: actions/download-artifact@v8
         with:
-          name: release-static-frontend
+          name: ${{ inputs.qa_beta && 'xrapa-qa-static-frontend' || 'release-static-frontend' }}
           path: .
       - name: Install dependencies
         run: npm ci
       - name: Recheck packaged model payload before installer build
         run: node scripts/fetch-snore-model.mjs --verify-packaged ${{ inputs.include_ast && '--expect-ast' || '' }} ${{ inputs.include_rhythm && '--expect-rhythm' || '' }}
       - name: Build AppImage and deb packages
+        if: "!inputs.qa_beta"
         run: npx tauri build --config src-tauri/security.generated.conf.json --bundles appimage,deb
+      - name: Build isolated QA AppImage and deb packages
+        if: inputs.qa_beta
+        shell: bash
+        run: |
+          # Tauri derives the Debian Package field from productName, which must be ASCII.
+          npx tauri build --config src-tauri/security.generated.conf.json --config '{"productName":"XrapaNet QA","identifier":"net.xrapa.hrapanet.qa","mainBinaryName":"xrapa-net-qa","bundle":{"createUpdaterArtifacts":false}}' --bundles appimage,deb --no-sign
+      - name: Verify QA Debian package identity
+        if: inputs.qa_beta
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(src-tauri/target/release/bundle/deb/*.deb)
+          test "${#packages[@]}" -eq 1
+          test "$(dpkg-deb -f "${packages[0]}" Package)" = "xrapa-net-qa"
+          test -n "$(find src-tauri/target/release/bundle/appimage -type f -name '*.AppImage' -print -quit)"
       - name: Prepare release assets and checksums
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-assets
           while IFS= read -r -d '' bundle; do
-            cp "$bundle" "release-assets/linux-x64-$(basename "$bundle")"
+            cp "$bundle" "release-assets/${{ inputs.qa_beta && 'xrapa-qa-' || '' }}linux-x64-$(basename "$bundle")"
           done < <(find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.AppImage' \) -print0)
           test -n "$(find release-assets -type f -print -quit)"
           (cd release-assets && sha256sum * > SHA256SUMS)
       - name: Upload installers
         uses: actions/upload-artifact@v7
         with:
-          name: xrapa-release-linux-x64
+          name: ${{ inputs.qa_beta && 'xrapa-qa' || 'xrapa-release' }}-linux-x64
           path: release-assets/*
           if-no-files-found: error
           retention-days: 7

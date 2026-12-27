@@ -18,6 +18,13 @@ PACKAGE = "net.xrapa.hrapanet"
 AVD = "Xrapa-QA-ARM64"
 NAV = "Основная мобильная навигация"
 TABS = ("Сегодня", "Запись", "История", "Динамика", "Настройки")
+PAGE_HEADERS = {
+    "Сегодня": "Сегодня",
+    "Запись": "Запись ночи",
+    "История": "История",
+    "Динамика": "Динамика",
+    "Настройки": "Настройки",
+}
 VOX_TOGGLE = "Как я помогаю"
 VOX_EMPTY = "После записи я помогу разобраться в акустической картине и дневнике сна."
 VOX_DISCLAIMER = ("Вокс объясняет локальные акустические наблюдения и записи дневника. "
@@ -111,6 +118,31 @@ def safe_area(tree: ET.Element) -> tuple[Bounds, list[str]]:
                 raise Failure("Unexpected interior full-height system bar")
         else:
             raise Failure("System-bar geometry cannot be proven safe")
+    # Native inset layout may omit system bar AX nodes. The outer native WebView
+    # is the measured content viewport; its nested virtual document may extend
+    # a pixel or two beyond the actual drawable surface.
+    def outer_webviews(node: ET.Element):
+        if (node.get("package") == PACKAGE
+                and node.get("class") == "android.webkit.WebView"
+                and bounds(node).visible):
+            yield node
+            return
+        for child in node.findall("node"):
+            yield from outer_webviews(child)
+
+    webviews = list(outer_webviews(roots[0]))
+    if webviews:
+        if len(webviews) != 1:
+            raise Failure("No unique native WebView safe viewport")
+        web = bounds(webviews[0])
+        if not frame.contains(web):
+            raise Failure("Native WebView extends beyond app frame")
+        if len(set(seen)) < 2 and web == frame:
+            raise Failure("No inset WebView or complete system-bar safe viewport")
+        left, top = max(left, web.left), max(top, web.top)
+        right, bottom = min(right, web.right), min(bottom, web.bottom)
+    elif len(set(seen)) < 2:
+        raise Failure("No native WebView or complete system-bar safe viewport")
     result = Bounds(left, top, right, bottom)
     if not result.visible:
         raise Failure("System bars leave no safe viewport")
@@ -140,6 +172,12 @@ def unique_visible(tree: ET.Element, label: str, *, clickable: bool = False,
     if clickable and node.get("enabled") != "true":
         raise Failure(f"Locator {label!r} is disabled")
     return node
+
+
+def destination_header(tree: ET.Element, tab: str) -> ET.Element:
+    if tab not in PAGE_HEADERS:
+        raise Failure("Unknown mobile destination")
+    return unique_visible(tree, PAGE_HEADERS[tab], class_name="android.widget.TextView")
 
 
 def nav_nodes(tree: ET.Element) -> dict[str, ET.Element]:
@@ -229,7 +267,7 @@ class Runner:
     def navigate(self, label: str) -> None:
         tree, node = self.wait(lambda t: (t, nav_nodes(t)[label]))
         self.tap(tree, node)
-        self.wait(lambda t: unique_visible(t, label, class_name="android.widget.TextView"))
+        self.wait(lambda t: destination_header(t, label))
 
     def scroll_to(self, label: str, clickable: bool = False, direction: str = "down"):
         # Observe actual safe viewport and nav bounds for every swipe; no hardcoded coordinates.

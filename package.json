@@ -19,7 +19,8 @@
     "test": "node scripts/run-ui-tests.mjs && node scripts/run-tsx-tests.mjs && node --max-old-space-size=512 node_modules/tsx/dist/cli.mjs --test --test-concurrency=1 tests/*.test.ts",
     "test:coverage": "node scripts/run-coverage.mjs",
     "qa:mcp": "node scripts/qa-mcp-server.mjs",
-    "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"src-tauri/**/*.json\" \"scripts/**/*.{mjs,ts}\" \"tests/*.test.{ts,tsx}\" \".github/workflows/*.yml\" .github/dependabot.yml \".github/ISSUE_TEMPLATE/*.yml\" .github/PULL_REQUEST_TEMPLATE.md eslint.config.mjs package.json next.config.ts tsconfig.json README.md CONTRIBUTING.md SECURITY.md CHANGELOG.md \"docs/**/*.md\" scripts/snore-training/README-v6.md"
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"src-tauri/**/*.json\" \"scripts/**/*.{mjs,ts}\" \"tests/*.test.{ts,tsx}\" \".github/workflows/*.yml\" .github/dependabot.yml \".github/ISSUE_TEMPLATE/*.yml\" .github/PULL_REQUEST_TEMPLATE.md eslint.config.mjs package.json next.config.ts tsconfig.json README.md CONTRIBUTING.md SECURITY.md CHANGELOG.md \"docs/**/*.md\" scripts/snore-training/README-v6.md",
+    "qa:desktop": "node scripts/qa-desktop-build.mjs"
   },
   "dependencies": {
     "@fontsource-variable/cormorant-garamond": "^5.3.1",

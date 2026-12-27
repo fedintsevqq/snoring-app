@@ -2,6 +2,11 @@ name: Mobile development builds
 
 on:
   workflow_dispatch:
+    inputs:
+      require_stable_qa_key:
+        description: Require the trusted local QA signing key (fail instead of ephemeral debug signing)
+        type: boolean
+        default: false
   push:
     branches: [feat/mobile-local]
   pull_request:
@@ -77,6 +82,32 @@ jobs:
         run: npm run tauri -- android init --ci --skip-targets-install
       - name: Disable automatic Android backups of local audio and diaries
         run: node scripts/mobile-android-manifest.mjs
+      - name: Install stable QA debug keystore
+        id: qa-keystore
+        # Never expose this secret to PR code, including same-repository PRs.
+        if: github.ref == 'refs/heads/feat/mobile-local' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          QA_KEYSTORE_B64: ${{ secrets.XRAPA_QA_ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$QA_KEYSTORE_B64" ]]; then
+            echo "No persistent QA key available; candidate will use ephemeral debug signing."
+            exit 0
+          fi
+          umask 077
+          mkdir -p "$HOME/.android"
+          key="$HOME/.android/debug.keystore"
+          printf '%s' "$QA_KEYSTORE_B64" | base64 --decode > "$key"
+          chmod 600 "$key"
+          keytool -list -keystore "$key" -storetype JKS -storepass android -alias androiddebugkey >/dev/null 2>&1
+          fingerprint=$(keytool -exportcert -keystore "$key" -storetype JKS -storepass android -alias androiddebugkey | sha256sum | cut -d ' ' -f1)
+          [[ "$fingerprint" =~ ^[a-f0-9]{64}$ ]]
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Enforce requested stable QA signing
+        if: github.event_name == 'workflow_dispatch' && inputs.require_stable_qa_key && !steps.qa-keystore.outputs.fingerprint
+        run: |
+          echo "Stable QA signing is required but unavailable on this ref." >&2
+          exit 1
       - name: Build debug APK with local frontend and YAMNet
         run: npm run tauri -- android build --ci --debug --apk --target aarch64 --config src-tauri/security.generated.conf.json
       - name: Run Android JVM tests
@@ -91,9 +122,35 @@ jobs:
           grep -q 'android.permission.RECORD_AUDIO' "$RUNNER_TEMP/android-manifest.xml"
           grep -q 'android.permission.FOREGROUND_SERVICE_MICROPHONE' "$RUNNER_TEMP/android-manifest.xml"
           grep -q 'NightRecorderService' "$RUNNER_TEMP/android-manifest.xml"
+      - name: Verify APK signatures
+        id: qa-signature
+        env:
+          EXPECTED_QA_FINGERPRINT: ${{ steps.qa-keystore.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          count=0
+          while IFS= read -r -d '' apk; do
+            result=$("$apksigner" verify --print-certs "$apk")
+            if [[ -n "$EXPECTED_QA_FINGERPRINT" ]]; then
+              mapfile -t fingerprints < <(printf '%s\n' "$result" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
+              if [[ "${#fingerprints[@]}" -ne 1 || "${fingerprints[0]:-}" != "$EXPECTED_QA_FINGERPRINT" ]]; then
+                echo "APK signing certificate does not match the persistent QA key." >&2
+                exit 1
+              fi
+            fi
+            count=$((count + 1))
+          done < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -print0)
+          test "$count" -gt 0
+          if [[ -n "$EXPECTED_QA_FINGERPRINT" ]]; then
+            echo "mode=stable-qa" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=ephemeral-qa" >> "$GITHUB_OUTPUT"
+            echo "Ephemeral debug signature: not guaranteed to update an installed QA app."
+          fi
       - uses: actions/upload-artifact@v7
         with:
-          name: android-arm64-debug-apk
+          name: android-arm64-debug-apk-${{ steps.qa-signature.outputs.mode }}
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 7

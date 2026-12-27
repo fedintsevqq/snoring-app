@@ -2,6 +2,7 @@ const shieldAttribute = "data-native-ios-status-shield";
 const topProperty = "--native-ios-status-top";
 const heightProperty = "--native-ios-status-height";
 const limitProperty = "--native-ios-status-limit";
+const originLimitProperty = "--native-ios-status-origin-limit";
 const editableField =
   'textarea, input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="tel"], input[type="url"], input[type="password"], input[type="number"]';
 
@@ -21,13 +22,16 @@ export function bindNativeIosStatusArea(
   )
     return () => {};
   const previous = root.getAttribute(shieldAttribute);
-  const previousStyles = [topProperty, heightProperty, limitProperty].map(
-    (property) => ({
-      property,
-      value: root.style.getPropertyValue(property),
-      priority: root.style.getPropertyPriority(property),
-    }),
-  );
+  const previousStyles = [
+    topProperty,
+    heightProperty,
+    limitProperty,
+    originLimitProperty,
+  ].map((property) => ({
+    property,
+    value: root.style.getPropertyValue(property),
+    priority: root.style.getPropertyPriority(property),
+  }));
   let baseline = 0;
   let width = 0;
   let pending: number | undefined;
@@ -108,6 +112,7 @@ export function bindNativeIosStatusArea(
     // exclusion in the same frame; the final limit may be smaller if a field
     // cannot be moved below it. A zero-height pseudo-element cannot intercept.
     root.style.setProperty(limitProperty, `${height}px`);
+    root.style.setProperty(originLimitProperty, `${height}px`);
     root.setAttribute(shieldAttribute, "true");
     const resolved = Number.parseFloat(
       view.getComputedStyle(root, "::before").height,
@@ -139,6 +144,15 @@ export function bindNativeIosStatusArea(
           const limit = Math.max(0, Math.min(painted, remaining.top - top - 8));
           root.style.setProperty(limitProperty, `${limit}px`);
         }
+      }
+      // WKWebView can paint fixed elements at the physical viewport origin
+      // even while reporting a nonzero visualViewport.offsetTop. Preserve the
+      // old panned band but also cover origin zero. Bound its independent
+      // height against the current field, never fill the entire pan gap.
+      const remaining = field.getBoundingClientRect();
+      if (remaining.height > 0) {
+        const originLimit = Math.max(0, Math.min(height, remaining.top - 8));
+        root.style.setProperty(originLimitProperty, `${originLimit}px`);
       }
     }
   };

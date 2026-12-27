@@ -398,3 +398,55 @@ test("rotation while a focused iOS keyboard remains panned preserves only curren
     f.dom.window.close();
   }
 });
+
+test("iOS keyboard shield covers physical origin as well as a panned layout viewport, without covering an editable field", async () => {
+  const css = readFileSync(
+    new URL("../src/app/sleep-tools.css", import.meta.url),
+    "utf8",
+  );
+  const rule = css.match(
+    /\.native-mobile:not\(\s*\.native-android\s*\)\[data-native-ios-status-shield="true"\]::after\s*\{([^}]+)\}/,
+  )?.[1];
+  assert.ok(
+    rule,
+    "a separate origin-anchored band must protect the physical screen when fixed painting follows the visual viewport",
+  );
+  assert.match(rule, /position:\s*fixed/);
+  assert.match(rule, /top:\s*0(?:px)?\s*;/);
+  assert.match(rule, /var\(--native-ios-status-origin-limit/);
+  assert.match(rule, /pointer-events:\s*auto/);
+  const f = fixture();
+  const { bindNativeIosStatusArea } = await api();
+  const stop = bindNativeIosStatusArea(f.root, f.view);
+  try {
+    f.setSafeArea(72);
+    f.input.focus();
+    f.flush();
+    f.change({ height: 460, offsetTop: 47 });
+    assert.equal(open(f), true);
+    assert.equal(
+      f.root.style.getPropertyValue("--native-ios-status-origin-limit"),
+      "332px",
+    );
+    f.root.scrollTop = 315;
+    f.root.dispatchEvent(new f.dom.window.Event("scroll"));
+    f.flush();
+    assert.equal(f.root.scrollTop, 315, "do not fight intentional scroll");
+    assert.equal(
+      f.root.style.getPropertyValue("--native-ios-status-origin-limit"),
+      "17px",
+      "origin exclusion cannot cover the focused field",
+    );
+    f.input.blur();
+    f.flush();
+    f.change({ height: 763, offsetTop: 0 });
+    assert.equal(open(f), false);
+    assert.equal(
+      f.root.style.getPropertyValue("--native-ios-status-origin-limit"),
+      "",
+    );
+  } finally {
+    stop();
+    f.dom.window.close();
+  }
+});

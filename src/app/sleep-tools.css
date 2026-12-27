@@ -1510,6 +1510,26 @@
   pointer-events: auto;
 }
 
+/* WKWebView also paints fixed layers relative to the physical origin during
+   some keyboard pans. A second bounded band covers that coordinate model
+   without extending a solid mask across an arbitrarily large pan gap. */
+.native-mobile:not(
+    .native-android
+  )[data-native-ios-status-shield="true"]::after {
+  content: "";
+  position: fixed;
+  z-index: 60;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: min(
+    max(env(safe-area-inset-top, 0px), var(--native-ios-status-height, 64px)),
+    var(--native-ios-status-origin-limit, 100vh)
+  );
+  background: var(--paper);
+  pointer-events: auto;
+}
+
 /* Medical safety copy must be high contrast in the night skin. */
 .night-detail-modal .sleep-safety-note,
 .night-detail-modal .detail-note {

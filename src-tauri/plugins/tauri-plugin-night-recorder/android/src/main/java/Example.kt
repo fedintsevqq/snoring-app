@@ -14,6 +14,9 @@ internal const val HEADER_BYTES = 44
 
 /** No Android or WebView dependency: file format and recovery can be JVM-tested. */
 internal class NightStorage(private val root: File) {
+    // The plugin calls recover before exposing a terminal session. Retain its
+    // validated prefix so count/read/duration cannot expose corrupt suffixes.
+    private var recoveredPrefix: Pair<String, Int>? = null
     fun sessionDir(id: String): File {
         require(runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)) {
             "invalid_session"
@@ -58,11 +61,13 @@ internal class NightStorage(private val root: File) {
             check(!target.exists() && part.renameTo(target)) { "commit_failed" }
         }
     }
-    fun count(id: String): Int {
+    private fun committedCount(id: String): Int {
         var i = 0
         while (i < MAX_CHUNKS && chunkFile(id, i, "wav").isFile) i++
         return i
     }
+    fun count(id: String): Int =
+        recoveredPrefix?.takeIf { it.first == id }?.second ?: committedCount(id)
     fun durationMs(id: String): Long {
         val c = count(id)
         if (c == 0) return 0
@@ -91,18 +96,48 @@ internal class NightStorage(private val root: File) {
     }
     fun recover(id: String): String? {
         val dir = sessionDir(id)
+        recoveredPrefix = null
         val marker = File(dir, "finished")
-        if (marker.isFile) {
+        val priorError = if (marker.isFile) {
             require(marker.length() <= 128) { "invalid_status" }
-            return marker.readText().takeUnless { it == "stopped" }
+            marker.readText().takeUnless { it == "stopped" }
+        } else {
+            val index = committedCount(id)
+            if (index < MAX_CHUNKS) {
+                val part = chunkFile(id, index, "part")
+                if (part.isFile) commit(id, index, RandomAccessFile(part, "rw"))
+            }
+            "recording_interrupted"
         }
-        val index = count(id)
-        if (index < MAX_CHUNKS) {
-            val part = chunkFile(id, index, "part")
-            if (part.isFile) commit(id, index, RandomAccessFile(part, "rw"))
+
+        // Validate lengths and canonical WAV headers, even after a clean
+        // stop. Header-only reads bound memory independently of night length.
+        // A later chunk after a short final segment is not a continuous prefix.
+        val physicalCount = committedCount(id)
+        var valid = 0
+        var previousWasFull = true
+        while (valid < physicalCount && previousWasFull) {
+            val file = chunkFile(id, valid, "wav")
+            val payload = runCatching {
+                val size = payloadSize(file)
+                RandomAccessFile(file, "r").use { input ->
+                    val actual = ByteArray(HEADER_BYTES)
+                    input.readFully(actual)
+                    check(actual.contentEquals(header(size))) { "invalid_wav" }
+                }
+                size
+            }.getOrNull() ?: break
+            valid++
+            previousWasFull = payload == SEGMENT_BYTES
         }
-        val error = "recording_interrupted"
-        finish(id, error)
+
+        val wavFiles = dir.listFiles()?.count { it.name.endsWith(".wav") }
+            ?: error("storage_unavailable")
+        recoveredPrefix = id to valid
+        val error = if (valid != wavFiles) "recording_interrupted_invalid_chunk" else priorError
+        // Do not remove evidence or valid prefix on corruption. A failed
+        // manifest update must not hide the recoverable audio either.
+        if (!marker.isFile || error != priorError) runCatching { finish(id, error) }
         return error
     }
     fun discard(id: String) {
@@ -111,6 +146,7 @@ internal class NightStorage(private val root: File) {
         // This directory is application-owned, and only contains known flat files.
         val files = dir.listFiles() ?: error("discard_failed")
         check(files.all { it.isFile && it.delete() } && dir.delete()) { "discard_failed" }
+        if (recoveredPrefix?.first == id) recoveredPrefix = null
     }
     private fun payloadSize(file: File): Int {
         val n = file.length() - HEADER_BYTES

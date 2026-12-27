@@ -1585,3 +1585,110 @@
     font-weight: 500;
   }
 }
+
+.vox-card {
+  color: #eef0ff;
+  background: linear-gradient(130deg, #21283b, #171d2d);
+  border: 1px solid #45435d;
+  border-radius: 20px;
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.vox-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.vox-heading svg {
+  flex: 0 0 auto;
+}
+.vox-kicker {
+  color: #c8bdfb;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+}
+.vox-heading h2 {
+  font-size: 17px;
+  line-height: 1.35;
+  margin: 4px 0;
+  color: #eef0ff;
+}
+.vox-heading p,
+.vox-privacy,
+.vox-disclaimer {
+  color: #c1c8df;
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 4px 0;
+}
+.vox-details {
+  margin-top: 12px;
+  border-top: 1px solid #45435d;
+}
+.vox-details summary {
+  min-height: 44px;
+  padding: 12px 0;
+  cursor: pointer;
+  color: #d7cdfd;
+  font-weight: 600;
+}
+.vox-details ul {
+  padding-inline-start: 20px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #e2e6f4;
+}
+.vox-details li + li {
+  margin-top: 8px;
+}
+.vox-facts {
+  margin: 0;
+}
+.vox-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid #45435d;
+  font-size: 13px;
+}
+.vox-facts dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: right;
+}
+.vox-link {
+  min-height: 44px;
+  color: #e4dbff;
+  font-weight: 600;
+  border: 1px solid #716b9b;
+  background: #333850;
+  border-radius: 12px;
+  padding: 8px 14px;
+  margin: 10px 0;
+}
+.vox-card :focus-visible {
+  outline: 2px solid #b9a8ff;
+  outline-offset: 3px;
+}
+
+.profile-onboarding .outline-button {
+  background: #232a3d;
+  color: #e0d9fc !important;
+  border-color: #8d7fbd;
+  padding-inline: 14px;
+}
+.profile-onboarding .modal-top p,
+.profile-onboarding .journal-privacy {
+  color: #c1c8df;
+  text-transform: none;
+  line-height: 1.65;
+}
+.profile-persist-error {
+  color: #ffb1c2;
+  background: #35232e;
+  border: 1px solid #935267;
+  padding: 10px 12px;
+  border-radius: 10px;
+}

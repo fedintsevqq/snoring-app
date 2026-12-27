@@ -48,6 +48,7 @@ import {
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { saveMobileBlob } from "@/lib/mobile-file-export";
+import { VoxAssistantPanel } from "@/components/VoxAssistantPanel";
 import { AudioPeakTimeline } from "@/components/AudioPeakTimeline";
 import { nightClockLabel, nightTimelineTime } from "@/lib/audio-timeline";
 import { MobileTabBar } from "@/components/MobileTabBar";
@@ -916,12 +917,14 @@ export default function Home() {
       settingsSaveTimerRef.current = undefined;
     }
     setSettingsSaveState("saving");
+    settingsSyncRequestRef.current += 1;
     const persistedBeforeSave = persistedSettingsRef.current;
     const draftAtSubmit = settingsRef.current;
     try {
       const patch = settingsPatchBetween(persistedBeforeSave, next);
       if (!includeProfile) delete patch.profile;
       const savedSettings = await saveSettings(patch);
+      settingsSyncRequestRef.current += 1;
       persistedSettingsRef.current = savedSettings;
       const visibleSettings = reconcileSettingsAfterSave(
         savedSettings,
@@ -982,6 +985,7 @@ export default function Home() {
       true,
     );
     if (saved) setSetupRequired(false);
+    return saved;
   };
 
   const skipProfileSetup = async () => {
@@ -1007,6 +1011,7 @@ export default function Home() {
       true,
     );
     if (saved) setSetupRequired(false);
+    return saved;
   };
 
   const startRecordingImpl = async (): Promise<boolean> => {
@@ -2410,6 +2415,11 @@ export default function Home() {
       <div className="overview-grid">
         <div className="overview-primary">
           {renderRecordCard()}
+          <VoxAssistantPanel
+            recordings={recordings}
+            journals={journals}
+            onOpenNight={(night) => void openNight(night)}
+          />
           {!nativeMobile && (
             <button
               type="button"
@@ -4140,22 +4150,31 @@ export function ProfileSetupDialog({
   initial: UserProfile;
   today: string;
   ready?: boolean;
-  onSave: (profile: UserProfile) => void | Promise<void>;
-  onSkip: () => void;
+  onSave: (profile: UserProfile) => void | boolean | Promise<void | boolean>;
+  onSkip: () => void | boolean | Promise<void | boolean>;
 }) {
   const dialogRef = useModalFocus<HTMLElement>();
   const [profile, setProfile] = useState(initial);
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<"save" | "skip" | null>(null);
+  const savingRef = useRef(false);
+  const [persistError, setPersistError] = useState(false);
   const invalidProfile = profileHasInvalidValues(profile);
   const update = <K extends keyof UserProfile>(key: K, value: UserProfile[K]) =>
     setProfile((current) => ({ ...current, [key]: value }));
-  const save = async () => {
-    if (!ready || saving || invalidProfile) return;
-    setSaving(true);
+  const persist = async (action: "save" | "skip") => {
+    if (!ready || savingRef.current || (action === "save" && invalidProfile))
+      return;
+    savingRef.current = true;
+    setSaving(action);
+    setPersistError(false);
     try {
-      await onSave(profile);
+      const result = await (action === "save" ? onSave(profile) : onSkip());
+      if (result === false) setPersistError(true);
+    } catch {
+      setPersistError(true);
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      setSaving(null);
     }
   };
   return (
@@ -4179,11 +4198,11 @@ export function ProfileSetupDialog({
             </p>
           </div>
         </div>
-        <div className="journal-fields" aria-busy={!ready || saving}>
+        <div className="journal-fields" aria-busy={!ready || saving !== null}>
           <label>
             Имя или обращение
             <input
-              disabled={saving}
+              disabled={saving !== null}
               autoComplete="name"
               maxLength={80}
               placeholder="Например, Алексей"
@@ -4195,7 +4214,7 @@ export function ProfileSetupDialog({
             Дата рождения
             <span className="date-time-field">
               <input
-                disabled={saving}
+                disabled={saving !== null}
                 type="date"
                 max={today}
                 value={profile.birthDate}
@@ -4211,7 +4230,7 @@ export function ProfileSetupDialog({
           <label>
             Пол (необязательно)
             <select
-              disabled={saving}
+              disabled={saving !== null}
               value={profile.sex}
               onChange={(event) =>
                 update("sex", event.target.value as UserProfile["sex"])
@@ -4226,7 +4245,7 @@ export function ProfileSetupDialog({
             <label>
               Вес, кг
               <input
-                disabled={saving}
+                disabled={saving !== null}
                 name="weightKg"
                 autoComplete="off"
                 inputMode="decimal"
@@ -4247,7 +4266,7 @@ export function ProfileSetupDialog({
             <label>
               Рост, см
               <input
-                disabled={saving}
+                disabled={saving !== null}
                 name="heightCm"
                 autoComplete="off"
                 inputMode="decimal"
@@ -4269,7 +4288,7 @@ export function ProfileSetupDialog({
           <label>
             Диагнозы, уже поставленные врачом (необязательно)
             <textarea
-              disabled={saving}
+              disabled={saving !== null}
               rows={2}
               maxLength={1000}
               value={profile.knownConditions}
@@ -4291,6 +4310,11 @@ export function ProfileSetupDialog({
             см).
           </p>
         )}
+        {persistError && (
+          <p className="profile-persist-error" role="alert">
+            Не удалось сохранить настройки. Попробуйте ещё раз.
+          </p>
+        )}
         <p className="journal-privacy">
           ХрапаНет не определяет заболевания и не назначает лечение. Вес, рост и
           дата рождения остаются в локальном профиле; профиль можно пропустить
@@ -4299,18 +4323,18 @@ export function ProfileSetupDialog({
         <div className="modal-actions">
           <button
             className="outline-button"
-            onClick={onSkip}
-            disabled={!ready || saving}
+            onClick={() => void persist("skip")}
+            disabled={!ready || saving !== null}
           >
-            Пропустить
+            {saving === "skip" ? "Сохраняем пропуск…" : "Пропустить"}
           </button>
           <button
             className="button-primary small"
-            disabled={!ready || invalidProfile || saving}
-            onClick={() => void save()}
+            disabled={!ready || invalidProfile || saving !== null}
+            onClick={() => void persist("save")}
           >
             <Check size={14} />{" "}
-            {saving ? "Сохраняем профиль…" : "Сохранить профиль"}
+            {saving === "save" ? "Сохраняем профиль…" : "Сохранить профиль"}
           </button>
         </div>
       </section>

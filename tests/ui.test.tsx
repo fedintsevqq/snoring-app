@@ -507,6 +507,61 @@ test("profile setup locks its fields and prevents duplicate saves while persiste
   }
 });
 
+test("profile skip disables duplicate actions and displays a failed persistence attempt", async () => {
+  const { render, screen, userEvent, act, ProfileSetupDialog, store } =
+    await ui();
+  let resolve!: (value: boolean) => void;
+  let calls = 0;
+  const pending = new Promise<boolean>((done) => {
+    resolve = done;
+  });
+  const view = render(
+    React.createElement(ProfileSetupDialog, {
+      initial: store.DEFAULT_SETTINGS.profile,
+      today: "2026-12-27",
+      onSave: () => {
+        throw new Error("unexpected save");
+      },
+      onSkip: () => {
+        calls += 1;
+        return pending;
+      },
+    }),
+  );
+  try {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Пропустить" }));
+    const busy = await screen.findByRole("button", {
+      name: "Сохраняем пропуск…",
+    });
+    assert.equal(busy.hasAttribute("disabled"), true);
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Сохранить профиль" })
+        .hasAttribute("disabled"),
+      true,
+    );
+    await user.click(busy);
+    assert.equal(calls, 1);
+    await act(async () => {
+      resolve(false);
+      await pending;
+    });
+    assert.match(
+      screen.getByRole("alert").textContent ?? "",
+      /Не удалось сохранить/,
+    );
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Пропустить" })
+        .hasAttribute("disabled"),
+      false,
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
 test("first launch can save a local profile and proceed into the app", async () => {
   await clearTestDatabase();
   const { render, screen, waitFor, userEvent, act, Home, store } = await ui();
@@ -558,6 +613,57 @@ test("skipping onboarding recovers from an invalid legacy birth date", async () 
     const saved = await store.getSettings();
     assert.equal(saved.profile.setupComplete, true);
     assert.equal(saved.profile.birthDate, "");
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("Vox shows an honest empty state and no extra recording action", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, Home, store } = await ui();
+  await prepareSettings(store);
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    const card = screen.getByRole("region", {
+      name: "Локальный помощник Вокс",
+    });
+    assert.match(card.textContent ?? "", /после первой ночи/);
+    assert.match(card.textContent ?? "", /не диагноз/);
+    assert.equal(card.querySelector("button"), null);
+    assert.ok(card.querySelector("details:not([open])"));
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+test("Vox opens the latest saved night and exposes only descriptive observations", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  await store.createRecording({
+    ...makeNight("vox-fixture", Date.now(), "ready"),
+    snoreAnalysisStatus: "ready",
+    snoreEvents: [],
+  });
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    const card = screen.getByRole("region", {
+      name: "Локальный помощник Вокс",
+    });
+    await waitFor(() =>
+      assert.match(card.textContent ?? "", /удалось заметить/),
+    );
+    assert.match(card.textContent ?? "", /не исключает/);
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Посмотреть наблюдения"));
+    assert.ok(card.querySelector("details[open]"));
+    await user.click(
+      screen.getByRole("button", { name: "Открыть запись ночи" }),
+    );
+    await screen.findByRole("dialog");
   } finally {
     view.unmount();
     await clearTestDatabase();
@@ -1419,7 +1525,7 @@ test("history shows model-marked events and plays only their nearby audio interv
       0,
       "one acoustic timeline without duplicate charts",
     );
-    const timelinePlayer = screen.getByRole("button", {
+    const timelinePlayer = await screen.findByRole("button", {
       name: "Воспроизвести",
     });
     assert.ok(

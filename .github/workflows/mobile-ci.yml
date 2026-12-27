@@ -16,6 +16,8 @@ on:
       - "src/**"
       - "tests/mobile*"
       - "scripts/mobile-*"
+      - "scripts/generate-aurora-icons.mjs"
+      - "tests/aurora-app-icons.test.ts"
       - ".github/workflows/mobile-ci.yml"
       - "package*.json"
 
@@ -80,6 +82,8 @@ jobs:
       - run: node scripts/fetch-snore-model.mjs --verify-packaged
       - name: Initialize Android project
         run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Sync Aurora icons
+        run: node scripts/generate-aurora-icons.mjs --sync-mobile android
       - name: Disable automatic Android backups of local audio and diaries
         run: node scripts/mobile-android-manifest.mjs
       - name: Install stable QA debug keystore
@@ -162,6 +166,8 @@ jobs:
         run: node scripts/mobile-apply-csp.mjs ios
       - name: Initialize iOS project
         run: npm run tauri -- ios init --ci --skip-targets-install
+      - name: Sync Aurora icons
+        run: node scripts/generate-aurora-icons.mjs --sync-mobile ios
       - name: Build unsigned simulator app with Tauri CLI
         # Tauri starts the options server needed by the generated Xcode Rust phase.
         run: npm run tauri -- ios build --ci --debug --target aarch64-sim --config src-tauri/security.generated.conf.json

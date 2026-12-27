@@ -1,1 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" rx="62" fill="#315d45"/><path d="M136 46a76 76 0 1 0 74 105A86 86 0 0 1 136 46Z" fill="#f0e9cc"/><path d="m184 49 5 9 9 5-9 5-5 9-5-9-9-5 9-5z" fill="#d4bd80"/><circle cx="68" cy="184" r="4" fill="#d4bd80"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="aurora-night" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#08172C"/>
+      <stop offset="1" stop-color="#171A3C"/>
+    </linearGradient>
+    <radialGradient id="aurora-halo" cx=".28" cy=".2" r=".86">
+      <stop stop-color="#174D73" stop-opacity=".72"/>
+      <stop offset=".58" stop-color="#161F4D" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#080F24" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="aurora-moon" x1=".16" y1="0" x2=".82" y2="1">
+      <stop stop-color="#DCFAFF"/>
+      <stop offset=".30" stop-color="#43C9EC"/>
+      <stop offset=".72" stop-color="#7487F8"/>
+      <stop offset="1" stop-color="#CCB6FF"/>
+    </linearGradient>
+    <linearGradient id="aurora-wave" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#B4F7FF"/>
+      <stop offset=".52" stop-color="#62E1F7"/>
+      <stop offset="1" stop-color="#CEB6FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#aurora-night)"/>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#aurora-halo)"/>
+  <rect x="8.75" y="8.75" width="238.5" height="238.5" rx="55.25" fill="none" stroke="#6885BF" stroke-opacity=".42" stroke-width="1.5"/>
+  <path id="aurora-crescent" d="M147 39C94 37 48 77 48 131C48 184 90 221 143 216C174 213 199 196 215 174C188 195 157 194 134 181C99 161 83 126 100 90C109 68 125 50 147 39Z" fill="url(#aurora-moon)"/>
+  <path id="aurora-pulse" d="M103 130C111 128 117 115 126 116C137 117 141 148 151 148C164 148 168 104 181 104C193 104 197 132 208 132C215 132 219 126 222 126" fill="none" stroke="url(#aurora-wave)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

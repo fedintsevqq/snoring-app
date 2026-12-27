@@ -16,13 +16,30 @@ class QaSigningError extends Error {}
 export function signerDigests(output) {
   const digests = [];
   for (const line of output.split(/\r?\n/)) {
-    // Android apksigner emits numbered signers or SDK-range signers (v3.1).
-    const match =
-      /^\s*Signer (?:#\d+|\(.*\)) certificate SHA-256 digest:\s*(.*?)\s*$/.exec(
-        line,
-      );
+    // SDK 37 moved from generic "Signer #N" to scheme-prefixed labels
+    // ("V3.0 Signer:", "V2 Signer:", etc.). See AOSP ApkSignerTool:
+    // https://android.googlesource.com/platform/tools/apksig/+/refs/tags/studio-2026.3.2-alpha01%5E1..refs/tags/studio-2026.3.2-alpha01/
+    const match = /^\s*(.*?)\s+certificate SHA-256 digest:\s*(.*?)\s*$/.exec(
+      line,
+    );
     if (!match) continue;
-    const digest = match[1].replace(/:/g, "").toLowerCase();
+    const label = match[1];
+    // A source stamp proves distribution provenance, not app signing identity.
+    if (/^Source Stamp Signer:?$/.test(label)) continue;
+    const legacy =
+      /^Signer (?:#\d+|\(minSdkVersion=\d+(?: \(dev release=true\))?, maxSdkVersion=\d+\))$/.test(
+        label,
+      );
+    const v12 = /^V[12] Signer(?: #\d+)?:$/.test(label);
+    const v3 =
+      /^V3\.(?:[01] Signer|2 Hybrid (?:Classical|PQC) Signer):(?: \(minSdkVersion=\d+(?: \(dev release=true\))?, maxSdkVersion=\d+\))?$/.test(
+        label,
+      );
+    if (!legacy && !v12 && !v3)
+      throw new QaSigningError("Unknown APK signer certificate label.");
+    // Never silently discard an unknown certificate line when another known
+    // signer matches: that could hide an additional mismatched signer.
+    const digest = match[2].replace(/:/g, "").toLowerCase();
     if (!/^[a-f0-9]{64}$/.test(digest))
       throw new QaSigningError("Malformed APK signer certificate digest.");
     digests.push(digest);

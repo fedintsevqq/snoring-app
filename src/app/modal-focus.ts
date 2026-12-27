@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { bindNativeModalViewport } from "./native-modal-viewport";
 
 const focusableSelector =
   'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]';
@@ -108,6 +109,7 @@ export function useModalFocus<T extends HTMLElement>(active = true) {
     stack.push(dialog);
     if (!dialog.hasAttribute("tabindex")) dialog.tabIndex = -1;
     isolateBackground(topDialog());
+    const releaseViewport = bindNativeModalViewport(dialog);
     const items = controls(dialog);
     const initial = Array.from(
       dialog.querySelectorAll<HTMLElement>("[data-initial-focus]"),
@@ -183,6 +185,7 @@ export function useModalFocus<T extends HTMLElement>(active = true) {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusIn);
       observer.disconnect();
+      releaseViewport();
       const owner = focusedModal();
       const wasTop = isolatedDialog === dialog;
       const index = stack.lastIndexOf(dialog);

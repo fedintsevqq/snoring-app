@@ -1,19 +1,13 @@
 "use client";
-import {
-  House,
-  AudioLines,
-  History,
-  ChartNoAxesCombined,
-  Settings2,
-} from "lucide-react";
+import { AuroraIcon } from "./AuroraIcon";
 export type MobilePage =
   "overview" | "record" | "nights" | "trends" | "journal" | "settings";
 const tabs = [
-  { id: "overview", label: "Сегодня", icon: House },
-  { id: "record", label: "Запись", icon: AudioLines },
-  { id: "nights", label: "История", icon: History },
-  { id: "trends", label: "Динамика", icon: ChartNoAxesCombined },
-  { id: "settings", label: "Настройки", icon: Settings2 },
+  { id: "overview", label: "Сегодня" },
+  { id: "record", label: "Запись" },
+  { id: "nights", label: "История" },
+  { id: "trends", label: "Динамика" },
+  { id: "settings", label: "Настройки" },
 ] as const;
 export function MobileTabBar({
   page,
@@ -28,7 +22,7 @@ export function MobileTabBar({
       className="mobile-glass-tabs"
       aria-label="Основная мобильная навигация"
     >
-      {tabs.map(({ id, label, icon: Icon }) => (
+      {tabs.map(({ id, label }) => (
         <button
           type="button"
           className={`mobile-glass-tab ${active === id ? "is-active" : ""}`}
@@ -36,11 +30,7 @@ export function MobileTabBar({
           aria-current={active === id ? "page" : undefined}
           onClick={() => onNavigate(id)}
         >
-          <Icon
-            aria-hidden="true"
-            size={22}
-            strokeWidth={active === id ? 2.3 : 1.75}
-          />
+          <AuroraIcon glyph={id} />
           <span>{label}</span>
         </button>
       ))}

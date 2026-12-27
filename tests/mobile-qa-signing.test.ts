@@ -166,9 +166,9 @@ test("stable stage signs and verifies every APK with the exact key, irrespective
         assert.equal(args[0], "verify");
         if (args.at(-1)?.startsWith(options.destination)) {
           checked++;
-          return cert(expected);
+          return `V3.0 Signer: (minSdkVersion=28, maxSdkVersion=2147483647) certificate SHA-256 digest: ${expected}`;
         }
-        return cert(other);
+        return `V3.0 Signer: certificate SHA-256 digest: ${other}`;
       },
     });
     assert.equal(mode, "stable-qa");
@@ -250,6 +250,63 @@ test("non-debug artifacts fail closed before using a QA key", () => {
           },
         }),
       /non-debug/,
+    );
+  });
+});
+
+test("Android SDK 37 prefixed signer labels verify every actual scheme certificate", () => {
+  const output = [
+    `V3.0 Signer: (minSdkVersion=28, maxSdkVersion=2147483647) certificate SHA-256 digest: ${expected}`,
+    `V3.1 Signer: (minSdkVersion=33 (dev release=true), maxSdkVersion=2147483647) certificate SHA-256 digest: ${other}`,
+    `V2 Signer: certificate SHA-256 digest: ${expected}`,
+    `V1 Signer #2: certificate SHA-256 digest: ${other}`,
+    `V3.2 Hybrid Classical Signer: (minSdkVersion=37, maxSdkVersion=2147483647) certificate SHA-256 digest: ${expected}`,
+    `V3.2 Hybrid PQC Signer: (minSdkVersion=37, maxSdkVersion=2147483647) certificate SHA-256 digest: ${other}`,
+    `Source Stamp Signer: certificate SHA-256 digest: ${other}`,
+  ].join("\n");
+  assert.deepEqual(signerDigests(output), [
+    expected,
+    other,
+    expected,
+    other,
+    expected,
+    other,
+  ]);
+  assert.throws(
+    () =>
+      signerDigests(
+        cert(expected) +
+          `Unexpected Signer: certificate SHA-256 digest: ${other}`,
+      ),
+    /Unknown/,
+  );
+  assert.throws(
+    () =>
+      signerDigests(
+        `Source Stamp Signer: certificate SHA-256 digest: ${expected}`,
+      ),
+    /missing/,
+  );
+});
+
+test("stable SDK37 verification detects mismatch across rotated or hybrid signers", () => {
+  signingFixture((options) => {
+    assert.throws(
+      () =>
+        stageQaApks({
+          ...options,
+          fingerprint: expected,
+          run(args) {
+            if (args[0] === "sign") {
+              writeFileSync(args[args.indexOf("--out") + 1], "signed");
+              return "";
+            }
+            return args.at(-1)?.startsWith(options.destination)
+              ? `V3.0 Signer: (minSdkVersion=28, maxSdkVersion=36) certificate SHA-256 digest: ${expected}\nV3.1 Signer: (minSdkVersion=37, maxSdkVersion=2147483647) certificate SHA-256 digest: ${other}`
+              : `V3.0 Signer: (minSdkVersion=28, maxSdkVersion=2147483647) certificate SHA-256 digest: ${other}`;
+          },
+        }),
+      /does not match/,
     );
   });
 });

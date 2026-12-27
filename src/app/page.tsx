@@ -13,8 +13,6 @@ import {
   Activity,
   ArrowDownToLine,
   ArrowLeft,
-  AudioLines,
-  BarChart3,
   BellRing,
   BookOpen,
   Check,
@@ -28,7 +26,6 @@ import {
   FileAudio2,
   FileText,
   Info,
-  LayoutDashboard,
   LockKeyhole,
   Menu,
   Mic,
@@ -37,7 +34,6 @@ import {
   Pause,
   Play,
   Plus,
-  Settings2,
   ShieldCheck,
   Search,
   Sparkles,
@@ -55,6 +51,7 @@ import { nightClockLabel, nightTimelineTime } from "@/lib/audio-timeline";
 import { recordingDurationMetric } from "@/lib/recording-duration-display";
 import { MobileTabBar } from "@/components/MobileTabBar";
 import { JournalFactorIcon } from "@/components/JournalFactorIcon";
+import { AuroraBrandMark, AuroraIcon } from "@/components/AuroraIcon";
 import { MobileNightRecorder } from "@/components/MobileNightRecorder";
 import { MobileNightAnalysisPanel } from "@/components/MobileNightAnalysisPanel";
 import {
@@ -285,15 +282,14 @@ const blankJournal = (recordingId: string): NightJournal => ({
 const navItems: {
   id: Page;
   label: string;
-  icon: typeof LayoutDashboard;
   group: string;
 }[] = [
-  { id: "overview", label: "Обзор", icon: LayoutDashboard, group: "СОН" },
-  { id: "record", label: "Записать ночь", icon: AudioLines, group: "СОН" },
-  { id: "nights", label: "История ночей", icon: Moon, group: "АНАЛИЗ" },
-  { id: "trends", label: "Динамика", icon: BarChart3, group: "АНАЛИЗ" },
-  { id: "journal", label: "Дневник", icon: BookOpen, group: "АНАЛИЗ" },
-  { id: "settings", label: "Настройки", icon: Settings2, group: "ПРИЛОЖЕНИЕ" },
+  { id: "overview", label: "Обзор", group: "СОН" },
+  { id: "record", label: "Записать ночь", group: "СОН" },
+  { id: "nights", label: "История ночей", group: "АНАЛИЗ" },
+  { id: "trends", label: "Динамика", group: "АНАЛИЗ" },
+  { id: "journal", label: "Дневник", group: "АНАЛИЗ" },
+  { id: "settings", label: "Настройки", group: "ПРИЛОЖЕНИЕ" },
 ];
 
 function profileHasInvalidValues(profile: UserProfile) {
@@ -2151,7 +2147,7 @@ export default function Home() {
         }}
       >
         <span className="brand-mark">
-          <Moon size={19} fill="currentColor" />
+          <AuroraBrandMark />
         </span>
         <span className="brand-text">
           храпа<span>нет</span>
@@ -2172,7 +2168,6 @@ export default function Home() {
       >
         {navItems.map((item, index) => {
           const previous = navItems[index - 1];
-          const Icon = item.icon;
           return (
             <div key={item.id}>
               {(!previous || previous.group !== item.group) && (
@@ -2186,7 +2181,7 @@ export default function Home() {
                   closeMobileMenu();
                 }}
               >
-                <Icon size={17} strokeWidth={1.8} />
+                <AuroraIcon glyph={item.id} />
                 <span>{item.label}</span>
                 {item.id === "nights" && (
                   <span className="nav-count">{recordings.length}</span>

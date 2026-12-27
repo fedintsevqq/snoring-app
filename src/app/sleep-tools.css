@@ -1714,3 +1714,37 @@
 .profile-onboarding .modal-top h2 {
   text-transform: none;
 }
+
+/* iOS keyboard panning changes the visual viewport, not layout 90vh.
+   These rules are enabled only by the native iOS modal geometry binding. */
+.native-mobile .modal-backdrop[data-native-viewport="true"] {
+  inset: auto;
+  top: var(--native-modal-top, 0px);
+  left: var(--native-modal-left, 0px);
+  width: var(--native-modal-width, 100vw);
+  height: var(--native-modal-height, 100dvh);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  padding-block: max(10px, env(safe-area-inset-top, 0px))
+    max(10px, env(safe-area-inset-bottom, 0px));
+}
+.native-mobile
+  .modal-backdrop[data-native-viewport="true"][data-native-keyboard="true"] {
+  /* WKWebView can report zero CSS safe-area inset while its keyboard pan
+     moves content under the system clock. Keep a bounded top exclusion. */
+  padding-top: max(
+    10px,
+    env(safe-area-inset-top, 0px),
+    min(64px, calc(var(--native-modal-height) / 4))
+  );
+  padding-bottom: 10px;
+}
+.native-mobile .modal-backdrop[data-native-viewport="true"] > .journal-modal,
+.native-mobile
+  .modal-backdrop[data-native-viewport="true"]
+  > .night-detail-modal {
+  min-height: 0;
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}

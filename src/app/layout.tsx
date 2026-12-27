@@ -5,6 +5,7 @@ import "./snore-detection.css";
 import "./sleep-tools.css";
 import "./security-tools.css";
 import "./feedback-tools.css";
+import "./aurora-icons.css";
 
 export const viewport: Viewport = { themeColor: "#080b14" };
 

@@ -11,6 +11,11 @@ import { responsiveProfiles } from "./profiles.mjs";
 import { createHttpsLoopback } from "./https-loopback.mjs";
 import { PREVIEW_ERROR_PATTERN } from "./preview-status.mjs";
 import { applyDocumentTextStress } from "./text-stress.mjs";
+import { runSilentAudioProbe } from "./audio-backend-probe.mjs";
+import {
+  audioCapabilityDecision,
+  profileCoverageStatus,
+} from "./audio-capability.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const studioTracks = JSON.parse(
@@ -97,6 +102,9 @@ async function installPrivacyGuard(context, profile, origin, report) {
         cspViolations: [],
         audio: {
           armed: false,
+          apiAvailable:
+            typeof window.AudioContext === "function" ||
+            typeof window.webkitAudioContext === "function",
           error: null,
           decoded: [],
           contexts: [],
@@ -627,7 +635,15 @@ async function syntheticInventory(page) {
   });
 }
 
-async function runProfile(browser, engine, profile, url, folder, screenshots) {
+async function runProfile(
+  browser,
+  engine,
+  profile,
+  url,
+  folder,
+  screenshots,
+  audioCapability,
+) {
   const report = {
     profile: profile.id,
     engine,
@@ -640,6 +656,8 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
     checks: [],
     failures: [],
     unsupported: [],
+    blocked: [],
+    audioCapability,
     pageErrors: [],
     consoleErrors: [],
     blockedRequests: [],
@@ -1046,12 +1064,13 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         await capture("studio-chooser-open");
       await done();
       check((await selected()) === id, "Styled selected sound " + id);
-      check(
-        (await page.evaluate(
-          () => window.__responsiveGuard.audio.starts.length,
-        )) === before,
-        "Selecting sound never autoplays " + id,
-      );
+      if (await page.evaluate(() => window.__responsiveGuard.audio.armed))
+        check(
+          (await page.evaluate(
+            () => window.__responsiveGuard.audio.starts.length,
+          )) === before,
+          "Selecting sound never autoplays " + id,
+        );
     };
     return { opener, group, selected, open, done, choose };
   }
@@ -1059,17 +1078,32 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
     const audioState = () =>
       page.evaluate(() => window.__responsiveGuard.audio);
     const aud = await audioState();
-    check(aud.armed, "Browser real-audio mute guard installed", {
-      error: aud.error,
-    });
-    if (!aud.armed)
-      throw new Error(
-        "BLOCKED: no safe real audio observation; no preview activated",
-      );
+    const decision = audioCapabilityDecision(audioCapability, aud);
+    if (aud.armed) check(true, "Browser real-audio mute guard installed");
+    if (!decision.playbackAllowed) {
+      const detail = {
+        scope: "real alarm playback and decoder/source oracles",
+        reason: decision.reason,
+        probe: audioCapability,
+        targetApiAvailable: aud.apiAvailable ?? null,
+        guardError: aud.error ?? null,
+      };
+      if (decision.harnessFailure)
+        check(false, "Independent audio capability harness failed", detail);
+      else report.blocked.push(detail);
+    }
     const picker = soundPicker(dialog);
     const volume = dialog.locator(".alarm-volume input[type=range]");
     const originalSound = await picker.selected();
     const oldVolume = await volume.inputValue();
+    const saveSound = studioTracks.at(-1).id;
+    if (!decision.selectionAllowed)
+      return {
+        originalSound,
+        oldVolume,
+        saveSound: originalSound,
+        selectionAllowed: false,
+      };
     const tracks = studioTracks.map((t) => ({ id: t.id, label: t.label }));
     await picker.open(true);
     const actual = await picker.group
@@ -1114,12 +1148,16 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       "Escape closes list and returns opener focus",
     );
     check(
-      (await picker.selected()) === keyboardId &&
+      (await picker.selected()) === keyboardId,
+      "Keyboard selection remains draft",
+    );
+    if (decision.guardedObservation)
+      check(
         (await page.evaluate(
           () => window.__responsiveGuard.audio.starts.length,
         )) === beforeKeyboard,
-      "Keyboard selection remains draft without autoplay",
-    );
+        "Keyboard selection never autoplays",
+      );
     await reachable(volume, "Preview volume slider", { min: 44 });
     await volume.focus();
     await page.keyboard.press("Home");
@@ -1129,6 +1167,8 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
     );
     if (Number(await volume.inputValue()) !== 0)
       throw new Error("QA refuses preview without volume zero");
+    if (!decision.playbackAllowed)
+      return { originalSound, oldVolume, saveSound, selectionAllowed: true };
     const play = dialog.getByRole("button", {
       name: "Прослушать",
       exact: true,
@@ -1321,7 +1361,7 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       );
       await sample("custom-synthetic-silence", null, true);
     }
-    return { originalSound, oldVolume, saveSound: studioTracks.at(-1).id };
+    return { originalSound, oldVolume, saveSound, selectionAllowed: true };
   }
   // All alarm changes occur inside the fresh synthetic browser context.
   // Desktop alarm remains disabled; mobile planner has no scheduler.
@@ -1539,18 +1579,20 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         name + " cancel discards draft segment",
       );
     const alarmVolume = dialog.locator(".alarm-volume input[type=range]");
-    check(
-      (await alarmSound.selected()) === sounds.originalSound &&
-        (await alarmVolume.inputValue()) === sounds.oldVolume,
-      "Cancel discards studio/custom selection and draft volume",
-    );
-    await alarmSound.choose(sounds.saveSound);
-    await alarmVolume.focus();
-    await page.keyboard.press("Home");
-    check(
-      Number(await alarmVolume.inputValue()) === 0,
-      "Saved synthetic alarm volume remains zero",
-    );
+    if (sounds.selectionAllowed) {
+      check(
+        (await alarmSound.selected()) === sounds.originalSound &&
+          (await alarmVolume.inputValue()) === sounds.oldVolume,
+        "Cancel discards studio/custom selection and draft volume",
+      );
+      await alarmSound.choose(sounds.saveSound);
+      await alarmVolume.focus();
+      await page.keyboard.press("Home");
+      check(
+        Number(await alarmVolume.inputValue()) === 0,
+        "Saved synthetic alarm volume remains zero",
+      );
+    }
     await bed.fill("23:20");
     await wake.fill("07:10");
     const save = dialog.getByRole("button", {
@@ -1574,11 +1616,13 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       ["23:20", "07:10"],
       "Saved synthetic schedule persists across reload",
     );
-    check(
-      (await alarmSound.selected()) === sounds.saveSound &&
-        Number(await alarmVolume.inputValue()) === 0,
-      "Selected studio track and zero volume persisted across reload",
-    );
+    if (sounds.selectionAllowed) {
+      check(
+        (await alarmSound.selected()) === sounds.saveSound &&
+          Number(await alarmVolume.inputValue()) === 0,
+        "Selected studio track and zero volume persisted across reload",
+      );
+    }
     await stressAndOverflow("saved sleep planner");
     await close();
   }
@@ -3335,11 +3379,7 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         report.consoleErrors,
       );
     });
-    report.status = report.failures.length
-      ? "FAIL"
-      : report.unsupported.length
-        ? "PARTIAL"
-        : "PASS";
+    report.status = profileCoverageStatus(report);
     return report;
   } finally {
     await context.close();
@@ -3395,7 +3435,7 @@ async function main() {
       }
       let browser;
       try {
-        browser = await type.launch({
+        const launchOptions = {
           headless: true,
           ...(engine === "chrome"
             ? {
@@ -3403,7 +3443,17 @@ async function main() {
                 args: ["--disable-background-networking", "--mute-audio"],
               }
             : {}),
-        });
+        };
+        // Windows Firefox/WebKit showed engine-specific backend/API failures.
+        // Test a genuinely silent source on a separate loopback page first.
+        const audioCapability =
+          platform() === "win32" && ["firefox", "webkit"].includes(engine)
+            ? await runSilentAudioProbe(type, launchOptions)
+            : { status: "NOT_PROBED" };
+        console.log(
+          engine + " audio capability " + JSON.stringify(audioCapability),
+        );
+        browser = await type.launch(launchOptions);
         for (const profile of profiles) {
           const folder = join(output, engine, profile.id);
           await mkdir(folder, { recursive: true });
@@ -3416,6 +3466,7 @@ async function main() {
               url,
               folder,
               config.screenshots,
+              audioCapability,
             );
           } catch (e) {
             report = {

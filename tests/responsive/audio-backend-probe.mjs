@@ -18,6 +18,7 @@ export function isHostedLinux(env = process.env, platform = process.platform) {
 
 export function classifyProbe(r) {
   if (r.activation !== true) return "GESTURE_UNAVAILABLE";
+  if (r.apiAvailable === false) return "API_UNAVAILABLE";
   if (!r.stateBefore || !["resolved", "rejected", "timeout"].includes(r.resume))
     return "PROBE_FAILED";
   if (
@@ -72,6 +73,8 @@ export async function runSilentAudioProbe(browserType, launchOptions = {}) {
           const wait = (ms, value) =>
             new Promise((resolve) => setTimeout(() => resolve(value), ms));
           try {
+            result.apiAvailable = typeof AudioContext === "function";
+            if (!result.apiAvailable) return;
             context = new AudioContext();
             result.stateBefore = context.state;
             result.sampleRate = context.sampleRate;

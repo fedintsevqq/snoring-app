@@ -2417,3 +2417,24 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The legacy phone rule lays each metric out as icon | label | value.
+   With the newer two-column card grid, long values can leave only one letter
+   of space for the label. Keep the narrow cards in one internal column and
+   let the final unpaired metric use the full row. Desktop cards are unchanged. */
+@media (max-width: 480px) {
+  .trend-stats .trend-stat {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    align-items: start;
+  }
+  .trend-stats .trend-stat > :is(.trend-stat-icon, span, b, small) {
+    grid-column: 1;
+    grid-row: auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .trend-stats .trend-stat:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}

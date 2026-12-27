@@ -2919,6 +2919,63 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
 
     await step("trends", async () => {
       await navigate("trends", "Динамика");
+      const trendStatsGeometry = await page
+        .locator(".trend-stats .trend-stat")
+        .evaluateAll((cards) =>
+          cards.map((card) => {
+            const box = card.getBoundingClientRect();
+            const fields = [
+              ...card.querySelectorAll(
+                ":scope > span, :scope > b, :scope > small",
+              ),
+            ].map((field) => {
+              const rect = field.getBoundingClientRect();
+              const rows = new Map();
+              const node = field.firstChild;
+              let overflow = false;
+              if (node?.nodeType === Node.TEXT_NODE) {
+                for (let i = 0; i < node.textContent.length; i++) {
+                  if (/\s/.test(node.textContent[i])) continue;
+                  const range = document.createRange();
+                  range.setStart(node, i);
+                  range.setEnd(node, i + 1);
+                  const char = range.getBoundingClientRect();
+                  const row = Math.round(char.top * 2) / 2;
+                  rows.set(row, (rows.get(row) ?? 0) + 1);
+                  if (char.left < rect.left - 1 || char.right > rect.right + 1)
+                    overflow = true;
+                }
+              }
+              return {
+                text: field.textContent,
+                lines: rows.size,
+                loneLines: [...rows.values()].filter((count) => count === 1)
+                  .length,
+                overflow:
+                  overflow ||
+                  rect.left < box.left - 1 ||
+                  rect.right > box.right + 1 ||
+                  rect.bottom > box.bottom + 1,
+                prose: field.tagName !== "B",
+              };
+            });
+            return { width: box.width, height: box.height, fields };
+          }),
+        );
+      check(
+        trendStatsGeometry.length === 3 &&
+          trendStatsGeometry.every(
+            (card) =>
+              card.fields.length === 3 &&
+              card.fields.every(
+                (field) =>
+                  !field.overflow &&
+                  (!field.prose || (field.loneLines <= 1 && field.lines <= 6)),
+              ),
+          ),
+        "Dynamics metrics readable, no single-letter columns or clipped values",
+        trendStatsGeometry,
+      );
       await visible(
         page.getByText(/Акустические наблюдения, не диагноз/),
         "Trends disclaimer",

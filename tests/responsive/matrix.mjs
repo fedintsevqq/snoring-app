@@ -10,6 +10,7 @@ import { createStaticServer } from "../../scripts/serve.mjs";
 import { responsiveProfiles } from "./profiles.mjs";
 import { createHttpsLoopback } from "./https-loopback.mjs";
 import { PREVIEW_ERROR_PATTERN } from "./preview-status.mjs";
+import { applyDocumentTextStress } from "./text-stress.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const studioTracks = JSON.parse(
@@ -403,46 +404,13 @@ async function installPrivacyGuard(context, profile, origin, report) {
 
 async function applyTextStress(page, scale) {
   if (!scale) return null;
-  return page.evaluate((scale) => {
-    // Text-only diagnostic stress, not a claim of OS Dynamic Type or browser
-    // chrome zoom. Restore previous inline values before each layout pass.
-    const previous = window.__responsiveFontStress ?? new Map();
-    for (const [element, style] of previous) {
-      if (style.value)
-        element.style.setProperty("font-size", style.value, style.priority);
-      else element.style.removeProperty("font-size");
-    }
-    previous.clear();
-    const nodes = [...document.querySelectorAll("body *")].filter(
-      (element) =>
-        element instanceof HTMLElement &&
-        !["SCRIPT", "STYLE", "NOSCRIPT"].includes(element.tagName) &&
-        (["INPUT", "SELECT", "BUTTON", "TEXTAREA"].includes(element.tagName) ||
-          [...element.childNodes].some(
-            (n) => n.nodeType === 3 && n.textContent.trim(),
-          )),
+  const result = await page.evaluate(applyDocumentTextStress, scale);
+  if (!result.total || result.matched !== result.total)
+    throw new Error(
+      "Text stress did not apply exactly once: " + JSON.stringify(result),
     );
-    const measured = nodes.map((element) => ({
-      element,
-      size: parseFloat(getComputedStyle(element).fontSize),
-    }));
-    for (const { element, size } of measured) {
-      if (!Number.isFinite(size) || size <= 0) continue;
-      previous.set(element, {
-        value: element.style.getPropertyValue("font-size"),
-        priority: element.style.getPropertyPriority("font-size"),
-      });
-      element.style.setProperty("font-size", size * scale + "px", "important");
-    }
-    window.__responsiveFontStress = previous;
-    return measured.filter(
-      ({ element, size }) =>
-        size > 0 &&
-        parseFloat(getComputedStyle(element).fontSize) >= size * scale - 0.1,
-    ).length;
-  }, scale);
+  return result;
 }
-
 // All audio bytes below are generated silence. No microphones, local profile
 // files, names, clinical data or user-supplied audio enter the browser.
 async function seedSynthetic(page) {
@@ -758,7 +726,11 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
   const stressAndOverflow = async (name) => {
     const count = await applyTextStress(page, profile.fontScale);
     if (profile.fontScale)
-      check(count > 0, name + " enlarged text actually applied", count);
+      check(
+        !!count && count.total > 0 && count.matched === count.total,
+        name + " enlarged text actually applied exactly once",
+        count,
+      );
     const sizes = await page.evaluate(() => {
       const nodes = [
         document.documentElement,

@@ -1,0 +1,10 @@
+{
+  "identifier": "android-health-connect",
+  "description": "Explicit selected-night read of Android Health Connect, independent of recording permissions",
+  "platforms": ["android"],
+  "windows": ["main"],
+  "permissions": [
+    "night-recorder:allow-health-connect-status",
+    "night-recorder:allow-read-health-connect"
+  ]
+}

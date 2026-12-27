@@ -13,7 +13,17 @@ internal const val MAX_CHUNKS = 12 * 60
 internal const val HEADER_BYTES = 44
 
 /** No Android or WebView dependency: file format and recovery can be JVM-tested. */
-internal class NightStorage(private val root: File) {
+internal object NightStorageBudget {
+    private const val reserve = 128L * 1024 * 1024
+    private const val chunk = SEGMENT_BYTES * 1L + HEADER_BYTES
+    // Conservative import allowance includes IDB overhead. Existing native bytes
+    // occupy physical storage already; reserve only their second copy.
+    fun requiredForNext(index: Int): Long = reserve + chunk + ((chunk * (index + 1) * 11 + 9) / 10)
+    fun requiredAfterWrite(index: Int, payload: Int): Long = reserve + (((chunk * index + payload + HEADER_BYTES) * 11 + 9) / 10)
+}
+internal class NightStorage(private val root: File, private val capacity: (File) -> Long? = { runCatching { it.usableSpace }.getOrNull() }) {
+    private fun admits(dir: File, required: Long): Boolean = (runCatching { capacity(dir) }.getOrNull() ?: -1L) >= required
+
     // The plugin calls recover before exposing a terminal session. Retain its
     // validated prefix so count/read/duration cannot expose corrupt suffixes.
     private var recoveredPrefix: Pair<String, Int>? = null
@@ -41,7 +51,7 @@ internal class NightStorage(private val root: File) {
     fun newSession(): String {
         check(safeDirectory()) { "invalid_directory" }
         check(root.mkdirs() || root.isDirectory)
-        check(root.usableSpace > 20L * 1024 * 1024) { "insufficient_storage" }
+        check(admits(root, NightStorageBudget.requiredForNext(0))) { "insufficient_storage" }
         val id = UUID.randomUUID().toString()
         check(sessionDir(id).mkdir())
         return id
@@ -54,7 +64,7 @@ internal class NightStorage(private val root: File) {
         return File(sessionDir(id), "$index.$ext")
     }
     fun createChunk(id: String, index: Int): RandomAccessFile {
-        check(sessionDir(id).usableSpace > 20L * 1024 * 1024) { "insufficient_storage" }
+        check(admits(sessionDir(id), NightStorageBudget.requiredForNext(index))) { "insufficient_storage" }
         val part = chunkFile(id, index, "part")
         // Atomic exclusive creation rejects existing or dangling links,
         // instead of opening a path that might refer outside this session.
@@ -63,7 +73,7 @@ internal class NightStorage(private val root: File) {
             write(header(0))
         }
     }
-    fun commit(id: String, index: Int, file: RandomAccessFile) {
+    fun commit(id: String, index: Int, file: RandomAccessFile): Boolean {
         val part = chunkFile(id, index, "part")
         val bytes = try {
             check(regularChild(part)) { "invalid_chunk" }
@@ -74,12 +84,16 @@ internal class NightStorage(private val root: File) {
             file.fd.sync()
             n
         } finally { file.close() }
+        // The PCM is already on disk. A low-capacity check must not prevent
+        // in-place header finalization/rename or make its valid bytes inaccessible.
+        val safe = admits(sessionDir(id), NightStorageBudget.requiredAfterWrite(index, bytes))
         if (bytes == 0) {
             check(part.delete() || !part.exists())
         } else {
             val target = chunkFile(id, index, "wav")
             check(directChild(target, sessionDir(id)) && !target.exists() && part.renameTo(target)) { "commit_failed" }
         }
+        return safe
     }
     private fun committedCount(id: String): Int {
         var i = 0

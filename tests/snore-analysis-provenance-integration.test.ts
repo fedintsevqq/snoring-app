@@ -91,7 +91,7 @@ for (const fixture of [
       (fixture.version ?? "legacy missing version"),
     async () => {
       const [
-        { render, screen, waitFor },
+        { render, screen, waitFor, within },
         { default: userEvent },
         { default: Home },
         store,
@@ -139,14 +139,32 @@ for (const fixture of [
         await user.click(
           screen.getByRole("button", { name: "Открыть запись" }),
         );
-        await screen.findByRole("dialog");
-        const heading = document.querySelector(
+        const dialog = await screen.findByRole("dialog");
+        const results = within(dialog).getByRole("region", {
+          name: "Предполагаемые звуки храпа",
+        });
+        const heading = results.querySelector(
           ".snore-results-heading .modal-kicker",
         );
         assert.ok(heading?.textContent?.includes(fixture.modelLabel));
-        assert.ok(screen.getByText(fixture.rhythmText));
-        assert.equal(!!screen.queryByText(/YAMNet by Google/), fixture.credit);
-        assert.ok(screen.getByText(/не диагностика апноэ/));
+        // The clinical summary and hidden printable report can intentionally
+        // repeat the same provenance. Verify the actual model-results panel.
+        const modelResults = within(results);
+        assert.ok(modelResults.getByText(fixture.rhythmText));
+        assert.equal(
+          !!modelResults.queryByText(/YAMNet by Google/),
+          fixture.credit,
+        );
+        assert.ok(modelResults.getByText(/не диагностика апноэ/));
+        const clinical = within(dialog).getByRole("region", {
+          name: "Скрининг нарушений дыхания во сне",
+        });
+        await user.click(
+          within(clinical).getByRole("button", {
+            name: "Наблюдения для врача-сомнолога",
+          }),
+        );
+        assert.ok(within(clinical).getByText(fixture.rhythmText));
       } finally {
         view.unmount();
       }

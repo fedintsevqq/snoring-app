@@ -36,6 +36,8 @@ export function describeMobileNightError(
         : "";
   if (/microphone[ _]permission[ _](denied|revoked)/i.test(value))
     return "Нет доступа к микрофону. Разрешите его в системных настройках приложения и повторите запись.";
+  if (/insufficient[ _]storage/i.test(value))
+    return "Недостаточно свободного места для записи и её сохранения. Уже записанные фрагменты остаются на устройстве; освободите место перед восстановлением или новой записью.";
   if (/notification[ _]permission[ _]denied/i.test(value))
     return "Разрешите уведомления приложения: они нужны для безопасной остановки фоновой записи.";
   if (/already in progress|night_recorder_busy/i.test(value))

@@ -20,4 +20,18 @@ impl<R: Runtime> NightRecorder<R> {
     pub fn read_chunk(&self, _payload: ReadChunkRequest) -> crate::Result<Chunk> { Err(crate::Error::Unsupported) }
     pub fn discard(&self, _payload: DiscardRequest) -> crate::Result<Empty> { Err(crate::Error::Unsupported) }
     pub fn print_report(&self, _payload: PrintReportRequest) -> crate::Result<Empty> { Err(crate::Error::Unsupported) }
+
+    pub async fn health_status(&self) -> crate::Result<HealthAvailability> {
+        Ok(HealthAvailability { state: "unavailable".into() })
+    }
+    pub async fn read_health(&self, _payload: HealthNightRequest) -> crate::Result<HealthNightResult> {
+        Ok(HealthNightResult::unavailable())
+    }
+
+    pub async fn health_connect_status(&self) -> crate::Result<HealthAvailability> {
+        Ok(HealthAvailability { state: "unavailable".into() })
+    }
+    pub async fn read_health_connect(&self, _payload: HealthNightRequest) -> crate::Result<HealthNightResult> {
+        Ok(HealthNightResult::unavailable())
+    }
 }

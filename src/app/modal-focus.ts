@@ -1,22 +1,34 @@
 import { useEffect, useRef } from "react";
-import { bindNativeModalViewport } from "./native-modal-viewport";
+import {
+  bindNativeModalViewport,
+  nativeIosModalRoot,
+  nativeModalBackgroundAttribute,
+} from "./native-modal-viewport";
 
 const focusableSelector =
   'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]';
 const stack: HTMLElement[] = [];
-const isolated = new Map<HTMLElement, string | null>();
+const isolated = new Map<
+  HTMLElement,
+  { inert: string | null; background?: string | null }
+>();
 let isolatedDialog: HTMLElement | undefined;
 
 // Only inert siblings of the active dialog's ancestor chain: never inert an
 // ancestor containing the dialog, even when dialogs are nested in the DOM.
 function isolateBackground(dialog: HTMLElement | undefined) {
   for (const [element, previous] of isolated) {
-    if (previous === null) element.removeAttribute("inert");
-    else element.setAttribute("inert", previous);
+    if (previous.inert === null) element.removeAttribute("inert");
+    else element.setAttribute("inert", previous.inert);
+    if (previous.background === null)
+      element.removeAttribute(nativeModalBackgroundAttribute);
+    else if (previous.background !== undefined)
+      element.setAttribute(nativeModalBackgroundAttribute, previous.background);
   }
   isolated.clear();
   isolatedDialog = dialog;
   if (!dialog) return;
+  const nativeRoot = nativeIosModalRoot(dialog);
   for (
     let node: HTMLElement | null = dialog;
     node?.parentElement;
@@ -24,7 +36,16 @@ function isolateBackground(dialog: HTMLElement | undefined) {
   ) {
     for (const sibling of Array.from(node.parentElement.children)) {
       if (sibling === node || !(sibling instanceof HTMLElement)) continue;
-      isolated.set(sibling, sibling.getAttribute("inert"));
+      const previous: { inert: string | null; background?: string | null } = {
+        inert: sibling.getAttribute("inert"),
+      };
+      if (nativeRoot?.contains(sibling)) {
+        previous.background = sibling.getAttribute(
+          nativeModalBackgroundAttribute,
+        );
+        sibling.setAttribute(nativeModalBackgroundAttribute, "true");
+      }
+      isolated.set(sibling, previous);
       sibling.setAttribute("inert", "");
     }
     if (node.parentElement === document.body) break;

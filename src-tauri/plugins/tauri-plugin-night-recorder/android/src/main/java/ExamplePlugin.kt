@@ -14,8 +14,11 @@ import android.webkit.WebViewClient
 import android.print.PrintAttributes
 import android.print.PrintJob
 import android.print.PrintManager
+import androidx.activity.result.ActivityResult
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
@@ -52,6 +55,34 @@ class DiscardArgs {
 class ExamplePlugin(private val activity: Activity) : Plugin(activity) {
     private val context = activity.applicationContext
     private val storage = NightStorage(File(context.noBackupFilesDir, "night-recorder"))
+
+    private val healthConnectReader = lazy { HealthConnectReader(activity) }
+
+    @Command
+    fun healthConnectStatus(invoke: Invoke) {
+        activity.runOnUiThread { invoke.resolve(healthConnectReader.value.status()) }
+    }
+
+    @Command
+    fun readHealthConnect(invoke: Invoke) {
+        activity.runOnUiThread {
+            healthConnectReader.value.start(invoke) { intent ->
+                startActivityForResult(invoke, intent, "healthConnectPermissionResult")
+            }
+        }
+    }
+
+    @ActivityCallback
+    fun healthConnectPermissionResult(invoke: Invoke, result: ActivityResult) {
+        // The reader re-queries granted permissions, never trusts the returned Intent.
+        activity.runOnUiThread { healthConnectReader.value.resume(invoke) }
+    }
+
+    override fun onDestroy(activity: AppCompatActivity) {
+        if (healthConnectReader.isInitialized()) healthConnectReader.value.close()
+        super.onDestroy(activity)
+    }
+
 
     private var reportView: WebView? = null
     private var reportJob: PrintJob? = null
@@ -160,8 +191,8 @@ class ExamplePlugin(private val activity: Activity) : Plugin(activity) {
                     s.started.countDown(); s.finished.countDown()
                 }
             }
-        } catch (_: Exception) {
-            invoke.resolve(result(null, "error", error = "storage_unavailable")); return
+        } catch (e: Exception) {
+            invoke.resolve(result(null, "error", error = if (e.message == "insufficient_storage") "insufficient_storage" else "storage_unavailable")); return
         }
         // Wait off the UI thread; callback resolves after actual microphone activation.
         submit(invoke) {

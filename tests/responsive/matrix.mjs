@@ -1,0 +1,952 @@
+import { createRequire } from "node:module";
+import { once } from "node:events";
+import { createHash, randomUUID } from "node:crypto";
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { homedir, platform } from "node:os";
+import { resolve, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createStaticServer } from "../../scripts/serve.mjs";
+import { responsiveProfiles } from "./profiles.mjs";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const require = createRequire(import.meta.url);
+function loadPlaywright() {
+  if (process.env.PLAYWRIGHT_MODULE)
+    return require(resolve(process.env.PLAYWRIGHT_MODULE));
+  try {
+    return require("playwright");
+  } catch {
+    // Reuse already installed local QA tooling; never npm install/download here.
+    return createRequire(join(homedir(), ".local/share/r7-tools/package.json"))(
+      "playwright",
+    );
+  }
+}
+
+function options(argv) {
+  const result = {
+    engines: ["chrome", "webkit"],
+    ids: [],
+    list: false,
+    screenshots: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--list") result.list = true;
+    else if (arg === "--screenshots") result.screenshots = true;
+    else if (arg === "--engine" && argv[i + 1])
+      result.engines = argv[++i].split(",");
+    else if (arg === "--profile" && argv[i + 1]) result.ids.push(argv[++i]);
+    else
+      throw new Error(
+        "Usage: node tests/responsive/matrix.mjs [--list] [--engine chrome,webkit,firefox] [--profile exact-id] [--screenshots]",
+      );
+  }
+  if (!result.engines.every((e) => ["chrome", "webkit", "firefox"].includes(e)))
+    throw new Error("Unknown engine");
+  if (result.ids.some((id) => !responsiveProfiles.some((p) => p.id === id)))
+    throw new Error("Unknown profile");
+  return result;
+}
+
+const mobileUa = (profile) =>
+  profile.osClass === "iOS class"
+    ? "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+    : "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+
+async function installPrivacyGuard(context, profile, origin, report) {
+  await context.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.origin === origin &&
+      ["GET", "HEAD"].includes(route.request().method())
+    ) {
+      await route.continue();
+      return;
+    }
+    if (url.protocol === "blob:" && url.origin === origin) {
+      await route.continue();
+      return;
+    }
+    // No API writes, external requests or network transfer, even to localhost.
+    report.blockedRequests.push({
+      origin: url.origin,
+      path: url.pathname,
+      method: route.request().method(),
+    });
+    await route.abort("blockedbyclient");
+  });
+  await context.addInitScript(
+    ({ nativeMock }) => {
+      const guard = {
+        micAttempts: 0,
+        forbiddenNativeCalls: [],
+        statusCalls: 0,
+      };
+      Object.defineProperty(window, "__responsiveGuard", { value: guard });
+      const deny = async () => {
+        guard.micAttempts++;
+        throw new DOMException("QA forbids microphone", "NotAllowedError");
+      };
+      const devices = navigator.mediaDevices ?? {};
+      Object.defineProperty(devices, "getUserMedia", {
+        configurable: true,
+        value: deny,
+      });
+      Object.defineProperty(devices, "enumerateDevices", {
+        configurable: true,
+        value: async () => [],
+      });
+      if (!navigator.mediaDevices)
+        Object.defineProperty(navigator, "mediaDevices", {
+          configurable: true,
+          value: devices,
+        });
+      for (const key of [
+        "getUserMedia",
+        "webkitGetUserMedia",
+        "mozGetUserMedia",
+      ])
+        if (key in navigator)
+          Object.defineProperty(navigator, key, {
+            configurable: true,
+            value: deny,
+          });
+      if (nativeMock) {
+        Object.defineProperty(window, "isTauri", {
+          value: true,
+          configurable: true,
+        });
+        Object.defineProperty(window, "__TAURI_INTERNALS__", {
+          value: {
+            invoke: async (command) => {
+              if (command === "plugin:night-recorder|status") {
+                guard.statusCalls++;
+                return {
+                  sessionId: null,
+                  state: "idle",
+                  chunks: 0,
+                  durationMs: 0,
+                };
+              }
+              guard.forbiddenNativeCalls.push(command);
+              throw new Error("QA denied native operation");
+            },
+          },
+          configurable: true,
+        });
+      }
+    },
+    { nativeMock: profile.surface === "native-mock" },
+  );
+}
+
+async function applyTextStress(page, scale) {
+  if (!scale) return null;
+  return page.evaluate((scale) => {
+    // Text-only diagnostic stress, not a claim of OS Dynamic Type or browser
+    // chrome zoom. Restore previous inline values before each layout pass.
+    const previous = window.__responsiveFontStress ?? new Map();
+    for (const [element, style] of previous) {
+      if (style.value)
+        element.style.setProperty("font-size", style.value, style.priority);
+      else element.style.removeProperty("font-size");
+    }
+    previous.clear();
+    const nodes = [...document.querySelectorAll("body *")].filter(
+      (element) =>
+        element instanceof HTMLElement &&
+        !["SCRIPT", "STYLE", "NOSCRIPT"].includes(element.tagName) &&
+        (["INPUT", "SELECT", "BUTTON", "TEXTAREA"].includes(element.tagName) ||
+          [...element.childNodes].some(
+            (n) => n.nodeType === 3 && n.textContent.trim(),
+          )),
+    );
+    const measured = nodes.map((element) => ({
+      element,
+      size: parseFloat(getComputedStyle(element).fontSize),
+    }));
+    for (const { element, size } of measured) {
+      if (!Number.isFinite(size) || size <= 0) continue;
+      previous.set(element, {
+        value: element.style.getPropertyValue("font-size"),
+        priority: element.style.getPropertyPriority("font-size"),
+      });
+      element.style.setProperty("font-size", size * scale + "px", "important");
+    }
+    window.__responsiveFontStress = previous;
+    return measured.filter(
+      ({ element, size }) =>
+        size > 0 &&
+        parseFloat(getComputedStyle(element).fontSize) >= size * scale - 0.1,
+    ).length;
+  }, scale);
+}
+
+// All audio bytes below are generated silence. No microphones, local profile
+// files, names, clinical data or user-supplied audio enter the browser.
+async function seedSynthetic(page) {
+  await page.evaluate(async () => {
+    const db = await new Promise((ok, fail) => {
+      const req = indexedDB.open("hrapnet-local");
+      req.onupgradeneeded = () => {
+        req.transaction.abort();
+        fail(new Error("App DB not initialized"));
+      };
+      req.onerror = () => fail(req.error);
+      req.onsuccess = () => ok(req.result);
+    });
+    try {
+      await new Promise((ok, fail) => {
+        const tx = db.transaction(
+          ["recordings", "parts", "journal"],
+          "readwrite",
+        );
+        tx.oncomplete = () => ok();
+        tx.onerror = () => fail(tx.error);
+        tx.onabort = () => fail(tx.error ?? new Error("Fixture aborted"));
+        const recordings = tx.objectStore("recordings");
+        const guard = recordings.count();
+        guard.onsuccess = () => {
+          if (guard.result !== 0) {
+            tx.abort();
+            return;
+          }
+          const now = Date.now(),
+            id = "responsive-synthetic-recent";
+          const duration = 120,
+            bytes = new ArrayBuffer(44 + duration * 32000),
+            view = new DataView(bytes);
+          const ascii = (offset, s) =>
+            new Uint8Array(bytes).set(new TextEncoder().encode(s), offset);
+          ascii(0, "RIFF");
+          view.setUint32(4, bytes.byteLength - 8, true);
+          ascii(8, "WAVE");
+          ascii(12, "fmt ");
+          view.setUint32(16, 16, true);
+          view.setUint16(20, 1, true);
+          view.setUint16(22, 1, true);
+          view.setUint32(24, 16000, true);
+          view.setUint32(28, 32000, true);
+          view.setUint16(32, 2, true);
+          view.setUint16(34, 16, true);
+          ascii(36, "data");
+          view.setUint32(40, bytes.byteLength - 44, true);
+          recordings.add({
+            id,
+            startedAt: now - 86400000,
+            endedAt: now - 86400000 + duration * 1000,
+            duration,
+            size: bytes.byteLength,
+            mimeType: "audio/wav",
+            status: "ready",
+            bedroomMode: "partner",
+            bedroomDiarizationStatus: "separated",
+            samples: Array.from({ length: duration }, (_, second) => ({
+              second,
+              rms: 0.03 + (second % 5) * 0.02,
+              peak: 0.08 + (second % 9) * 0.055,
+            })),
+            snoreEvents: [
+              {
+                id: "synthetic-one",
+                startSecond: 21,
+                endSecond: 26,
+                score: 0.8,
+                model: "v6.2",
+                speakerLabel: "user",
+                speakerClusterId: 0,
+              },
+              {
+                id: "synthetic-two",
+                startSecond: 67,
+                endSecond: 73,
+                score: 0.75,
+                model: "v6.2",
+                speakerLabel: "partner",
+                speakerClusterId: 1,
+              },
+            ],
+            snoreAnalysisStatus: "ready",
+            snoreAnalysisModelVersion: "v6.2",
+            snoreAnalysisCoverage: 1,
+            rhythmModelAvailable: false,
+          });
+          tx.objectStore("parts").add({
+            key: id + ":0",
+            recordingId: id,
+            index: 0,
+            data: bytes,
+            mimeType: "audio/wav",
+          });
+          recordings.add({
+            id: "responsive-synthetic-older",
+            startedAt: now - 40 * 86400000,
+            endedAt: now - 40 * 86400000 + 60000,
+            duration: 60,
+            size: 0,
+            mimeType: "audio/wav",
+            status: "interrupted",
+            samples: [],
+            bedroomMode: "solo",
+            snoreAnalysisStatus: "unavailable",
+          });
+          tx.objectStore("journal").add({
+            recordingId: id,
+            note: "qa-responsive-synthetic-needle",
+            alcohol: false,
+            caffeine: false,
+            lateMeal: false,
+            congestion: false,
+            position: "unknown",
+            rested: 3,
+            updatedAt: now,
+          });
+        };
+      });
+    } finally {
+      db.close();
+    }
+  });
+}
+
+async function runProfile(browser, engine, profile, url, folder, screenshots) {
+  const report = {
+    profile: profile.id,
+    engine,
+    width: profile.width,
+    height: profile.height,
+    surface: profile.surface,
+    osClass: profile.osClass,
+    fontScale: profile.fontScale ?? 1,
+    effectiveZoom: profile.effectiveZoom ?? 1,
+    checks: [],
+    failures: [],
+    unsupported: [],
+    pageErrors: [],
+    consoleErrors: [],
+    blockedRequests: [],
+    status: "FAIL",
+  };
+  const context = await browser.newContext({
+    viewport: { width: profile.width, height: profile.height },
+    deviceScaleFactor: 1,
+    ...(engine !== "firefox"
+      ? { isMobile: profile.mobile, hasTouch: profile.mobile }
+      : {}),
+    ...(profile.mobile ? { userAgent: mobileUa(profile) } : {}),
+    locale: "ru-RU",
+    timezoneId: "UTC",
+    colorScheme: "dark",
+    serviceWorkers: "block",
+    acceptDownloads: false,
+    permissions: [],
+  });
+  const origin = new URL(url).origin;
+  await installPrivacyGuard(context, profile, origin, report);
+  const page = await context.newPage();
+  page.setDefaultTimeout(4500);
+  page.setDefaultNavigationTimeout(12000);
+  page.on("pageerror", (error) => report.pageErrors.push(error.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error")
+      report.consoleErrors.push({
+        text: msg.text(),
+        location: msg.location().url,
+      });
+  });
+  const check = (condition, name, detail) => {
+    report.checks.push({
+      name,
+      status: condition ? "PASS" : "FAIL",
+      ...(detail ? { detail } : {}),
+    });
+    if (!condition)
+      report.failures.push({ name, detail: detail ?? "Assertion failed" });
+  };
+  const capture = async (name) =>
+    page
+      .screenshot({
+        path: join(folder, name + ".png"),
+        animations: "disabled",
+        timeout: 5000,
+      })
+      .catch(() => undefined);
+  const step = async (name, fn) => {
+    const failuresBefore = report.failures.length;
+    try {
+      await fn();
+    } catch (e) {
+      report.failures.push({
+        name,
+        detail: e instanceof Error ? e.message : String(e),
+      });
+    }
+    if (report.failures.length > failuresBefore)
+      await capture(name.replace(/[^\w-]/g, "-") + "-failure");
+    else if (screenshots) await capture(name.replace(/[^\w-]/g, "-"));
+  };
+  const visible = async (locator, name) => {
+    await locator.waitFor({ state: "visible" });
+    check(await locator.isVisible(), name);
+  };
+  const stressAndOverflow = async (name) => {
+    const count = await applyTextStress(page, profile.fontScale);
+    if (profile.fontScale)
+      check(count > 0, name + " enlarged text actually applied", count);
+    const sizes = await page.evaluate(() => {
+      const nodes = [
+        document.documentElement,
+        document.body,
+        document.querySelector(".app-shell"),
+        document.querySelector(".main-area"),
+        document.querySelector(".page-content"),
+        ...document.querySelectorAll('[role="dialog"],.mobile-glass-tabs'),
+      ].filter((el) => el && el.getBoundingClientRect().width > 0);
+      return {
+        viewport: innerWidth,
+        containers: nodes.map((el) => ({
+          name: el.className?.toString() || el.tagName,
+          client: el.clientWidth,
+          scroll: el.scrollWidth,
+        })),
+      };
+    });
+    check(
+      sizes.viewport === profile.width,
+      name + " CSS viewport width",
+      sizes.viewport,
+    );
+    check(
+      sizes.containers.every((x) => x.scroll <= x.client + 1),
+      name + " no horizontal overflow",
+      sizes.containers.filter((x) => x.scroll > x.client + 1),
+    );
+  };
+  const reachable = async (
+    locator,
+    name,
+    { initial = false, min = 44 } = {},
+  ) => {
+    await visible(locator, name + " visible");
+    await applyTextStress(page, profile.fontScale);
+    const before = await locator.boundingBox();
+    if (initial) {
+      const navLocator = page.locator(".mobile-glass-tabs");
+      const nav = (await navLocator.count())
+        ? await navLocator.boundingBox()
+        : null;
+      const initialLimit = Math.min(profile.height, nav?.y ?? profile.height);
+      const fullyVisible =
+        before && before.y >= 0 && before.y + before.height <= initialLimit + 1;
+      check(fullyVisible, name + " initially reachable", {
+        rect: before,
+        initialLimit,
+      });
+      if (!fullyVisible) await capture("initial-cta-clipped");
+    }
+    await locator.scrollIntoViewIfNeeded();
+    const rect = await locator.boundingBox();
+    check(
+      rect && rect.width >= min && rect.height >= min,
+      name + " touch target >= " + min,
+      rect,
+    );
+    const hit = await locator.evaluate((el) => {
+      const r = el.getBoundingClientRect(),
+        x = r.left + r.width / 2,
+        y = r.top + r.height / 2;
+      const target = document.elementFromPoint(x, y);
+      return !!target && (target === el || el.contains(target));
+    });
+    check(hit, name + " unobscured center", rect);
+  };
+  const primary = () =>
+    page.getByRole("button", { name: "Начать запись", exact: true });
+  const profileDialog = () =>
+    page.getByRole("dialog", { name: "Настроить профиль" });
+  const mobileNav = () =>
+    page.getByRole("navigation", { name: "Основная мобильная навигация" });
+  const webNav = () =>
+    page.getByRole("navigation", { name: "Основная навигация", exact: true });
+  const menu = () =>
+    page.getByRole("button", { name: /Открыть меню|Закрыть меню/ });
+  const heading = (title) =>
+    page.getByRole("heading", { name: title + ".", exact: true });
+  const navNames = {
+    overview: ["Сегодня", "Обзор"],
+    record: ["Запись", "Записать ночь"],
+    nights: ["История", /^История ночей/],
+    trends: ["Динамика", "Динамика"],
+    settings: ["Настройки", "Настройки"],
+    journal: ["Дневник", "Дневник"],
+  };
+  async function navigate(id, title) {
+    if (profile.surface === "native-mock") {
+      if (id === "journal") {
+        await navigate("nights", "Ночи");
+        await page
+          .getByRole("navigation", { name: "История и дневник" })
+          .getByRole("button", { name: "Дневник", exact: true })
+          .click();
+      } else {
+        const tab = mobileNav().getByRole("button", {
+          name: navNames[id][0],
+          exact: true,
+        });
+        await reachable(tab, id + " native tab", { min: 44 });
+        await tab.click();
+        check(
+          (await tab.getAttribute("aria-current")) === "page",
+          id + " current tab",
+        );
+      }
+    } else {
+      if (
+        (await menu().isVisible()) &&
+        (await menu().getAttribute("aria-expanded")) !== "true"
+      )
+        await menu().click();
+      const entry = webNav().getByRole("button", {
+        name: navNames[id][1],
+        exact: typeof navNames[id][1] === "string",
+      });
+      await entry.focus();
+      await page.keyboard.press("Enter");
+    }
+    if (title) await visible(heading(title), title + " heading");
+    await stressAndOverflow(id);
+  }
+  const count = async (a, b) => {
+    const expected = "Показано " + a + " из " + b;
+    await page
+      .getByText(expected, { exact: false })
+      .waitFor({ state: "visible" });
+    check(true, expected);
+  };
+
+  try {
+    if (engine === "firefox" && profile.mobile)
+      report.unsupported.push(
+        "Firefox isMobile emulation unavailable; viewport/UA still exercised",
+      );
+    if (profile.safeArea) {
+      if (engine === "chrome") {
+        try {
+          const cdp = await context.newCDPSession(page);
+          await cdp.send("Emulation.setSafeAreaInsetsOverride", {
+            insets: profile.safeArea,
+          });
+        } catch (e) {
+          report.unsupported.push(
+            "Safe-area CDP override unavailable: " + String(e.message ?? e),
+          );
+        }
+      } else
+        report.unsupported.push(
+          "Actual CSS safe-area override not available in this engine",
+        );
+    }
+    await step("onboarding", async () => {
+      const res = await page.goto(url, { waitUntil: "domcontentloaded" });
+      check(res?.ok(), "HTTP static response");
+      check((await page.title()).includes("ХрапаНет"), "Correct app title");
+      await visible(profileDialog(), "Profile dialog");
+      await stressAndOverflow("onboarding");
+      const skip = profileDialog().getByRole("button", {
+        name: "Пропустить",
+        exact: true,
+      });
+      await reachable(skip, "Skip profile", { min: 44 });
+      await skip.click();
+      await profileDialog().waitFor({ state: "hidden" });
+      check(true, "Profile dismissed");
+      if (
+        profile.safeArea &&
+        !report.unsupported.some(
+          (x) => x.includes("Safe-area") || x.includes("safe-area"),
+        )
+      ) {
+        const measured = await page.evaluate(() => {
+          const probe = document.createElement("div");
+          probe.style.cssText =
+            "position:absolute;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);";
+          document.body.append(probe);
+          const s = getComputedStyle(probe);
+          const out = {
+            top: parseFloat(s.paddingTop),
+            right: parseFloat(s.paddingRight),
+            bottom: parseFloat(s.paddingBottom),
+            left: parseFloat(s.paddingLeft),
+          };
+          probe.remove();
+          return out;
+        });
+        check(
+          Object.entries(profile.safeArea).every(([k, v]) => measured[k] === v),
+          "Actual CSS env safe area",
+          measured,
+        );
+      }
+    });
+    await step("overview-record", async () => {
+      await reachable(primary(), "Start recording CTA", { initial: true });
+      await stressAndOverflow("overview");
+      await capture("overview");
+      if (profile.surface === "native-mock") {
+        await visible(mobileNav(), "Native-mock bottom nav");
+        check(
+          (await mobileNav().getByRole("button").count()) === 5,
+          "Five tabs",
+        );
+        await navigate("record", "Запись сна");
+        await reachable(primary(), "Record page start CTA");
+        // Never click native recording action. Its IPC is independently denylisted.
+      } else {
+        // Web CTA opens AlarmPanel, never press its start-after-alarm action.
+        await primary().click();
+        const dialog = page.getByRole("dialog", { name: "Будильник" });
+        await visible(dialog, "Alarm preparation dialog");
+        await stressAndOverflow("alarm");
+        const time = dialog.getByLabel("Время отхода ко сну");
+        await reachable(time, "Bedtime field", { min: 32 });
+        await time.fill("22:30");
+        check((await time.inputValue()) === "22:30", "Bedtime edit accepted");
+        await dialog.getByRole("button", { name: "Выбрать час" }).click();
+        await dialog
+          .getByRole("button", { name: "7 часов", exact: true })
+          .click();
+        await dialog
+          .getByRole("button", { name: "15 минут", exact: true })
+          .click();
+        check(
+          (
+            await dialog
+              .getByRole("button", { name: "Выбрать минуты" })
+              .innerText()
+          ).includes("15"),
+          "Clock selector changed",
+        );
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        check(true, "Escape dismissed AlarmPanel without recording");
+        await navigate("record", "Запись ночи");
+        await reachable(primary(), "Record page start CTA");
+      }
+    });
+    await step("empty-history", async () => {
+      await navigate("nights", "Ночи");
+      await visible(
+        page.getByText("Ваша история начнётся с первой ночи"),
+        "Empty history",
+      );
+      check(
+        (await page
+          .getByRole("region", { name: "Фильтры истории" })
+          .count()) === 0,
+        "No unusable empty filters",
+      );
+    });
+    await step("synthetic-history", async () => {
+      await seedSynthetic(page);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await primary().waitFor({ state: "visible" });
+      await navigate("nights", "Ночи");
+      await count(2, 2);
+      const filters = page.getByRole("region", { name: "Фильтры истории" });
+      const period = filters.getByRole("combobox", {
+        name: "Период",
+        exact: true,
+      });
+      const status = filters.getByRole("combobox", {
+        name: "Состояние записи",
+        exact: true,
+      });
+      const search = filters.getByRole("searchbox", {
+        name: "Поиск по дате или заметке",
+      });
+      await reachable(period, "History period", { min: 32 });
+      await period.selectOption("7");
+      await count(1, 2);
+      await status.selectOption("ready");
+      await count(1, 2);
+      await search.fill("qa-responsive-synthetic-needle");
+      await count(1, 2);
+      await search.fill("qa-responsive-no-match");
+      await count(0, 2);
+      await visible(
+        page.getByText("По этим фильтрам записей нет"),
+        "No-match history state",
+      );
+      await filters
+        .getByRole("button", { name: "Сбросить", exact: true })
+        .click();
+      await count(2, 2);
+      await period.selectOption("7");
+      await count(1, 2);
+      await stressAndOverflow("history filters");
+      const open = page.getByRole("button", {
+        name: "Открыть запись",
+        exact: true,
+      });
+      check((await open.count()) === 1, "One exact selected synthetic night");
+      await reachable(open, "Open night", { min: 32 });
+      await open.click();
+      const dialog = page.locator(
+        '[role="dialog"][aria-labelledby="detail-title"]',
+      );
+      await visible(dialog, "Synthetic night detail");
+      await stressAndOverflow("night detail");
+      const graph = dialog.getByRole("group", {
+        name: "Интерактивный график уровня звука",
+      });
+      await visible(graph, "Interactive timeline");
+      const zoom = dialog.getByRole("button", {
+        name: "Увеличить график",
+        exact: true,
+      });
+      await reachable(zoom, "Timeline zoom", { min: 32 });
+      await zoom.click();
+      await visible(
+        dialog.getByRole("button", { name: "Показать всю запись" }),
+        "Timeline zoom activated",
+      );
+      // Keyboard traversal only: do not activate audio playback.
+      const bins = graph.getByRole("button");
+      check((await bins.count()) > 0, "Rendered timeline bins");
+      const first = graph.locator('button[tabindex="0"]');
+      await first.focus();
+      await page.keyboard.press("ArrowRight");
+      check(
+        await graph.evaluate((el) => el.contains(document.activeElement)),
+        "Timeline keyboard focus",
+      );
+      await dialog.getByRole("button", { name: "Показать всю запись" }).click();
+      const speaker = dialog.getByLabel("Показать события");
+      await visible(speaker, "Speaker filter");
+      await speaker.selectOption("mine");
+      check((await speaker.inputValue()) === "mine", "Speaker filter changed");
+      await stressAndOverflow("filtered timeline");
+      await capture("night-detail");
+      await dialog
+        .getByRole("button", { name: "Закрыть", exact: true })
+        .click();
+      await dialog.waitFor({ state: "hidden" });
+      check(true, "Night detail closed");
+    });
+    await step("trends", async () => {
+      await navigate("trends", "Динамика");
+      await visible(
+        page.getByText(/Акустические наблюдения, не диагноз/),
+        "Trends disclaimer",
+      );
+    });
+    await step("journal", async () => {
+      await navigate("journal", "Дневник привычек");
+      const edit = page.getByRole("button", { name: "Изменить", exact: true });
+      await reachable(edit, "Open selected diary", { min: 32 });
+      await edit.click();
+      const dialog = page.getByRole("dialog", { name: "Дневник ночи" });
+      await visible(dialog, "Diary editor");
+      await stressAndOverflow("diary editor");
+      const save = dialog.getByRole("button", { name: "Сохранить заметку" });
+      await reachable(save, "Diary save control", { min: 44 });
+      await dialog
+        .getByRole("button", { name: "Закрыть", exact: true })
+        .click();
+      await dialog.waitFor({ state: "hidden" });
+    });
+    await step("settings", async () => {
+      await navigate("settings", "Настройки");
+      const name = page.getByLabel("Имя или обращение", { exact: true });
+      check(
+        (await name.inputValue()) === "",
+        "Fresh profile has no personal identity",
+      );
+      await name.focus();
+      await page.keyboard.press("Tab");
+      check(
+        await page.evaluate(
+          () => document.activeElement?.id === "profile-birth",
+        ),
+        "Keyboard reaches next optional birth-date control",
+      );
+      const bedroom = page.getByLabel("Кто спит в комнате", { exact: true });
+      await reachable(bedroom, "Bedroom selector", { min: 32 });
+      check((await bedroom.inputValue()) === "solo", "Default bedroom mode");
+      await bedroom.selectOption("partner");
+      check(
+        (await bedroom.inputValue()) === "partner",
+        "Bedroom option selected",
+      );
+      await stressAndOverflow("settings changed");
+      await capture("settings");
+    });
+    await step("privacy-console", async () => {
+      const guard = await page.evaluate(() => window.__responsiveGuard);
+      check(guard?.micAttempts === 0, "Zero microphone requests");
+      check(
+        guard?.forbiddenNativeCalls.length === 0,
+        "Zero forbidden native IPC",
+      );
+      check(
+        profile.surface !== "native-mock" || guard?.statusCalls > 0,
+        "Mock native recorder status observed",
+      );
+      check(
+        report.blockedRequests.length === 0,
+        "No nonlocal/network/write requests attempted",
+        report.blockedRequests,
+      );
+      check(
+        report.pageErrors.length === 0,
+        "No unhandled page errors",
+        report.pageErrors,
+      );
+      check(
+        report.consoleErrors.length === 0,
+        "No console errors",
+        report.consoleErrors,
+      );
+    });
+    report.status = report.failures.length
+      ? "FAIL"
+      : report.unsupported.length
+        ? "PARTIAL"
+        : "PASS";
+    return report;
+  } finally {
+    await context.close();
+  }
+}
+
+async function main() {
+  const config = options(process.argv.slice(2));
+  const profiles = responsiveProfiles.filter(
+    (p) => !config.ids.length || config.ids.includes(p.id),
+  );
+  if (config.list) {
+    console.log(JSON.stringify(profiles, null, 2));
+    return;
+  }
+  const index = resolve(root, "out/index.html");
+  await access(index);
+  const build = {
+    indexSha256: createHash("sha256")
+      .update(await readFile(index))
+      .digest("hex"),
+    indexMtime: (await stat(index)).mtime.toISOString(),
+  };
+  const playwright = loadPlaywright();
+  const output = resolve(root, ".qa", "responsive-matrix", randomUUID());
+  await mkdir(output, { recursive: true });
+  const server = await createStaticServer(
+    resolve(root, "out"),
+    resolve(root, "training-data"),
+    { enableArchiveUploads: false },
+  );
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = "http://127.0.0.1:" + server.address().port + "/";
+  const results = [];
+  try {
+    for (const engine of [...new Set(config.engines)]) {
+      const type =
+        engine === "chrome" ? playwright.chromium : playwright[engine];
+      // Never install a missing browser. Playwright's own executablePath is
+      // authoritative for its managed WebKit and Firefox editions.
+      if (engine !== "chrome" && !existsSync(type.executablePath())) {
+        results.push({
+          engine,
+          status: "UNSUPPORTED",
+          reason:
+            "Managed browser executable not installed; no download attempted",
+        });
+        console.log(engine + " UNSUPPORTED: not installed");
+        continue;
+      }
+      let browser;
+      try {
+        browser = await type.launch({
+          headless: true,
+          ...(engine === "chrome"
+            ? { channel: "chrome", args: ["--disable-background-networking"] }
+            : {}),
+        });
+        for (const profile of profiles) {
+          const folder = join(output, engine, profile.id);
+          await mkdir(folder, { recursive: true });
+          let report;
+          try {
+            report = await runProfile(
+              browser,
+              engine,
+              profile,
+              url,
+              folder,
+              config.screenshots,
+            );
+          } catch (e) {
+            report = {
+              profile: profile.id,
+              engine,
+              status: "BLOCKED",
+              reason: String(e),
+            };
+          }
+          results.push(report);
+          await writeFile(
+            join(folder, "result.json"),
+            JSON.stringify(report, null, 2) + "\n",
+          );
+          console.log(
+            engine +
+              " " +
+              profile.id +
+              " " +
+              report.status +
+              " " +
+              (report.checks?.length ?? 0) +
+              " checks; " +
+              (report.failures?.length ?? 0) +
+              " failures",
+          );
+        }
+      } catch (e) {
+        results.push({ engine, status: "BLOCKED", reason: String(e) });
+        console.error(engine + " BLOCKED " + e);
+      } finally {
+        await browser?.close();
+      }
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise((ok) => server.close(ok));
+    await writeFile(
+      join(output, "summary.json"),
+      JSON.stringify(
+        {
+          host: platform(),
+          build,
+          profiles: profiles.length,
+          requestedEngines: config.engines,
+          results,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    console.log("Evidence: " + output);
+  }
+  if (
+    results.some((r) => r.status === "FAIL" || r.status === "BLOCKED") ||
+    !results.some((r) => r.status === "PASS")
+  )
+    process.exitCode = 1;
+}
+main().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

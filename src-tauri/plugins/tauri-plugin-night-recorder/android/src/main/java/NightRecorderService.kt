@@ -143,10 +143,11 @@ class NightRecorderService : Service() {
                     s.bytes += write
                     if (chunkBytes == SEGMENT_BYTES) {
                         chunk = null
-                        try { storage.commit(s.id, s.chunks, current) }
+                        try { if (!storage.commit(s.id, s.chunks, current)) error = "insufficient_storage" }
                         catch (_: Exception) { error = "chunk_commit_failed"; break }
                         s.chunks++
                         chunkBytes = 0
+                        if (error != null) break
                     }
                 }
             }
@@ -161,8 +162,9 @@ class NightRecorderService : Service() {
             runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
             chunk?.let {
                 try {
-                    storage.commit(s.id, s.chunks, it)
+                    val safe = storage.commit(s.id, s.chunks, it)
                     if (chunkBytes > 0) s.chunks++
+                    if (!safe && error == null) error = "insufficient_storage"
                 } catch (_: Exception) { error = "chunk_commit_failed" }
             }
             finish(s, error)

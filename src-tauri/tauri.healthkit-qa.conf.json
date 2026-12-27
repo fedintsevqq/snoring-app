@@ -1,0 +1,24 @@
+{
+  "app": {
+    "security": {
+      "capabilities": [
+        "mobile-night-recorder",
+        {
+          "identifier": "ios-optional-healthkit-read",
+          "description": "Explicit one-night read from Apple Health only",
+          "platforms": ["iOS"],
+          "windows": ["main"],
+          "permissions": [
+            "night-recorder:allow-health-status",
+            "night-recorder:allow-read-health"
+          ]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "iOS": {
+      "infoPlist": "healthkit/Info.ios.healthkit.plist"
+    }
+  }
+}

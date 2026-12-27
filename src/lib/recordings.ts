@@ -1,3 +1,15 @@
+import { resetPrivateBetaParticipantId } from "./private-beta-participant";
+import {
+  HEALTH_SOURCES,
+  healthNightWindow,
+  sameHealthNightWindow,
+  makeHealthDevicePreview,
+  normalizeStoredHealthDeviceImport,
+  summarizeHealthDeviceImport,
+  type HealthDeviceImport,
+  type HealthDevicePreview,
+  type HealthDeviceSource,
+} from "./health-device-sync";
 import { isAbpmSession, type AbpmSession } from "./abpm";
 import { isValidVitals, type Vitals } from "./bp-correlation";
 import { isCardioAcoustics, type CardioAcoustics } from "./cardio-values";
@@ -1979,6 +1991,320 @@ export async function resetSpeakerProfile(): Promise<void> {
   });
 }
 
+// Sensitive per-night imports use exact private settings keys; never attach
+// them to Recording, journal/backup exports, URL or beta contribution data.
+const healthImportKey = (id: string, source: HealthDeviceSource) =>
+  `health-import-v1:${id}:${source}`;
+
+export async function getHealthDeviceImports(
+  night: Recording,
+): Promise<HealthDeviceImport[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(["recordings", "settings"], "readonly");
+    const request = tx.objectStore("recordings").get(night.id);
+    const values: unknown[] = [];
+    for (const source of HEALTH_SOURCES) {
+      const read = tx
+        .objectStore("settings")
+        .get(healthImportKey(night.id, source));
+      const index = HEALTH_SOURCES.indexOf(source);
+      read.onsuccess = () => {
+        values[index] = read.result?.value;
+      };
+    }
+    tx.oncomplete = () => {
+      db.close();
+      const current = request.result as Recording | undefined;
+      const oldWindow = healthNightWindow(night);
+      const currentWindow = current && healthNightWindow(current);
+      if (
+        !current ||
+        !oldWindow ||
+        !currentWindow ||
+        !sameHealthNightWindow(oldWindow, currentWindow) ||
+        current.status !== night.status ||
+        current.duration !== night.duration ||
+        current.startedAt !== night.startedAt ||
+        current.endedAt !== night.endedAt
+      ) {
+        resolve([]);
+        return;
+      }
+      resolve(
+        HEALTH_SOURCES.flatMap((source, index) => {
+          const imported = normalizeStoredHealthDeviceImport(
+            current,
+            values[index],
+            source,
+          );
+          return imported ? [imported] : [];
+        }),
+      );
+    };
+    tx.onerror = tx.onabort = () => {
+      db.close();
+      reject(
+        tx.error ?? new Error("Не удалось прочитать локальные наблюдения."),
+      );
+    };
+  });
+}
+
+export async function getHealthDeviceSummaries(night: Recording) {
+  return (await getHealthDeviceImports(night)).map(summarizeHealthDeviceImport);
+}
+
+export async function saveHealthDeviceImport(
+  night: Recording,
+  preview: HealthDevicePreview,
+  options: {
+    expectedPriorImportedAt: number | null;
+    confirmed: true;
+    signal?: AbortSignal;
+  },
+): Promise<HealthDeviceImport> {
+  if (options.confirmed !== true || options.signal?.aborted)
+    throw new Error("Сохранение отменено или не подтверждено.");
+  const window = healthNightWindow(night);
+  if (
+    !window ||
+    preview.version !== 1 ||
+    preview.recordingId !== night.id ||
+    !sameHealthNightWindow(window, preview.window)
+  )
+    throw new Error("Запись изменилась. Повторите импорт.");
+  const safe = makeHealthDevicePreview(
+    night,
+    preview.source,
+    preview,
+    preview.includeExtra,
+  );
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      db.close();
+      reject(new Error("Сохранение отменено."));
+      return;
+    }
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(["recordings", "settings"], "readwrite", {
+        durability: "strict",
+      });
+    } catch {
+      tx = db.transaction(["recordings", "settings"], "readwrite");
+    }
+    const settings = tx.objectStore("settings");
+    const key = healthImportKey(night.id, safe.source);
+    let saved: HealthDeviceImport | undefined,
+      current: Recording | undefined,
+      prior: unknown,
+      currentLoaded = false,
+      priorLoaded = false;
+    let failure: Error | undefined;
+    const abort = (message: string) => {
+      failure = new Error(message);
+      try {
+        tx.abort();
+      } catch {
+        /* already settled */
+      }
+    };
+    const cancel = () => abort("Сохранение отменено.");
+    options.signal?.addEventListener("abort", cancel, { once: true });
+    const close = () => {
+      options.signal?.removeEventListener("abort", cancel);
+      db.close();
+    };
+    const persist = () => {
+      if (!currentLoaded || !priorLoaded) return;
+      const currentWindow = current && healthNightWindow(current);
+      if (options.signal?.aborted) {
+        cancel();
+        return;
+      }
+      if (
+        !current ||
+        !currentWindow ||
+        !sameHealthNightWindow(window, currentWindow) ||
+        current.status !== night.status ||
+        current.duration !== night.duration ||
+        current.startedAt !== night.startedAt ||
+        current.endedAt !== night.endedAt
+      ) {
+        abort("Запись изменилась. Повторите импорт.");
+        return;
+      }
+      const previous = normalizeStoredHealthDeviceImport(
+        current,
+        prior,
+        safe.source,
+      );
+      if (prior !== undefined && !previous) {
+        abort(
+          "Сохранённые наблюдения изменились или повреждены. Повторите импорт.",
+        );
+        return;
+      }
+      if ((previous?.importedAt ?? null) !== options.expectedPriorImportedAt) {
+        abort("Наблюдения изменились в другой вкладке. Повторите импорт.");
+        return;
+      }
+      if (
+        previous &&
+        JSON.stringify({ ...previous, importedAt: 0 }) ===
+          JSON.stringify({ ...safe, importedAt: 0 })
+      ) {
+        saved = previous;
+        return;
+      }
+      saved = {
+        ...safe,
+        importedAt: Math.max(Date.now(), (previous?.importedAt ?? 0) + 1),
+      };
+      settings.put({ key, value: saved });
+    };
+    const request = tx.objectStore("recordings").get(night.id);
+    request.onsuccess = () => {
+      current = request.result;
+      currentLoaded = true;
+      persist();
+    };
+    const read = settings.get(key);
+    read.onsuccess = () => {
+      prior = read.result?.value;
+      priorLoaded = true;
+      persist();
+    };
+    tx.oncomplete = () => {
+      close();
+      if (saved) resolve(saved);
+      else reject(new Error("Не удалось сохранить наблюдения."));
+    };
+    tx.onerror = tx.onabort = () => {
+      close();
+      reject(
+        failure ?? tx.error ?? new Error("Сохранение наблюдений прервано."),
+      );
+    };
+  });
+}
+
+/** Remove only the selected source's local copy. Never touch platform HealthKit/Health Connect. */
+export async function removeHealthDeviceImport(
+  night: Recording,
+  source: HealthDeviceSource,
+  options: {
+    confirmed: true;
+    expectedPriorImportedAt: number;
+    signal?: AbortSignal;
+  },
+): Promise<void> {
+  const window = healthNightWindow(night);
+  if (
+    !window ||
+    !HEALTH_SOURCES.includes(source) ||
+    options.confirmed !== true ||
+    !Number.isFinite(options.expectedPriorImportedAt) ||
+    options.expectedPriorImportedAt <= 0 ||
+    options.signal?.aborted
+  )
+    throw new Error("Удаление отменено или не подтверждено.");
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      db.close();
+      reject(new Error("Удаление отменено."));
+      return;
+    }
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(["recordings", "settings"], "readwrite", {
+        durability: "strict",
+      });
+    } catch {
+      tx = db.transaction(["recordings", "settings"], "readwrite");
+    }
+    const settings = tx.objectStore("settings");
+    const key = healthImportKey(night.id, source);
+    let current: Recording | undefined,
+      prior: unknown,
+      currentLoaded = false,
+      priorLoaded = false,
+      failure: Error | undefined;
+    const abort = (message: string) => {
+      failure = new Error(message);
+      try {
+        tx.abort();
+      } catch {
+        /* already settled */
+      }
+    };
+    const cancel = () => abort("Удаление отменено.");
+    options.signal?.addEventListener("abort", cancel, { once: true });
+    const close = () => {
+      options.signal?.removeEventListener("abort", cancel);
+      db.close();
+    };
+    const remove = () => {
+      if (!currentLoaded || !priorLoaded) return;
+      if (options.signal?.aborted) {
+        cancel();
+        return;
+      }
+      const currentWindow = current && healthNightWindow(current);
+      if (
+        !current ||
+        !currentWindow ||
+        !sameHealthNightWindow(window, currentWindow) ||
+        current.status !== night.status ||
+        current.duration !== night.duration ||
+        current.startedAt !== night.startedAt ||
+        current.endedAt !== night.endedAt
+      ) {
+        abort("Запись изменилась. Откройте её заново.");
+        return;
+      }
+      const previous = normalizeStoredHealthDeviceImport(
+        current,
+        prior,
+        source,
+      );
+      if (
+        !previous ||
+        previous.importedAt !== options.expectedPriorImportedAt
+      ) {
+        abort(
+          "Наблюдения изменились в другой вкладке. Откройте запись заново.",
+        );
+        return;
+      }
+      settings.delete(key);
+    };
+    const request = tx.objectStore("recordings").get(night.id);
+    request.onsuccess = () => {
+      current = request.result;
+      currentLoaded = true;
+      remove();
+    };
+    const read = settings.get(key);
+    read.onsuccess = () => {
+      prior = read.result?.value;
+      priorLoaded = true;
+      remove();
+    };
+    tx.oncomplete = () => {
+      close();
+      resolve();
+    };
+    tx.onerror = tx.onabort = () => {
+      close();
+      reject(failure ?? tx.error ?? new Error("Удаление наблюдений прервано."));
+    };
+  });
+}
+
 export async function removeRecording(id: string) {
   const db = await openDb();
   return new Promise<void>((resolve, reject) => {
@@ -1998,6 +2324,8 @@ export async function removeRecording(id: string) {
         return;
       }
       const profileStore = tx.objectStore("settings");
+      for (const source of HEALTH_SOURCES)
+        profileStore.delete(healthImportKey(id, source));
       const profileRequest = profileStore.get(SPEAKER_PROFILE_KEY);
       profileRequest.onsuccess = () => {
         if (profileRequest.result?.value?.sourceRecordingId === id)
@@ -2064,7 +2392,12 @@ export async function clearAllData() {
     };
     tx.oncomplete = () => {
       db.close();
-      resolve();
+      try {
+        resetPrivateBetaParticipantId();
+        resolve();
+      } catch (error) {
+        reject(error);
+      }
     };
     tx.onerror = () => {
       db.close();

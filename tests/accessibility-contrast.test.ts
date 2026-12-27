@@ -56,6 +56,7 @@ test("reported light/dark interface surfaces keep readable foreground contrast",
       selector: ".alarm-enabled",
       foreground: "color",
       background: "#ffffff",
+      darkBackgroundToken: "alarm-panel-background",
     },
     {
       css: sleepTools,
@@ -68,6 +69,7 @@ test("reported light/dark interface surfaces keep readable foreground contrast",
       selector: ".alarm-panel .settings-control",
       foreground: "color",
       background: "#ffffff",
+      darkBackgroundToken: "alarm-panel-input",
     },
     {
       css: securityTools,
@@ -114,12 +116,40 @@ test("reported light/dark interface surfaces keep readable foreground contrast",
   ];
 
   for (const item of cases) {
-    const foreground = declaration(item.css, item.selector, item.foreground);
+    const declared = declaration(item.css, item.selector, item.foreground);
+    const variable = declared.match(
+      /^var\(--([a-z0-9-]+),\s*(#[0-9a-f]{6})\)$/i,
+    );
+    const foreground = variable ? variable[2] : declared;
     assert.match(foreground, /^#[0-9a-f]{6}$/i);
     assert.ok(
       contrast(foreground, item.background) >= 4.5,
       `${item.selector}: ${foreground} on ${item.background} must meet WCAG AA normal-text contrast`,
     );
+    if (item.darkBackgroundToken) {
+      assert.ok(
+        variable,
+        `${item.selector} must use a dark theme token and light fallback`,
+      );
+      const tokenValue = (name: string) => {
+        const values = [
+          ...theme.matchAll(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, "gi")),
+        ];
+        assert.ok(values.length, `Missing theme variable --${name}`);
+        return values.at(-1)![1];
+      };
+      const darkForeground = tokenValue(variable[1]);
+      const darkBackground = tokenValue(item.darkBackgroundToken);
+      assert.ok(
+        contrast(darkForeground, darkBackground) >= 4.5,
+        `${item.selector}: actual Aurora color must meet WCAG AA normal-text contrast`,
+      );
+    } else
+      assert.equal(
+        variable,
+        null,
+        `${item.selector} unexpectedly changed to a variable`,
+      );
   }
 
   for (const selector of [

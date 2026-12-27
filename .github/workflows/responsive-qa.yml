@@ -1,0 +1,62 @@
+name: Responsive browser QA (cross-OS)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser-matrix:
+    name: Browser QA on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    env:
+      QA_PLAYWRIGHT_ROOT: ${{ runner.temp }}/responsive-playwright
+      PLAYWRIGHT_MODULE: ${{ runner.temp }}/responsive-playwright/node_modules/playwright
+      NEXT_TELEMETRY_DISABLED: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source (no persisted credentials)
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install locked application dependencies
+        run: npm ci
+      - name: Build and verify public-safe frontend
+        run: |
+          npm run build
+          node scripts/fetch-snore-model.mjs --verify-packaged
+      - name: Install pinned isolated Playwright tooling
+        run: npm install --prefix "$QA_PLAYWRIGHT_ROOT" --no-save --package-lock=false --ignore-scripts playwright@1.66.0
+      - name: Install browser system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: node "$PLAYWRIGHT_MODULE/cli.js" install-deps chromium webkit firefox
+      - name: Install official browsers
+        run: node "$PLAYWRIGHT_MODULE/cli.js" install chrome webkit firefox
+      - name: Run 50 synthetic viewport profiles per browser sequentially
+        run: node tests/responsive/matrix.mjs --engine chrome,webkit,firefox
+      - name: Upload synthetic responsive evidence only
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: responsive-browser-qa-${{ matrix.os }}
+          path: |
+            .qa/responsive-matrix/**/summary.json
+            .qa/responsive-matrix/**/result.json
+            .qa/responsive-matrix/**/*.png
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7

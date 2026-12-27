@@ -49,8 +49,20 @@ struct NightWav {
     static func milliseconds(_ frames: Int) -> Int { frames * 1_000 / sampleRate }
 }
 
+struct NightStorageBudget {
+    static let reserve: Int64 = 128 * 1024 * 1024
+    static let chunk = Int64(NightWav.payloadLimit + NightWav.headerLength)
+    static func requiredForNext(_ index: Int) -> Int64 {
+        reserve + chunk + (chunk * Int64(index + 1) * 11 + 9) / 10
+    }
+    static func requiredForCommit(_ index: Int, _ payload: Int) -> Int64 {
+        let next = Int64(payload + NightWav.headerLength)
+        return reserve + next + ((chunk * Int64(index) + next) * 11 + 9) / 10
+    }
+}
+
 enum NightFailure: LocalizedError, Equatable {
-    case invalidId, invalidIndex, invalidWav, invalidDirectory, pendingSession, captureFailed, limitReached
+    case invalidId, invalidIndex, invalidWav, invalidDirectory, pendingSession, captureFailed, limitReached, insufficientStorage
     var errorDescription: String? {
         switch self {
         case .invalidId: return "Invalid night recording session ID."
@@ -60,6 +72,7 @@ enum NightFailure: LocalizedError, Equatable {
         case .pendingSession: return "Import or discard the previous native recording first."
         case .captureFailed: return "Native recording could not continue."
         case .limitReached: return "Native recording reached the 24-hour limit."
+        case .insufficientStorage: return "insufficient_storage"
         }
     }
 }
@@ -95,12 +108,18 @@ struct NightSnapshot {
 final class NightStore {
     private let fm = FileManager.default
     private let root: URL
+    private let capacity: (URL) -> Int64?
     private let protection: [FileAttributeKey: Any] = [
         .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication
     ]
     private let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
 
-    init(root: URL? = nil) throws {
+    init(root: URL? = nil, capacity: @escaping (URL) -> Int64? = { url in
+        // Immediate free bytes, excluding speculative purgeable storage.
+        guard let value = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity else { return nil }
+        return Int64(value)
+    }) throws {
+        self.capacity = capacity
         if let root = root { self.root = root } else {
             self.root = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                    appropriateFor: nil, create: true).appendingPathComponent("NightRecorder", isDirectory: true)
@@ -145,6 +164,7 @@ final class NightStore {
 
     func create(_ id: String) throws {
         guard try pendingIDs().isEmpty else { throw NightFailure.pendingSession }
+        guard (capacity(root) ?? -1) >= NightStorageBudget.requiredForNext(0) else { throw NightFailure.insufficientStorage }
         let directory = try self.directory(id, requireExisting: false)
         try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: protection)
         try protectDirectory(directory)
@@ -170,10 +190,20 @@ final class NightStore {
         try JSONEncoder().encode(manifest).write(to: file, options: writeOptions)
     }
 
-    func commit(_ id: String, index: Int, pcm: Data) throws {
+    func checkAdmission(_ id: String, index: Int) throws {
+        guard index >= 0, index < NightWav.chunkLimit else { throw NightFailure.invalidIndex }
+        guard (capacity(try directory(id)) ?? -1) >= NightStorageBudget.requiredForNext(index) else { throw NightFailure.insufficientStorage }
+    }
+
+    @discardableResult
+    func commit(_ id: String, index: Int, pcm: Data) throws -> Bool {
         let file = try chunkFile(id, index)
         guard !fm.fileExists(atPath: file.path) else { throw NightFailure.invalidIndex }
+        // If another app consumed reserve while PCM was buffered, still attempt
+        // to save already-captured audio atomically, then tell capture to stop.
+        let safe = (capacity(try directory(id)) ?? -1) >= NightStorageBudget.requiredForCommit(index, pcm.count)
         try NightWav.encode(pcm).write(to: file, options: writeOptions)
+        return safe
     }
 
     func read(_ id: String, index: Int) throws -> (Data, Int) {

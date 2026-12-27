@@ -25,6 +25,30 @@ class NightStorageBoundaryTests {
         storage.commit(id, index, file)
     }
 
+    @Test fun admissionReservesBothCopiesAndUnknownCapacityStops() {
+        var space: Long? = 0
+        val root = folder.newFolder()
+        val storage = NightStorage(root) { space }
+        val bound = NightStorageBudget.requiredForNext(0)
+        space = bound - 1
+        assertTrue(runCatching { storage.newSession() }.isFailure)
+        space = null
+        assertTrue(runCatching { storage.newSession() }.isFailure)
+        space = bound
+        val id = storage.newSession()
+        val file = storage.createChunk(id, 0)
+        file.write(ByteArray(SEGMENT_BYTES))
+        space = 0 // Other applications consumed reserve while capture was active.
+        assertFalse(storage.commit(id, 0, file))
+        assertTrue(File(storage.sessionDir(id), "0.wav").isFile)
+        assertTrue(runCatching { storage.createChunk(id, 1) }.isFailure)
+        storage.finish(id, "insufficient_storage")
+        assertNotNull(storage.recover(id))
+        assertEquals(1, storage.count(id))
+        assertEquals(60_000L, storage.durationMs(id))
+        assertTrue(NightStorageBudget.requiredForNext(1) > bound)
+    }
+
     @Test fun shortNonfinalChunkCannotAuthenticateLaterAudio() = session { storage, id, _ ->
         commit(storage, id, 0, 64)
         commit(storage, id, 1, 128)

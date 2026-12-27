@@ -2919,3 +2919,136 @@ test("mobile bottom navigation goes directly to five sections without starting r
     view.unmount();
   }
 });
+
+test("night clinical answers are explicit, print current choices and reset on opening another night without persistence", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store, within } =
+    await ui();
+  const { CLINICAL_SCREENING_QUESTIONS } =
+    await import("../src/lib/clinical-screening");
+  const now = Date.now();
+  const recent = {
+    ...makeNight("clinical-first", now - 7 * 3600000, "ready"),
+    size: 0,
+  };
+  const older = {
+    ...makeNight("clinical-second", now - 31 * 3600000, "ready"),
+    size: 0,
+  };
+  await Promise.all([
+    store.createRecording(recent),
+    store.createRecording(older),
+  ]);
+  await prepareSettings(store);
+  const printOriginal = dom.window.print;
+  const printed: string[] = [];
+  dom.window.print = () => {
+    printed.push(
+      document.body.querySelector(".night-print-report:not(.doctor-report)")
+        ?.textContent ?? "",
+    );
+  };
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(screen.getByRole("button", { name: /История ночей/ }));
+    await screen.findByRole("heading", { name: "Ночи." });
+    const savedSettings = await store.getSettings();
+    const savedNights = await store.listRecordings();
+    const openNight = async (index: number) => {
+      await user.click(
+        screen.getAllByRole("button", { name: "Открыть запись" })[index],
+      );
+      const dialog = await screen.findByRole("dialog");
+      const clinical = within(dialog).getByRole("region", {
+        name: "Скрининг нарушений дыхания во сне",
+      });
+      await user.click(
+        within(clinical).getByRole("button", { name: "Ответить на вопросы" }),
+      );
+      return { dialog, clinical };
+    };
+    const question = (key: string) =>
+      CLINICAL_SCREENING_QUESTIONS.find((item) => item.key === key)!.label;
+    let { dialog, clinical } = await openNight(0);
+    for (const control of within(clinical).getAllByRole("combobox"))
+      assert.equal((control as HTMLSelectElement).value, "unknown");
+    for (const [key, value] of [
+      ["adultConfirmed", "yes"],
+      ["excessiveDaytimeSleepiness", "yes"],
+      ["habitualLoudSnoring", "yes"],
+      ["physicianDiagnosedHypertension", "yes"],
+      ["witnessedBreathingPause", "no"],
+    ] as const) {
+      await user.selectOptions(
+        within(clinical).getByRole("combobox", { name: question(key) }),
+        value,
+      );
+    }
+    assert.match(
+      within(clinical).getByRole("status").textContent ?? "",
+      /Обсудите обследование сна с врачом/,
+    );
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "Печатный отчёт для сомнолога",
+      }),
+    );
+    assert.equal(printed.length, 1);
+    assert.match(printed[0], /Обсудите обследование сна с врачом/);
+    assert.match(
+      printed[0],
+      /Замечал ли кто-то остановки дыхания во время Вашего сна\?Нет/,
+    );
+    assert.match(
+      printed[0],
+      /Характерен ли для Вас регулярный громкий храп\?Да/,
+    );
+    await user.click(
+      within(clinical).getByRole("button", { name: "Очистить ответы" }),
+    );
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "Печатный отчёт для сомнолога",
+      }),
+    );
+    assert.equal(printed.length, 2);
+    assert.doesNotMatch(printed[1], /Обсудите обследование сна с врачом/);
+    assert.match(
+      printed[1],
+      /Характерен ли для Вас регулярный громкий храп\?Нет данных/,
+    );
+    // Leave an explicit response in the first night and ensure it is not carried to the second.
+    await user.selectOptions(
+      within(clinical).getByRole("combobox", {
+        name: question("adultConfirmed"),
+      }),
+      "yes",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Закрыть" }));
+    await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+    ({ dialog, clinical } = await openNight(1));
+    for (const control of within(clinical).getAllByRole("combobox"))
+      assert.equal((control as HTMLSelectElement).value, "unknown");
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "Печатный отчёт для сомнолога",
+      }),
+    );
+    assert.equal(printed.length, 3);
+    assert.match(printed[2], /Вам 18 лет или больше\?Нет данных/);
+    assert.deepEqual(await store.getSettings(), savedSettings);
+    assert.deepEqual(await store.listRecordings(), savedNights);
+    assert.equal(await store.getJournal(recent.id), undefined);
+    assert.equal(await store.getJournal(older.id), undefined);
+    await user.click(within(dialog).getByRole("button", { name: "Закрыть" }));
+    ({ clinical } = await openNight(0));
+    for (const control of within(clinical).getAllByRole("combobox"))
+      assert.equal((control as HTMLSelectElement).value, "unknown");
+  } finally {
+    view.unmount();
+    dom.window.print = printOriginal;
+    await clearTestDatabase();
+  }
+});

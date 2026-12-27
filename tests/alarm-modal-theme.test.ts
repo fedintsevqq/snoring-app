@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const theme = readFileSync(
+  new URL("../src/app/theme.css", import.meta.url),
+  "utf8",
+);
+const css = readFileSync(
+  new URL("../src/app/sleep-tools.css", import.meta.url),
+  "utf8",
+);
+const dark =
+  theme.match(/:root\s*\{[^}]*color-scheme:\s*dark;[^}]*\}/)?.[0] ?? "";
+function token(name: string) {
+  const value = dark.match(
+    new RegExp(`--alarm-panel-${name}:\\s*(#[0-9a-f]{6})`, "i"),
+  )?.[1];
+  assert.ok(value, `missing dark token: ${name}`);
+  return value;
+}
+function luminance(hex: string) {
+  const [r, g, b] = hex
+    .slice(1)
+    .match(/.{2}/g)!
+    .map((x) => Number.parseInt(x, 16) / 255)
+    .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+  return r * 0.2126 + g * 0.7152 + b * 0.0722;
+}
+function contrast(a: string, b: string) {
+  const [lo, hi] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (hi + 0.05) / (lo + 0.05);
+}
+function block(selector: string) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const body = css.match(new RegExp(`${escaped}\\s*\\{([^}]+)\\}`))?.[1];
+  assert.ok(body, `missing rule ${selector}`);
+  return body;
+}
+function uses(body: string, property: string, name: string, fallback: string) {
+  const stripped = body.replace(/\s+/g, "");
+  assert.ok(
+    stripped.includes(
+      `${property}:var(--alarm-panel-${name},${fallback.replace(/\s+/g, "")})`,
+    ),
+    `${property} uses the dark token with original light fallback: ${name}`,
+  );
+}
+
+test("all dark alarm surfaces are subdued; text, dial selections, error, border and focus meet contrast", () => {
+  const surfaces = [
+    "background",
+    "surface",
+    "input",
+    "dial-outer",
+    "selected",
+    "raised",
+    "error-background",
+    "primary",
+  ];
+  for (const name of surfaces)
+    assert.ok(luminance(token(name)) < 0.12, `${name} is a real dark surface`);
+  for (const bg of ["background", "surface", "input", "dial-outer", "raised"]) {
+    for (const text of ["title", "text", "muted"])
+      assert.ok(contrast(token(text), token(bg)) >= 4.5, `${text} on ${bg}`);
+    assert.ok(contrast(token("focus"), token(bg)) >= 3, `focus on ${bg}`);
+    assert.ok(contrast(token("border"), token(bg)) >= 3, `boundary on ${bg}`);
+  }
+  assert.ok(contrast(token("selected-text"), token("selected")) >= 4.5);
+  assert.ok(contrast(token("accent"), token("selected")) >= 3);
+  assert.ok(contrast(token("error-text"), token("error-background")) >= 4.5);
+  assert.ok(contrast(token("error-border"), token("error-background")) >= 3);
+  assert.ok(contrast(token("selected-text"), token("primary")) >= 4.5);
+});
+
+test("modal, dial, minute selector, extra schedules and file input preserve existing light colors via tokens", () => {
+  uses(
+    block(".alarm-modal-card"),
+    "background",
+    "background",
+    "linear-gradient(155deg,#fff 0%,#f6f7f0 100%)",
+  );
+  uses(block(".alarm-clock-picker"), "background", "surface", "#f8faf6");
+  assert.match(block(".alarm-clock-face"), /--alarm-panel-dial-outer/);
+  assert.match(block(".alarm-clock-face"), /#fff\)\s*0 51%/);
+  uses(block(".alarm-precise-minute select"), "background", "input", "#fff");
+  uses(block(".alarm-extra-card"), "background", "surface", "#f9fbf7");
+  uses(block(".alarm-extra-name"), "background", "input", "#fff");
+  uses(block(".alarm-file-picker input"), "background", "input", "#fff");
+  uses(block(".alarm-stop-recording"), "background", "surface", "#f6f9f3");
+  uses(
+    block(".alarm-panel .sleep-safety-note"),
+    "background",
+    "raised",
+    "#edf2e9",
+  );
+  assert.match(
+    css,
+    /color-scheme:\s*var\(--alarm-panel-color-scheme,\s*light\)/,
+  );
+});
+
+test("repeated days, digital and analog choices use Aurora selection; status/error/disabled/focus remain visible", () => {
+  for (const [selector, light] of [
+    [".alarm-clock-digital > button.selected", "#e3eddf"],
+    [".alarm-period button.selected", "#e3eddf"],
+    [".alarm-clock-face button.selected", "#547a5e"],
+    [".alarm-day-picker button.selected", "#4f7959"],
+  ])
+    uses(block(selector), "background", "selected", light);
+  assert.match(
+    block(".alarm-panel .button-primary.is-saved"),
+    /--alarm-panel-selected/,
+  );
+  assert.match(block(".alarm-panel .alarm-status"), /--alarm-panel-text/);
+  assert.match(
+    block('.alarm-panel [role="alert"]'),
+    /--alarm-panel-error-text/,
+  );
+  assert.match(
+    block(
+      ".alarm-modal-card :is(button, input, select, textarea):focus-visible",
+    ),
+    /outline:\s*3px solid var\(--alarm-panel-focus,/,
+  );
+  assert.match(
+    block(".alarm-panel :is(button, input, select, textarea):disabled"),
+    /--alarm-panel-disabled-opacity/,
+  );
+});

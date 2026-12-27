@@ -17,6 +17,45 @@ function iosViewport(view: Window) {
   );
 }
 
+// The viewport-fitted backdrop may leave panned layout content visible outside
+// its rectangle (including under the native status clock). Shield the existing
+// isolated background branches, not the body or dialog's scroll container.
+export const nativeModalBackgroundAttribute = "data-native-modal-background";
+const shieldAttribute = "data-native-keyboard-shield";
+const shields = new WeakMap<
+  HTMLElement,
+  { owners: Set<symbol>; previous: string | null }
+>();
+
+export function nativeIosModalRoot(
+  dialog: HTMLElement,
+  view = dialog.ownerDocument.defaultView as Window | null,
+) {
+  return view && iosViewport(view)
+    ? dialog.closest<HTMLElement>(".native-mobile")
+    : null;
+}
+
+function setKeyboardShield(root: HTMLElement, owner: symbol, active: boolean) {
+  let shield = shields.get(root);
+  if (active) {
+    if (!shield) {
+      shield = {
+        owners: new Set(),
+        previous: root.getAttribute(shieldAttribute),
+      };
+      shields.set(root, shield);
+    }
+    shield.owners.add(owner);
+    if (root.getAttribute(shieldAttribute) !== "true")
+      root.setAttribute(shieldAttribute, "true");
+  } else if (shield?.owners.delete(owner) && shield.owners.size === 0) {
+    if (shield.previous === null) root.removeAttribute(shieldAttribute);
+    else root.setAttribute(shieldAttribute, shield.previous);
+    shields.delete(root);
+  }
+}
+
 function keepFocusedFieldVisible(dialog: HTMLElement) {
   const active = dialog.ownerDocument.activeElement;
   if (
@@ -66,10 +105,10 @@ export function bindNativeModalViewport(
   view = dialog.ownerDocument.defaultView as Window | null,
 ): () => void {
   const backdrop = dialog.parentElement;
+  const root = nativeIosModalRoot(dialog, view);
   if (
     !view ||
-    !iosViewport(view) ||
-    !dialog.closest(".native-mobile") ||
+    !root ||
     !dialog.matches(".journal-modal, .night-detail-modal") ||
     !backdrop?.classList.contains("modal-backdrop") ||
     !view.visualViewport
@@ -77,6 +116,7 @@ export function bindNativeModalViewport(
     return () => {};
 
   const viewport = view.visualViewport;
+  const shieldOwner = Symbol("native modal keyboard");
   const previousProps = viewportProps.map((name) => ({
     name,
     value: backdrop.style.getPropertyValue(name),
@@ -87,6 +127,7 @@ export function bindNativeModalViewport(
     value: backdrop.getAttribute(name),
   }));
   const restore = () => {
+    setKeyboardShield(root, shieldOwner, false);
     for (const { name, value, priority } of previousProps) {
       if (value) backdrop.style.setProperty(name, value, priority);
       else backdrop.style.removeProperty(name);
@@ -134,6 +175,7 @@ export function bindNativeModalViewport(
       backdrop.setAttribute("data-native-viewport", "true");
     if (keyboard) backdrop.setAttribute("data-native-keyboard", "true");
     else backdrop.removeAttribute("data-native-keyboard");
+    setKeyboardShield(root, shieldOwner, keyboard);
     if (keyboard) keepFocusedFieldVisible(dialog);
   };
   const schedule = () => {

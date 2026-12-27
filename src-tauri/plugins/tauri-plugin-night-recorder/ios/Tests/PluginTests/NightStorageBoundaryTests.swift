@@ -14,6 +14,29 @@ final class NightStorageBoundaryTests: XCTestCase {
     }
     private func bytes(_ count: Int) -> Data { Data(repeating: 0x5a, count: count) }
 
+    func testStorageAdmissionAndCommitPreservePrefixWhenReserveShrinks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("night-budget-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var space: Int64? = nil
+        let store = try NightStore(root: root, capacity: { _ in space })
+        let id = UUID().uuidString.lowercased()
+        let bound = NightStorageBudget.requiredForNext(0)
+        XCTAssertThrowsError(try store.create(id))
+        space = bound - 1
+        XCTAssertThrowsError(try store.create(id))
+        space = bound
+        try store.create(id)
+        try store.checkAdmission(id, index: 0)
+        space = 0
+        XCTAssertFalse(try store.commit(id, index: 0, pcm: bytes(NightWav.payloadLimit)))
+        XCTAssertThrowsError(try store.checkAdmission(id, index: 1))
+        try store.writeManifest(id, NightManifest(state: "error", error: "insufficient_storage"))
+        let recovered = try store.recover(id)
+        XCTAssertEqual(recovered.state, "error")
+        XCTAssertEqual(recovered.frames, NightWav.framesPerChunk)
+        XCTAssertGreaterThan(NightStorageBudget.requiredForNext(1), bound)
+    }
+
     func testMalformedManifestStillRecoversCommittedPrefix() throws {
         try session { store, id, _ in
             try store.commit(id, index: 0, pcm: bytes(64))

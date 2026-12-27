@@ -93,6 +93,7 @@ import {
   confirmSpeakerProfile,
   resetSpeakerProfile,
   getJournal,
+  getHealthDeviceSummaries,
   getLocalBackupSnapshot,
   getPersistentStorageStatus,
   getRecording,
@@ -177,6 +178,12 @@ import { FeedbackDialog } from "./feedback-tools";
 import { VitalsFields } from "@/components/VitalsFields";
 import { AbpmPanel } from "@/components/AbpmPanel";
 import { EventResponse } from "@/components/EventResponse";
+import { ClinicalScreeningPanel } from "@/components/ClinicalScreeningPanel";
+import { PrivateBetaContributionPanel } from "@/components/PrivateBetaContributionPanel";
+import { HealthDeviceSync } from "@/components/HealthDeviceSync";
+import { NightStorageBudgetPanel } from "@/components/NightStorageBudgetPanel";
+import type { HealthDeviceSummary } from "@/lib/health-device-sync";
+import type { ClinicalScreeningAnswers } from "@/lib/clinical-screening";
 import { Disclosure } from "@/components/Disclosure";
 import type { AbpmSession } from "@/lib/abpm";
 import {
@@ -3547,6 +3554,9 @@ export default function Home() {
                       : "Статус резервирования браузером неизвестен."}
               </small>
             </div>
+            {nativeMobile && (
+              <NightStorageBudgetPanel storageEstimate={storage} />
+            )}
             <button
               className={`outline-button ${persistent === true ? "is-saved" : ""}`}
               disabled={persistentRequesting}
@@ -3675,7 +3685,7 @@ export default function Home() {
                         (recording) => recording.status === "recording",
                       ) ||
                       !window.confirm(
-                        "Удалить все аудиозаписи, дневник и настройки микрофона с этого устройства без возможности восстановления? Сначала скачайте нужные данные.",
+                        "Удалить все аудиозаписи, дневник, данные здоровья, настройки и локальный псевдоним исследования с этого устройства без возможности восстановления? Сначала сохраните нужные данные. Уже переданные архивы останутся у получателя; сохраните их ID для отзыва. При повторном участии сообщите получателю о сбросе псевдонима.",
                       )
                     )
                       return;
@@ -5259,6 +5269,27 @@ function NightDetail({
   };
 }) {
   const dialogRef = useModalFocus<HTMLElement>();
+  // Deliberately local to this keyed NightDetail instance. Never infer answers
+  // from measurements, and never write them to the recording or diary.
+  const [clinicalAnswers, setClinicalAnswers] =
+    useState<ClinicalScreeningAnswers>({});
+  const [healthSummaries, setHealthSummaries] = useState<HealthDeviceSummary[]>(
+    [],
+  );
+  const [healthRevision, setHealthRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void getHealthDeviceSummaries(night)
+      .then((summaries) => {
+        if (active) setHealthSummaries(summaries);
+      })
+      .catch(() => {
+        if (active) setHealthSummaries([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [night, healthRevision]);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [length, setLength] = useState(night.duration);
@@ -5796,7 +5827,12 @@ function NightDetail({
           aria-label="Предполагаемые звуки храпа"
         >
           <div className="snore-results-heading">
-            <PrintNightReportButton night={night} journal={journal} />
+            <PrintNightReportButton
+              night={night}
+              journal={journal}
+              clinicalAnswers={clinicalAnswers}
+              healthSummaries={healthSummaries}
+            />
             <div>
               <span className="modal-kicker">
                 ЛОКАЛЬНАЯ МОДЕЛЬ · {modelAttribution.label}
@@ -6073,6 +6109,12 @@ function NightDetail({
           </ul>
         )}
         <div className="night-cardio-groups">
+          <ClinicalScreeningPanel
+            night={night}
+            journal={journal}
+            answers={clinicalAnswers}
+            onChange={setClinicalAnswers}
+          />
           <Disclosure title="Дневник и акустические признаки">
             <NightCardio
               row={cardio?.row}
@@ -6083,11 +6125,29 @@ function NightDetail({
           <Disclosure
             title={
               "Данные часов и СМАД · " +
-              (night.biometrics?.length
-                ? night.biometrics.length + " измерений"
-                : "нет данных")
+              (healthSummaries.length
+                ? "есть импорт устройств"
+                : night.biometrics?.length
+                  ? night.biometrics.length + " измерений"
+                  : "нет данных")
             }
           >
+            <HealthDeviceSync
+              night={night}
+              onSaved={(summary) => {
+                setHealthSummaries((previous) => [
+                  ...previous.filter((item) => item.source !== summary.source),
+                  summary,
+                ]);
+                setHealthRevision((revision) => revision + 1);
+              }}
+              onRemoved={(source) => {
+                setHealthSummaries((previous) =>
+                  previous.filter((item) => item.source !== source),
+                );
+                setHealthRevision((revision) => revision + 1);
+              }}
+            />
             <section
               className="wearable-correlation wearable-import"
               aria-labelledby="wearable-import-title"
@@ -6241,6 +6301,7 @@ function NightDetail({
             Он не определяет апноэ, качество сна или диагноз.
           </span>
         </div>
+        <PrivateBetaContributionPanel night={night} />
         <div className="modal-actions">
           {url && (
             <button

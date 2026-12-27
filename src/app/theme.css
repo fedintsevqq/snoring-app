@@ -1394,6 +1394,36 @@ body {
   --alarm-shortcut-hover-lift: 0px;
   --alarm-shortcut-hover-shadow: none;
   --alarm-shortcut-focus: #a8ecff;
+  /* Alarm dialog/dial: Aurora surfaces, readable states, no large light fills. */
+  --alarm-panel-background: #111727;
+  --alarm-panel-surface: #171e31;
+  --alarm-panel-input: #0d1322;
+  --alarm-panel-raised: #242e45;
+  --alarm-panel-dial-outer: #20283e;
+  --alarm-panel-border: #7b8aa6;
+  --alarm-panel-title: #eef0ff;
+  --alarm-panel-text: #dce5fa;
+  --alarm-panel-muted: #aab7d2;
+  --alarm-panel-accent: #c3adff;
+  --alarm-panel-selected: #343454;
+  --alarm-panel-selected-text: #eef0ff;
+  --alarm-panel-selected-shadow: inset 0 0 0 1px #b6a4ff;
+  --alarm-panel-focus: #a8ecff;
+  --alarm-panel-primary: #39335e;
+  --alarm-panel-primary-hover: #47416e;
+  --alarm-panel-primary-shadow: none;
+  --alarm-panel-primary-lift: 0px;
+  --alarm-panel-success: #8ce2d3;
+  --alarm-panel-error-background: #322332;
+  --alarm-panel-error-border: #d48086;
+  --alarm-panel-error-text: #ffb6ad;
+  --alarm-panel-color-scheme: dark;
+  --alarm-panel-backdrop: #040711d9;
+  --alarm-panel-shadow: 0 30px 100px #00000066;
+  --alarm-panel-detail-size: 12px;
+  --alarm-panel-touch-target: 44px;
+  --alarm-panel-period-target: 36px;
+  --alarm-panel-disabled-opacity: 0.58;
   --shadow: 0 18px 52px rgba(0, 0, 0, 0.28);
   --display: var(--sans);
 }

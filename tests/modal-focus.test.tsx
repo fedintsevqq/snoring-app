@@ -354,3 +354,109 @@ test("nested dialog inerts only siblings and restores outer and background on cl
     view.unmount();
   }
 });
+
+test("native iOS marks only isolated sibling branches for an opaque keyboard background; nested modal stays visible", async () => {
+  const { render, waitFor } = await import("@testing-library/react");
+  const { useModalFocus } = await import("../src/app/modal-focus");
+  const descriptor = Object.getOwnPropertyDescriptor(
+    window.navigator,
+    "userAgent",
+  );
+  Object.defineProperty(window.navigator, "userAgent", {
+    configurable: true,
+    value: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)",
+  });
+  function Dialog({ nested }: { nested: boolean }) {
+    const ref = useModalFocus<HTMLElement>();
+    return (
+      <div className="modal-backdrop">
+        <section
+          ref={ref}
+          aria-modal="true"
+          role="dialog"
+          className="journal-modal"
+        >
+          <button data-testid="first">First</button>
+          {nested && <Child />}
+        </section>
+      </div>
+    );
+  }
+  function Child() {
+    const ref = useModalFocus<HTMLElement>();
+    return (
+      <section ref={ref} aria-modal="true" role="dialog" data-testid="child">
+        <input aria-label="Focused time" />
+      </section>
+    );
+  }
+  function App({ nested, added }: { nested: boolean; added: boolean }) {
+    return (
+      <div className="native-mobile">
+        <main data-testid="background" data-native-modal-background="previous">
+          Background notes
+        </main>
+        <nav data-testid="nav">Tabs</nav>
+        {added && <aside data-testid="new">New notice</aside>}
+        <Dialog nested={nested} />
+      </div>
+    );
+  }
+  const view = render(<App nested={false} added={false} />);
+  const background = view.getByTestId("background");
+  try {
+    assert.equal(
+      background.getAttribute("data-native-modal-background"),
+      "true",
+    );
+    assert.equal(
+      view.getByTestId("nav").getAttribute("data-native-modal-background"),
+      "true",
+    );
+    assert.equal(
+      view.getByTestId("first").getAttribute("data-native-modal-background"),
+      null,
+    );
+    view.rerender(<App nested added />);
+    await waitFor(() => {
+      assert.equal(
+        view.getByTestId("new").getAttribute("data-native-modal-background"),
+        "true",
+      );
+      assert.equal(
+        view.getByTestId("first").getAttribute("data-native-modal-background"),
+        "true",
+      );
+      assert.equal(
+        view.getByTestId("child").getAttribute("data-native-modal-background"),
+        null,
+      );
+      assert.equal(
+        view
+          .getByTestId("child")
+          .closest('[data-native-modal-background="true"]'),
+        null,
+      );
+    });
+    assert.equal(
+      document.body.getAttribute("data-native-modal-background"),
+      null,
+    );
+    view.rerender(<App nested={false} added />);
+    await waitFor(() =>
+      assert.equal(
+        view.getByTestId("first").getAttribute("data-native-modal-background"),
+        null,
+      ),
+    );
+  } finally {
+    view.unmount();
+    if (descriptor)
+      Object.defineProperty(window.navigator, "userAgent", descriptor);
+    else Reflect.deleteProperty(window.navigator, "userAgent");
+  }
+  assert.equal(
+    background.getAttribute("data-native-modal-background"),
+    "previous",
+  );
+});

@@ -41,4 +41,30 @@ impl<R: Runtime> NightRecorder<R> {
         self.0.run_mobile_plugin("discard", payload).map_err(Into::into)
     }
     pub fn print_report(&self, payload: PrintReportRequest) -> crate::Result<Empty> { self.0.run_mobile_plugin("printReport", payload).map_err(Into::into) }
+
+    pub async fn health_status(&self) -> crate::Result<HealthAvailability> {
+        #[cfg(target_os = "ios")]
+        { self.0.run_mobile_plugin_async("healthStatus", Empty {}).await.map_err(Into::into) }
+        #[cfg(not(target_os = "ios"))]
+        { Ok(HealthAvailability { state: "unavailable".into() }) }
+    }
+    pub async fn read_health(&self, payload: HealthNightRequest) -> crate::Result<HealthNightResult> {
+        #[cfg(target_os = "ios")]
+        { self.0.run_mobile_plugin_async("readHealth", payload).await.map_err(Into::into) }
+        #[cfg(not(target_os = "ios"))]
+        { let _ = payload; Ok(HealthNightResult::unavailable()) }
+    }
+
+    pub async fn health_connect_status(&self) -> crate::Result<HealthAvailability> {
+        #[cfg(target_os = "android")]
+        { self.0.run_mobile_plugin_async("healthConnectStatus", Empty {}).await.map_err(Into::into) }
+        #[cfg(not(target_os = "android"))]
+        { Ok(HealthAvailability { state: "unavailable".into() }) }
+    }
+    pub async fn read_health_connect(&self, payload: HealthNightRequest) -> crate::Result<HealthNightResult> {
+        #[cfg(target_os = "android")]
+        { self.0.run_mobile_plugin_async("readHealthConnect", payload).await.map_err(Into::into) }
+        #[cfg(not(target_os = "android"))]
+        { let _ = payload; Ok(HealthNightResult::unavailable()) }
+    }
 }

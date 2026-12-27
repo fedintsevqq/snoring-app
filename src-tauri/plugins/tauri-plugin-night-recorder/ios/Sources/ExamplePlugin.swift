@@ -60,6 +60,25 @@ private final class ActiveNight {
 }
 
 class ExamplePlugin: Plugin {
+    private lazy var healthReader = HealthKitNightReader()
+
+    @objc public func healthStatus(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            invoke.resolve(["state": HealthKitNightReader.available ? "available" : "unavailable"] as [String: Any?])
+        }
+    }
+
+    @objc public func readHealth(_ invoke: Invoke) {
+        DispatchQueue.main.async {
+            do {
+                let args = try invoke.parseArgs(HealthKitNightArgs.self)
+                self.healthReader.read(args) { invoke.resolve($0) }
+            } catch {
+                invoke.resolve(["state": "error", "samples": [], "truncated": false, "failedKinds": []] as [String: Any?])
+            }
+        }
+    }
+
     private let queue = DispatchQueue(label: "local.night-recorder.capture", qos: .userInitiated)
     private var active: ActiveNight?
     private var terminal: NightSnapshot?
@@ -194,8 +213,9 @@ class ExamplePlugin: Plugin {
                     do { try self.convert(night, copy) }
                     catch {
                         night.acceptBuffers = false
-                        self.beginStop(night, error: (error as? NightFailure) == .limitReached
-                            ? NightFailure.limitReached.localizedDescription : "Native audio conversion or storage failed. Recording stopped.")
+                        let failure = error as? NightFailure
+                        self.beginStop(night, error: failure == .limitReached || failure == .insufficientStorage
+                            ? failure?.localizedDescription : "Native audio conversion or storage failed. Recording stopped.")
                     }
                 }
             }
@@ -215,7 +235,7 @@ class ExamplePlugin: Plugin {
             configuredEngine?.stop()
             active = nil
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            let errorMessage = "Could not start native microphone recording."
+            let errorMessage = (error as? NightFailure) == .insufficientStorage ? NightFailure.insufficientStorage.localizedDescription : "Could not start native microphone recording."
             if let id = createdId, let store = store {
                 try? store.writeManifest(id, NightManifest(state: "error", error: errorMessage, committedChunks: 0, committedFrames: 0))
                 terminal = NightSnapshot(id: id, state: "error", chunks: 0, frames: 0, error: errorMessage)
@@ -261,6 +281,7 @@ class ExamplePlugin: Plugin {
         var offset = 0
         while offset < bytes.count {
             guard night.chunks < NightWav.chunkLimit else { throw NightFailure.limitReached }
+            if night.pending.isEmpty { try night.store.checkAdmission(night.id, index: night.chunks) }
             let length = min(NightWav.payloadLimit - night.pending.count, bytes.count - offset)
             night.pending.append(bytes.subdata(in: offset..<(offset + length)))
             offset += length
@@ -271,10 +292,11 @@ class ExamplePlugin: Plugin {
 
     private func commit(_ night: ActiveNight) throws {
         guard !night.pending.isEmpty else { return }
-        try night.store.commit(night.id, index: night.chunks, pcm: night.pending)
+        let safe = try night.store.commit(night.id, index: night.chunks, pcm: night.pending)
         night.committedFrames += night.pending.count / 2
         night.chunks += 1
         night.pending.removeAll(keepingCapacity: true)
+        if !safe { throw NightFailure.insufficientStorage }
     }
 
     private func flushConverter(_ night: ActiveNight) throws {
@@ -362,7 +384,7 @@ class ExamplePlugin: Plugin {
         do { try flushConverter(night) }
         catch { if night.error == nil { night.error = "Final native audio conversion failed." } }
         do { try commit(night) }
-        catch { if night.error == nil { night.error = "The final native chunk could not be saved." } }
+        catch { if night.error == nil { night.error = (error as? NightFailure) == .insufficientStorage ? NightFailure.insufficientStorage.localizedDescription : "The final native chunk could not be saved." } }
         night.pending.removeAll()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         var state = night.error == nil ? "stopped" : "error"

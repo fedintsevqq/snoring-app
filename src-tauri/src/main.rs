@@ -40,6 +40,16 @@ struct SleepAssertion(Mutex<Option<u32>>);
 #[derive(Default)]
 struct DisplayAssertion(Mutex<Option<u32>>);
 
+#[cfg(any(target_os = "windows", test))]
+fn windows_execution_flags(system: bool, display: bool) -> u32 {
+    const ES_CONTINUOUS: u32 = 0x8000_0000;
+    const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+    const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
+    ES_CONTINUOUS
+        | (if system { ES_SYSTEM_REQUIRED } else { 0 })
+        | (if display { ES_DISPLAY_REQUIRED } else { 0 })
+}
+
 #[cfg(target_os = "windows")]
 fn windows_power(system: Option<bool>, display: Option<bool>) -> Result<(), String> {
     use std::sync::{mpsc, OnceLock};
@@ -50,19 +60,18 @@ fn windows_power(system: Option<bool>, display: Option<bool>) -> Result<(), Stri
         std::thread::spawn(move || {
             #[link(name = "kernel32")]
             extern "system" { fn SetThreadExecutionState(es_flags: u32) -> u32; }
-            const CONTINUOUS: u32 = 0x80000000;
             let (mut current_system, mut current_display) = (false, false);
             while let Ok((system, display, reply)) = receiver.recv() {
                 let next_system = system.unwrap_or(current_system);
                 let next_display = display.unwrap_or(current_display);
-                let flags = CONTINUOUS | (if next_system { 1 } else { 0 }) | (if next_display { 2 } else { 0 });
+                let flags = windows_execution_flags(next_system, next_display);
                 if unsafe { SetThreadExecutionState(flags) } == 0 { let _ = reply.send(Err("Windows power request failed.".into())); }
                 else {
                     current_system = next_system; current_display = next_display;
                     let _ = reply.send(Ok(()));
                 }
             }
-            unsafe { SetThreadExecutionState(CONTINUOUS); }
+            unsafe { SetThreadExecutionState(windows_execution_flags(false, false)); }
         });
         sender
     });
@@ -255,12 +264,15 @@ fn allow_display_sleep(state: State<'_, DisplayAssertion>) -> Result<(), String>
     { let _ = state; Ok(()) }
 }
 
+fn is_valid_export_name(default_name: &str) -> bool {
+    !default_name.is_empty()
+        && !default_name.contains('/')
+        && !default_name.contains('\\')
+        && !default_name.chars().any(char::is_control)
+}
+
 fn choose_export_path(default_name: &str) -> Result<Option<PathBuf>, String> {
-    if default_name.is_empty()
-        || default_name.contains('/')
-        || default_name.contains('\\')
-        || default_name.chars().any(char::is_control)
-    {
+    if !is_valid_export_name(default_name) {
         return Err("Недопустимое имя файла экспорта".to_string());
     }
 
@@ -459,4 +471,42 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("ошибка запуска приложения ХрапаНет");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_valid_export_name, windows_execution_flags};
+
+    #[test]
+    fn windows_execution_state_combines_independent_system_and_display_flags() {
+        assert_eq!(windows_execution_flags(false, false), 0x8000_0000);
+        assert_eq!(windows_execution_flags(true, false), 0x8000_0001);
+        assert_eq!(windows_execution_flags(false, true), 0x8000_0002);
+        assert_eq!(windows_execution_flags(true, true), 0x8000_0003);
+    }
+
+    #[test]
+    fn export_default_name_rejects_empty_paths_and_control_characters() {
+        for name in [
+            "",
+            "../night.webm",
+            r"..\night.webm",
+            "dir/night.webm",
+            "night\n.webm",
+            "night\0.webm",
+        ] {
+            assert!(!is_valid_export_name(name), "unexpected valid name: {name:?}");
+        }
+    }
+
+    #[test]
+    fn export_default_name_accepts_plain_filenames() {
+        for name in [
+            "night.webm",
+            "Night report 2026-12-26.json",
+            "\u{43d}\u{43e}\u{447}\u{44c}.webm",
+        ] {
+            assert!(is_valid_export_name(name), "unexpected invalid name: {name:?}");
+        }
+    }
 }

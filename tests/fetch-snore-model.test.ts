@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { writeFileSync } from "node:fs";
 import os from "node:os";
-import type { spawnSync } from "node:child_process";
+import { execFileSync, type spawnSync } from "node:child_process";
 import { parseSha256Sums } from "../scripts/fetch-snore-model.mjs";
 
 test("model fetcher parses SHA256SUMS paths and GNU binary markers", () => {
@@ -174,5 +174,24 @@ test("wrong release bytes never replace existing rhythm model; temporary downloa
     await assert.rejects(verifyLocalRhythm(directory), /pinned size\/SHA-256/);
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("YAMNet attribution tracks exact Git bytes regardless of Windows autocrlf", async () => {
+  for (const file of [
+    "public/models/yamnet/LICENSE-Apache-2.0.txt",
+    "public/models/yamnet/provenance.json",
+  ]) {
+    const attrs = execFileSync("git", ["check-attr", "text", "--", file], {
+      encoding: "utf8",
+    });
+    assert.match(attrs, /text: unset/);
+    const bytes = await readFile(file);
+    const gitBytes = execFileSync("git", ["show", "HEAD:" + file]);
+    assert.deepEqual(
+      bytes,
+      gitBytes,
+      "Attribution must retain the Git blob bytes: " + file,
+    );
   }
 });

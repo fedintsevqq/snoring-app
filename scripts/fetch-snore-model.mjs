@@ -445,7 +445,7 @@ export async function verifyPackaged(expectAst, expectRhythm) {
       (await sha256File(path.join(packed, "yamnet", name))) !==
       (await sha256File(path.join(root, "public", "models", "yamnet", name)))
     )
-      throw new Error("YAMNet attribution missing or changed.");
+      throw new Error(`YAMNet attribution missing or changed: ${name}.`);
   }
   const config = JSON.parse(
     await readFile(

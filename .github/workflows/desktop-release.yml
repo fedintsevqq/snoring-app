@@ -219,6 +219,10 @@ jobs:
         run: npm ci
       - name: Recheck packaged model payload before installer build
         run: node scripts/fetch-snore-model.mjs --verify-packaged ${{ inputs.include_ast && '--expect-ast' || '' }} ${{ inputs.include_rhythm && '--expect-rhythm' || '' }}
+      - name: Windows Rust check
+        run: cargo check --release --manifest-path src-tauri/Cargo.toml
+      - name: Windows Rust tests
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml
       - name: Build NSIS installer
         shell: pwsh
         run: |

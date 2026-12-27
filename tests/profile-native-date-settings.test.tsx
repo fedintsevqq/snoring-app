@@ -262,7 +262,7 @@ test("Mac recording notice warns about closing the application and sleep, not a 
         (await screen.findAllByRole("button", { name: "Записать ночь" }))[0],
       );
     const notice = await screen.findByText(
-      /не закрывайте приложение, не выключайте компьютер/,
+      /не закрывайте приложение, не выключайте устройство/,
     );
     assert.match(
       notice.textContent ?? "",

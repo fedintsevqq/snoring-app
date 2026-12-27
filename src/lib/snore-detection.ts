@@ -834,7 +834,7 @@ export async function attachSnoreDetection(
   if (!isValidModelScore(threshold))
     throw new Error("Порог детектора должен быть числом от 0 до 1.");
   if (!context.audioWorklet || typeof AudioWorkletNode === "undefined")
-    throw new Error("Этот браузер не поддерживает локальный анализ микрофона.");
+    throw new Error("Локальный анализ микрофона недоступен в этой среде.");
 
   const { encoder, headArtifact } = await loadSnoreBackend(options);
   const head = headArtifact.snore;

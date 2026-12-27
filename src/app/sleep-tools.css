@@ -1490,6 +1490,26 @@
   scroll-padding-block: 76px calc(142px + env(safe-area-inset-bottom, 0px));
 }
 
+/* Non-modal iOS keyboard pan can expose the layout viewport behind the
+   native status clock. Keep an opaque paint-only shield (no focusable content)
+   with the same visual viewport coordinate convention as native dialogs. */
+.native-mobile:not(
+    .native-android
+  )[data-native-ios-status-shield="true"]::before {
+  content: "";
+  position: fixed;
+  z-index: 60;
+  top: var(--native-ios-status-top, 0px);
+  left: 0;
+  right: 0;
+  height: min(
+    max(env(safe-area-inset-top, 0px), var(--native-ios-status-height, 64px)),
+    var(--native-ios-status-limit, 100vh)
+  );
+  background: var(--paper);
+  pointer-events: auto;
+}
+
 /* Medical safety copy must be high contrast in the night skin. */
 .night-detail-modal .sleep-safety-note,
 .night-detail-modal .detail-note {

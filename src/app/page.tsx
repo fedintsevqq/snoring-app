@@ -67,6 +67,7 @@ import { nightClockLabel, nightTimelineTime } from "@/lib/audio-timeline";
 import { recordingDurationMetric } from "@/lib/recording-duration-display";
 import { MobileTabBar } from "@/components/MobileTabBar";
 import { bindNativeAndroidIme } from "./native-android-ime";
+import { bindNativeIosStatusArea } from "./native-ios-status-area";
 import { JournalFactorIcon } from "@/components/JournalFactorIcon";
 import { AuroraBrandMark, AuroraIcon } from "@/components/AuroraIcon";
 import { MobileNightRecorder } from "@/components/MobileNightRecorder";
@@ -79,6 +80,11 @@ import {
 } from "@/lib/mobile-night-recorder";
 import { createAsyncLock } from "@/lib/async-lock";
 import { usesMacNativeServices } from "@/lib/desktop-platform";
+import {
+  platformCopy,
+  resolveCopyPlatform,
+  type CopyPlatform,
+} from "@/lib/platform-copy";
 import { createSingleFlight } from "@/lib/single-flight";
 import {
   getClockSnapshot,
@@ -361,11 +367,26 @@ export default function Home() {
     const root = document.getElementById("home");
     if (root) return bindNativeAndroidIme(root);
   }, [nativeAndroid]);
+  useEffect(() => {
+    if (nativeMobile && !nativeAndroid) {
+      const root = document.getElementById("home");
+      if (root) return bindNativeIosStatusArea(root);
+    }
+  }, [nativeMobile, nativeAndroid]);
   const desktopNativeServices = isTauri() && !nativeMobile;
   const macNativeServices = usesMacNativeServices(
     isTauri() && !nativeMobile,
     typeof navigator === "undefined" ? undefined : navigator.platform,
   );
+  const copyPlatform = hydrated
+    ? resolveCopyPlatform({
+        nativeApp: isTauri(),
+        nativeMobile,
+        platform: navigator.platform,
+        userAgent: navigator.userAgent,
+      })
+    : "unknown";
+  const copy = platformCopy(copyPlatform);
   const [page, setPage] = useState<Page>("overview");
   useEffect(() => {
     if (nativeMobile)
@@ -902,7 +923,9 @@ export default function Home() {
           settingsRef.current.keepAwake
         )
           setNotice({
-            text: "Браузер не смог удержать экран включённым. Во время записи не закрывайте вкладку и подключите устройство к питанию.",
+            text: desktopNativeServices
+              ? "Не удалось удержать экран включённым. Во время записи не закрывайте приложение и подключите устройство к питанию."
+              : "Браузер не смог удержать экран включённым. Во время записи не закрывайте вкладку и подключите устройство к питанию.",
             tone: "warning",
           });
       }
@@ -1103,7 +1126,7 @@ export default function Home() {
       setNotice({
         text: isEmbeddedPreview
           ? "Встроенное окно preview может блокировать микрофон. Откройте приложение в отдельной вкладке."
-          : "Запись через микрофон недоступна. Откройте сайт по HTTPS или используйте актуальный Safari/Chrome.",
+          : copy.microphoneUnavailable,
         tone: "error",
       });
       keepMotionSensorRef.current = false;
@@ -1518,7 +1541,7 @@ export default function Home() {
           void audioContextRef.current.close().catch(() => undefined);
         audioContextRef.current = null;
         setNotice({
-          text: "Запись продолжится, но анализ аудиосигнала недоступен в этом браузере.",
+          text: copy.analysisUnavailable,
           tone: "warning",
         });
       }
@@ -1774,7 +1797,7 @@ export default function Home() {
       const messages: Record<string, string> = {
         NotAllowedError: isEmbeddedPreview
           ? "Встроенное окно не получило разрешение на микрофон. Откройте preview в отдельной вкладке и разрешите доступ."
-          : "Нет доступа к микрофону. Разрешите запись в настройках системы или браузера.",
+          : copy.microphoneDenied,
         NotFoundError:
           "Микрофон не найден. Подключите его и попробуйте ещё раз.",
         NotReadableError:
@@ -2650,7 +2673,7 @@ export default function Home() {
               </b>
               <small>
                 {nativeMobile
-                  ? "Планирование и мелодии · будильник телефона отдельно"
+                  ? "Планирование и мелодии · системный будильник отдельно"
                   : enabledAlarmSchedules.length > 1
                     ? `${enabledAlarmSchedules.length} активных расписания · ближайший запуск зависит от выбранного дня`
                     : settings.alarm.enabled
@@ -2711,7 +2734,7 @@ export default function Home() {
             <p>
               {recordings.length
                 ? "Заполняйте дневник привычек: так со временем будет легче замечать личные закономерности."
-                : "Поставьте Mac или телефон на тумбочку, подключите к питанию и начните запись перед сном."}
+                : copy.firstNightTip}
             </p>
             <button
               onClick={() =>
@@ -2758,7 +2781,7 @@ export default function Home() {
           <EmptyNights onStart={() => setPage("record")} />
         )}
       </section>
-      <AppFooter persistent={persistent} />{" "}
+      <AppFooter persistent={persistent} platform={copyPlatform} />{" "}
     </>
   );
 
@@ -2781,7 +2804,7 @@ export default function Home() {
             <b>
               План сна · {settings.alarm.bedtime}–{settings.alarm.time}
             </b>
-            <small>Планирование; используйте будильник телефона</small>
+            <small>Планирование; используйте системный будильник</small>
           </span>
           <ChevronRight size={15} />
         </button>
@@ -2959,23 +2982,16 @@ export default function Home() {
               <Sun size={18} />
             </div>
             <h3>Подготовьте устройство</h3>
-            <p>
-              Положите его на тумбочку и подключите к питанию. Приложение
-              старается не дать устройству уснуть во время записи, но это
-              зависит от операционной системы.
-            </p>
+            <p>{copy.prepareDevice}</p>
           </div>
         </div>
         <div className="notice-disclaimer">
           <Info size={16} />
           <p>
-            <b>Важно</b> —{" "}
-            {desktopNativeServices
-              ? "не закрывайте приложение, не выключайте компьютер и не переводите его в сон. При закрытии приложения или переходе устройства в сон запись может прерваться."
-              : "не закрывайте вкладку браузера и не выключайте компьютер. Веб-браузер не может гарантировать запись при закрытой вкладке."}
+            <b>Важно</b> — {copy.recordingWarning}
           </p>
         </div>
-        <AppFooter persistent={persistent} />
+        <AppFooter persistent={persistent} platform={copyPlatform} />
       </>
     );
 
@@ -3136,7 +3152,7 @@ export default function Home() {
       ) : (
         <EmptyNights onStart={() => setPage("record")} />
       )}
-      <AppFooter persistent={persistent} />
+      <AppFooter persistent={persistent} platform={copyPlatform} />
     </>
   );
 
@@ -3251,7 +3267,7 @@ export default function Home() {
         </>
       )}
       <CardioReport recordings={recordings} journals={journals} now={now} />
-      <AppFooter persistent={persistent} />
+      <AppFooter persistent={persistent} platform={copyPlatform} />
     </>
   );
 
@@ -3312,7 +3328,7 @@ export default function Home() {
       ) : (
         <EmptyNights onStart={() => setPage("record")} />
       )}
-      <AppFooter persistent={persistent} />
+      <AppFooter persistent={persistent} platform={copyPlatform} />
     </>
   );
 
@@ -3529,8 +3545,8 @@ export default function Home() {
             </div>
             {nativeMobile ? (
               <p>
-                Источник выбирает система телефона. Нативная запись: PCM16,
-                моно, 16 кГц, около 115 МБ в час.
+                Источник микрофона выбирает система устройства. Нативная запись:
+                PCM16, моно, 16 кГц, около 115 МБ в час.
               </p>
             ) : (
               <div className="settings-control">
@@ -3612,6 +3628,7 @@ export default function Home() {
             {!nativeMobile && (
               <>
                 <MicrophoneTest
+                  platform={copyPlatform}
                   deviceId={settings.deviceId}
                   disabled={mode !== "idle"}
                   onDevicesChange={() =>
@@ -3643,8 +3660,8 @@ export default function Home() {
                   </div>
                   <small>
                     Ориентировочно{" "}
-                    {((settings.bitrate * 3600) / 8 / 1_000_000).toFixed(1)} МБ
-                    за 1 час. Реальный размер зависит от браузера и кодека.
+                    {((settings.bitrate * 3600) / 8 / 1_000_000).toFixed(1)} МБ{" "}
+                    {copy.audioSizeHint}
                   </small>
                 </div>
               </>
@@ -4266,7 +4283,9 @@ export default function Home() {
               onSave={(alarm) => persistSettings({ ...settings, alarm })}
             />
           )}
-          {page === "settings" && <AppFooter persistent={persistent} />}
+          {page === "settings" && (
+            <AppFooter persistent={persistent} platform={copyPlatform} />
+          )}
         </div>
       </div>
       {nativeMobile && <MobileTabBar page={page} onNavigate={setPage} />}
@@ -4733,7 +4752,13 @@ function PageHeading({
     </div>
   );
 }
-function AppFooter({ persistent }: { persistent: boolean | null }) {
+function AppFooter({
+  persistent,
+  platform,
+}: {
+  persistent: boolean | null;
+  platform: CopyPlatform;
+}) {
   return (
     <footer className="page-footer">
       <span>
@@ -4745,11 +4770,7 @@ function AppFooter({ persistent }: { persistent: boolean | null }) {
       </span>
       <span>
         <ShieldCheck size={13} />
-        {persistent === true
-          ? "Браузер пометил хранилище как постоянное"
-          : persistent === false
-            ? "Браузер может очистить хранилище автоматически"
-            : "Статус хранилища неизвестен"}
+        {platformCopy(platform).storageStatus(persistent)}
       </span>
     </footer>
   );
@@ -4804,12 +4825,14 @@ function ToggleRow({
   );
 }
 function MicrophoneTest({
+  platform,
   deviceId,
   disabled,
   onDevicesChange,
   onTestingChange,
   onNotice,
 }: {
+  platform: CopyPlatform;
   deviceId: string;
   disabled: boolean;
   onDevicesChange: () => void;
@@ -4935,7 +4958,7 @@ function MicrophoneTest({
         const result =
           peakRef.current >= 0.02
             ? "Сигнал микрофона заметен. Это только проверка входа, не анализ храпа."
-            : "Сигнал очень тихий. Попробуйте приблизить устройство и проверить уровень снова.";
+            : "Сигнал очень тихий. Приблизьте микрофон к источнику звука и проверьте уровень снова.";
         stopTest(result);
       }, 5_000);
     } catch (error) {
@@ -4946,7 +4969,7 @@ function MicrophoneTest({
       setPhase("done");
       const text =
         error instanceof DOMException && error.name === "NotAllowedError"
-          ? "Нет разрешения на микрофон. Разрешите доступ в настройках браузера или macOS."
+          ? platformCopy(platform).microphoneDenied
           : error instanceof Error
             ? error.message
             : "Не удалось проверить микрофон.";
@@ -5321,7 +5344,7 @@ function PersonalizationSettings() {
       <b>Локальная персонализация</b>
       <small>
         {count === null
-          ? "Данные доступны только в локальном хранилище браузера."
+          ? "Данные доступны только в локальном хранилище на этом устройстве."
           : `${count} из максимум 100 явно размеченных пограничных окон.`}{" "}
         Для обучения нужно не менее двух примеров каждого класса. После явных
         оценок минимум из двух ночных записей персонально калибруется и порог
@@ -5742,7 +5765,7 @@ function NightDetail({
       };
       const failed = () => {
         cleanup();
-        reject(new Error("Браузер не смог прочитать аудиофайл этой записи."));
+        reject(new Error("Не удалось прочитать аудиофайл этой записи."));
       };
       const cancel = () => {
         cleanup();
@@ -5944,7 +5967,7 @@ function NightDetail({
               if (url) {
                 setPlaying(false);
                 setPlaybackError(
-                  "Не удалось загрузить аудио. Проверьте, что запись полностью сохранена и формат поддерживается браузером.",
+                  "Не удалось загрузить аудио. Проверьте, что запись полностью сохранена и формат поддерживается на этом устройстве.",
                 );
               }
             }}

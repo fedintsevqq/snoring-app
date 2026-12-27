@@ -2053,7 +2053,7 @@ test("microphone permission denial is explained and never creates an empty recor
 
     assert.ok(
       await screen.findByText(
-        "Нет доступа к микрофону. Разрешите запись в настройках системы или браузера.",
+        "Нет доступа к микрофону. Разрешите доступ в настройках браузера и проверьте настройки системы.",
       ),
     );
     assert.equal(mediaRequests, 1);

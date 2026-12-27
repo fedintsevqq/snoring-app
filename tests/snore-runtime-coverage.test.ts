@@ -439,7 +439,7 @@ test("worklet unsupported rejects before any network request", async (t) => {
   });
   await assert.rejects(
     attachSnoreDetection({} as AudioContext, {} as MediaStream, () => {}),
-    /не поддерживает/,
+    { message: "Локальный анализ микрофона недоступен в этой среде." },
   );
   assert.equal(request.mock.callCount(), 0);
 });

@@ -34,7 +34,8 @@
     "longDescription": "Личный дневник ночных записей. Аудио сохраняется только на этом устройстве.",
     "macOS": {
       "minimumSystemVersion": "12.3",
-      "infoPlist": "Info.plist"
+      "infoPlist": "Info.plist",
+      "entitlements": "Entitlements.plist"
     }
   }
 }

@@ -1803,3 +1803,47 @@ test("v2 migration drops partner fields without deleting legacy personalization"
   });
   upgraded.close();
 });
+
+test("audio export prefers a stored audio chunk MIME and safely falls back to metadata", async () => {
+  const store = await import("../src/lib/recordings");
+  const cases = [
+    {
+      metadata: "audio/mp4",
+      parts: ["application/octet-stream", "audio/webm;codecs=opus"],
+      expected: "audio/webm;codecs=opus",
+    },
+    {
+      metadata: "audio/mp4",
+      parts: ["application/octet-stream", ""],
+      expected: "audio/mp4",
+    },
+    {
+      metadata: null as unknown as string,
+      parts: ["", "application/octet-stream"],
+      expected: "audio/webm",
+    },
+    {
+      metadata: "application/octet-stream",
+      parts: ["", "application/octet-stream"],
+      expected: "audio/webm",
+    },
+  ];
+  for (const [index, item] of cases.entries()) {
+    const id = "mime-export-" + index;
+    await store.createRecording({
+      id,
+      startedAt: 1,
+      duration: 10,
+      size: 2,
+      mimeType: item.metadata,
+      status: "ready",
+      samples: [],
+    });
+    for (const [part, type] of item.parts.entries()) {
+      await store.savePart(id, part, new Blob([String(part)], { type }));
+    }
+    const result = await store.exportRecording(id);
+    assert.equal(result.blob.type, item.expected);
+    assert.equal(await result.blob.text(), "01");
+  }
+});

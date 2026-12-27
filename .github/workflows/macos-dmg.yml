@@ -1,9 +1,6 @@
 name: Unsigned macOS DMG
 
 on:
-  push:
-    branches:
-      - arena/01e6bee2-snoring-app
   workflow_dispatch:
 
 permissions:
@@ -24,24 +21,25 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Download and verify AST v6.2
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: npm run model:fetch
+
       - name: Set up Rust toolchain and target
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
+      - name: Build YAMNet-only frontend
+        run: npm run build
+      - name: Verify static model payload and frozen build hook
+        run: node scripts/fetch-snore-model.mjs --verify-packaged
       - name: Build unsigned DMG
-        run: npm run desktop:build -- --target ${{ matrix.rust_target }}
+        run: npx tauri build --config src-tauri/security.generated.conf.json --target ${{ matrix.rust_target }} --bundles dmg
       - name: Verify DMG image
         shell: bash
         run: |
@@ -57,7 +55,7 @@ jobs:
             shasum -a 256 "$image" | tee "$image.sha256"
           done
       - name: Upload DMG artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xrapa-macos-${{ matrix.arch }}-unsigned
           path: src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg

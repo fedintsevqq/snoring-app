@@ -1,0 +1,92 @@
+/* Aurora: compact, quiet night-skin tiles with consistent outline glyphs.
+   Color supplements the existing visible text/current/pressed semantics. */
+.aurora-icon {
+  --aurora-tile: #171f33;
+  --aurora-edge: #34425e;
+  --aurora-ink: #d7e3f6;
+  --aurora-accent: #8fe6f7;
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: middle;
+  color: var(--aurora-ink);
+  pointer-events: none;
+}
+.aurora-icon[data-aurora-tone="violet"] {
+  --aurora-accent: #c3adff;
+}
+.aurora-icon .aurora-tile {
+  fill: var(--aurora-tile);
+  stroke: var(--aurora-edge);
+}
+.aurora-icon .aurora-rim {
+  stroke: var(--aurora-accent);
+  opacity: 0.62;
+}
+.aurora-icon .aurora-glyph {
+  color: var(--aurora-ink);
+  fill: none;
+}
+.mobile-glass-tab[aria-current="page"] .aurora-icon,
+.nav-link[aria-current="page"] .aurora-icon,
+.journal-flag[aria-pressed="true"] .aurora-icon {
+  --aurora-tile: #24334e;
+  --aurora-edge: #526a8c;
+  --aurora-ink: var(--aurora-accent);
+}
+.mobile-glass-tab[aria-current="page"] .aurora-icon .aurora-glyph,
+.nav-link[aria-current="page"] .aurora-icon .aurora-glyph,
+.journal-flag[aria-pressed="true"] .aurora-icon .aurora-glyph {
+  color: var(--aurora-ink);
+  stroke-width: 2.15;
+}
+.mobile-glass-tab {
+  min-height: 60px;
+  gap: 3px;
+}
+.nav-link .aurora-icon {
+  width: 30px;
+  height: 30px;
+}
+.journal-flag .aurora-icon {
+  width: 28px;
+  height: 28px;
+}
+/* Compact tags are read-only annotated text, not additional icon controls. */
+.journal-tags .aurora-icon {
+  width: 18px;
+  height: 18px;
+}
+.journal-tags .aurora-icon .aurora-tile,
+.journal-tags .aurora-icon .aurora-rim {
+  display: none;
+}
+.brand .brand-mark {
+  background: linear-gradient(145deg, #080f24, #171a3c);
+  border: 1px solid #526a8c;
+  box-shadow: none;
+}
+@media (prefers-contrast: more) {
+  .aurora-icon {
+    --aurora-edge: #9daac2;
+    --aurora-ink: #f0f5ff;
+  }
+  .aurora-icon .aurora-rim {
+    opacity: 1;
+  }
+}
+@media (forced-colors: active) {
+  .aurora-icon .aurora-tile {
+    stroke: ButtonText;
+    fill: ButtonFace;
+  }
+  .aurora-icon .aurora-glyph {
+    color: ButtonText;
+  }
+  .aurora-icon .aurora-rim,
+  .aurora-crest-wave {
+    stroke: ButtonText;
+  }
+  .aurora-crest-moon {
+    fill: ButtonText;
+  }
+}

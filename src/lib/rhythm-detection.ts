@@ -303,16 +303,30 @@ export async function loadRhythm(
     }
     return {
       async score(features) {
-        if (features.length !== 12 * DIM)
+        if (features.length !== 12 * DIM || !features.every(Number.isFinite))
           throw new Error("Invalid rhythm features");
         const tensor = new ort.Tensor("float32", features, [1, 12, DIM]);
         try {
-          const out = await session.run({ features: tensor });
-          const p = Number(out.probability?.data[0]);
-          out.probability?.dispose();
-          if (!Number.isFinite(p) || p < 0 || p > 1)
-            throw new Error("Invalid rhythm probability");
-          return p;
+          const out = await session.run({ features: tensor }, ["probability"]);
+          try {
+            // The pinned v7.2 model emits one probability with shape [1, 1].
+            const probability = out.probability;
+            if (
+              !probability ||
+              probability.dims.length !== 2 ||
+              probability.dims[0] !== 1 ||
+              probability.dims[1] !== 1 ||
+              probability.data.length !== 1
+            )
+              throw new Error("Invalid rhythm probability shape");
+            const p = probability.data[0];
+            if (typeof p !== "number" || !Number.isFinite(p) || p < 0 || p > 1)
+              throw new Error("Invalid rhythm probability");
+            return p;
+          } finally {
+            // Reject malformed outputs without leaking any returned tensors.
+            for (const result of new Set(Object.values(out))) result.dispose();
+          }
         } finally {
           tensor.dispose();
         }

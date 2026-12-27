@@ -1,0 +1,392 @@
+name: Stage QA beta draft
+
+on:
+  workflow_dispatch:
+    inputs:
+      desktop_run_id:
+        description: Successful Desktop release installers run with qa_beta enabled
+        required: true
+        type: string
+      mobile_run_id:
+        description: Successful Mobile development builds run with stable Android QA key
+        required: true
+        type: string
+      beta_tag:
+        description: QA draft tag (for example qa-v0.1.0-beta.1)
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: qa-beta-stage-${{ inputs.beta_tag }}
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    name: Verify cross-platform QA artifacts and stage a draft only
+    if: github.repository == 'fedintsevqq/snoring-app' && github.ref == 'refs/heads/feat/mobile-local'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Validate both successful source runs and artifact inventory
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.beta_tag }}
+          DESKTOP_RUN: ${{ inputs.desktop_run_id }}
+          MOBILE_RUN: ${{ inputs.mobile_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/feat/mobile-local
+          test "$GH_REPO" = fedintsevqq/snoring-app
+          [[ "$TAG" =~ ^qa-v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]
+          [[ "$DESKTOP_RUN" =~ ^[1-9][0-9]*$ && "$MOBILE_RUN" =~ ^[1-9][0-9]*$ ]]
+          test "$DESKTOP_RUN" != "$MOBILE_RUN"
+          desktop="$(gh api "repos/$GH_REPO/actions/runs/$DESKTOP_RUN")"
+          mobile="$(gh api "repos/$GH_REPO/actions/runs/$MOBILE_RUN")"
+          validate_run() {
+            jq -e --arg repo "$GH_REPO" --arg path "$2" '
+              .head_repository.full_name == $repo and
+              .repository.full_name == $repo and
+              .head_branch == "feat/mobile-local" and
+              .path == $path and .status == "completed" and .conclusion == "success" and
+              (.head_sha | test("^[0-9a-f]{40}$")) and (.run_attempt >= 1)
+            ' <<< "$1" >/dev/null
+          }
+          validate_run "$desktop" .github/workflows/desktop-release.yml
+          validate_run "$mobile" .github/workflows/mobile-ci.yml
+          test "$(jq -r .event <<< "$desktop")" = workflow_dispatch
+          jq -e '.event == "push" or .event == "workflow_dispatch"' <<< "$mobile" >/dev/null
+          desktop_head="$(jq -r .head_sha <<< "$desktop")"
+          mobile_head="$(jq -r .head_sha <<< "$mobile")"
+          test "$desktop_head" = "$mobile_head"
+          require_job() {
+            jq -e --arg name "$2" --arg result "$3" '
+              [.[] | select(.name == $name)] |
+              length == 1 and .[0].status == "completed" and .[0].conclusion == $result
+            ' <<< "$1" >/dev/null
+          }
+          jobs_for() {
+            local run="$1" attempt="$2"
+            gh api --paginate "repos/$GH_REPO/actions/runs/$run/attempts/$attempt/jobs?per_page=100" |
+              jq -s '[.[].jobs[]]'
+          }
+          desktop_jobs="$(jobs_for "$DESKTOP_RUN" "$(jq -r .run_attempt <<< "$desktop")")"
+          mobile_jobs="$(jobs_for "$MOBILE_RUN" "$(jq -r .run_attempt <<< "$mobile")")"
+          for name in "Release quality gate" "Build verified static frontend" "macOS Apple Silicon" "macOS Intel" "Windows x64" "Linux x64"; do
+            require_job "$desktop_jobs" "$name" success
+          done
+          # No proprietary AST/rhythm payload may be staged by this QA path.
+          require_job "$desktop_jobs" "Verify explicitly selected models" skipped
+          for name in "Mobile frontend checks" "Android ARM64 debug APK" "iOS Apple Silicon simulator (unsigned)"; do
+            require_job "$mobile_jobs" "$name" success
+          done
+          artifacts_for() {
+            gh api --paginate "repos/$GH_REPO/actions/runs/$1/artifacts?per_page=100" |
+              jq -s '[.[].artifacts[]]'
+          }
+          require_artifact() {
+            jq -e --arg name "$2" '
+              [.[] | select(.name == $name)] | length == 1 and
+              .[0].expired == false and .[0].size_in_bytes > 0 and
+              (.[0].digest | test("^sha256:[0-9a-f]{64}$"))
+            ' <<< "$1" >/dev/null
+          }
+          desktop_artifacts="$(artifacts_for "$DESKTOP_RUN")"
+          mobile_artifacts="$(artifacts_for "$MOBILE_RUN")"
+          for arch in macos-arm64 macos-x64 windows-x64 linux-x64; do
+            require_artifact "$desktop_artifacts" "xrapa-qa-$arch"
+          done
+          jq -e 'all(.[]; .name != "ast-v6-model" and (.name | startswith("xrapa-release-") | not))' <<< "$desktop_artifacts" >/dev/null
+          require_artifact "$mobile_artifacts" android-arm64-debug-apk-stable-qa
+          require_artifact "$mobile_artifacts" ios-arm64-unsigned-simulator
+          {
+            printf 'head=%s\n' "$desktop_head"
+            printf 'desktop_run=%s\n' "$DESKTOP_RUN"
+            printf 'mobile_run=%s\n' "$MOBILE_RUN"
+            printf 'tag=%s\n' "$TAG"
+          } >> "$GITHUB_OUTPUT"
+      - name: Download verified macOS Apple Silicon artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: xrapa-qa-macos-arm64
+          run-id: ${{ steps.source.outputs.desktop_run }}
+          github-token: ${{ github.token }}
+          path: raw/macos-arm64
+      - name: Download verified macOS Intel artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: xrapa-qa-macos-x64
+          run-id: ${{ steps.source.outputs.desktop_run }}
+          github-token: ${{ github.token }}
+          path: raw/macos-x64
+      - name: Download verified Windows artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: xrapa-qa-windows-x64
+          run-id: ${{ steps.source.outputs.desktop_run }}
+          github-token: ${{ github.token }}
+          path: raw/windows-x64
+      - name: Download verified Linux artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: xrapa-qa-linux-x64
+          run-id: ${{ steps.source.outputs.desktop_run }}
+          github-token: ${{ github.token }}
+          path: raw/linux-x64
+      - name: Download stable Android QA debug artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: android-arm64-debug-apk-stable-qa
+          run-id: ${{ steps.source.outputs.mobile_run }}
+          github-token: ${{ github.token }}
+          path: raw/android
+      - name: Download unsigned iOS simulator artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ios-arm64-unsigned-simulator
+          run-id: ${{ steps.source.outputs.mobile_run }}
+          github-token: ${{ github.token }}
+          path: raw/ios
+      - name: Verify exact asset inventory and checksums before staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          # BEGIN QA ASSET VERIFIER
+          import hashlib
+          import re
+          import shutil
+          import stat
+          import zipfile
+          from pathlib import Path, PurePosixPath
+
+          raw = Path("raw")
+          stage = Path("verified")
+          expected_dirs = {"macos-arm64", "macos-x64", "windows-x64", "linux-x64", "android", "ios"}
+
+          def require(ok, message):
+              if not ok:
+                  raise SystemExit(message)
+
+          def sha(path):
+              digest = hashlib.sha256()
+              with path.open("rb") as stream:
+                  for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              return digest.hexdigest()
+
+          def inventory(base):
+              result = {}
+              for path in base.rglob("*"):
+                  mode = path.lstat().st_mode
+                  require(not stat.S_ISLNK(mode), "Unexpected artifact symlink")
+                  if stat.S_ISREG(mode):
+                      relative = path.relative_to(base).as_posix()
+                      require(path.stat().st_size > 0, "Empty artifact file")
+                      result[relative] = path
+                  else:
+                      require(stat.S_ISDIR(mode), "Unexpected artifact special file")
+              return result
+
+          def check_name(name):
+              require(re.fullmatch(r"[\w.+ -]{1,200}", name) is not None and
+                      not name.startswith((".", "-")) and name == name.strip(),
+                      "Unsafe release asset name")
+
+          def verify_manifest(path, assets):
+              require(path.stat().st_size < 65536, "Unexpectedly large checksum manifest")
+              seen = set()
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  match = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", line)
+                  require(match is not None, "Invalid checksum manifest format")
+                  digest, name = match.groups()
+                  check_name(name)
+                  require(name in assets and name not in seen, "Unexpected/duplicate checksum member")
+                  require(sha(assets[name]) == digest, "Desktop asset checksum mismatch")
+                  seen.add(name)
+              require(seen == set(assets), "Missing checksum entries")
+
+          def inspect_mobile_zip(path, required):
+              # Never extract or execute application data. Reject obvious unsafe/private payloads.
+              with zipfile.ZipFile(path) as archive:
+                  names = set()
+                  valid = False
+                  for member in archive.infolist():
+                      name = member.filename
+                      parts = PurePosixPath(name).parts
+                      require(name and not name.startswith("/") and "\\" not in name and
+                              ".." not in parts and name not in names, "Unsafe/duplicate ZIP entry")
+                      require(not name.lower().endswith((".onnx", ".safetensors", ".pt", ".pth", ".wav", ".m4a", ".webm")),
+                              "Disallowed private model/audio payload")
+                      names.add(name)
+                      valid = valid or required(name)
+                  require(valid, "Mobile archive missing expected app structure")
+                  require(archive.testzip() is None, "Corrupt mobile archive")
+
+          require(raw.is_dir() and not raw.is_symlink(), "Missing raw artifacts")
+          require({p.name for p in raw.iterdir()} == expected_dirs, "Unexpected platform artifact directory")
+          require(all(p.is_dir() and not p.is_symlink() for p in raw.iterdir()), "Invalid platform directory")
+          planned = {}
+
+          def plan(source, name):
+              check_name(name)
+              require(name not in planned, "Colliding release asset basename")
+              planned[name] = source
+
+          for platform in ("macos-arm64", "macos-x64", "windows-x64", "linux-x64"):
+              files = inventory(raw / platform)
+              prefix = "xrapa-qa-" + platform + "-"
+              require(all("/" not in name for name in files), "Unexpected nested desktop artifact")
+              if platform.startswith("macos"):
+                  assets = {n: p for n, p in files.items() if n.startswith(prefix) and n.endswith(".dmg")}
+                  require(len(assets) == 1, "Expected one QA DMG")
+                  name = next(iter(assets))
+                  checksum = name + ".sha256"
+                  require(set(files) == {name, checksum}, "Unexpected macOS artifact")
+                  verify_manifest(files[checksum], assets)
+                  plan(files[name], name)
+                  plan(files[checksum], checksum)
+              else:
+                  extensions = ("-setup.exe",) if platform == "windows-x64" else (".deb", ".AppImage")
+                  assets = {n: p for n, p in files.items() if n.startswith(prefix) and n.endswith(extensions)}
+                  require(all(sum(name.endswith(ext) for name in assets) == 1 for ext in extensions),
+                          "Missing or ambiguous QA installer")
+                  require(set(files) == set(assets) | {"SHA256SUMS"}, "Unexpected desktop artifact")
+                  verify_manifest(files["SHA256SUMS"], assets)
+                  for name, path in assets.items():
+                      plan(path, name)
+                  plan(files["SHA256SUMS"], prefix + "SHA256SUMS")
+
+          android = inventory(raw / "android")
+          ios = inventory(raw / "ios")
+          apk = "universal/debug/app-universal-debug.apk"
+          simulator = "xrapanet-ios-simulator.zip"
+          require(set(android) == {apk} and set(ios) == {simulator}, "Unexpected mobile artifact")
+          inspect_mobile_zip(android[apk], lambda n: n == "AndroidManifest.xml")
+          inspect_mobile_zip(ios[simulator], lambda n: n.endswith(".app/Info.plist"))
+          mobile = {
+              "xrapa-qa-android-arm64-debug.apk": android[apk],
+              "xrapa-qa-ios-arm64-simulator.zip": ios[simulator],
+          }
+          for name, path in mobile.items():
+              plan(path, name)
+
+          # Create staged files only after all source assets passed validation.
+          stage.mkdir(exist_ok=False)
+          for name, source in sorted(planned.items()):
+              target = stage / name
+              shutil.copyfile(source, target)
+              require(sha(source) == sha(target), "Staging copy checksum mismatch")
+          for name in mobile:
+              target = stage / name
+              (stage / (name + ".sha256")).write_text(sha(target) + "  " + name + "\n", encoding="utf-8")
+          print("Verified", len(list(stage.iterdir())), "QA release files.")
+          # END QA ASSET VERIFIER
+          PY
+      - name: Stage immutable QA draft only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.source.outputs.tag }}
+          HEAD: ${{ steps.source.outputs.head }}
+          DESKTOP_RUN: ${{ steps.source.outputs.desktop_run }}
+          MOBILE_RUN: ${{ steps.source.outputs.mobile_run }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^qa-v[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]
+          # Git tags already pointing elsewhere must never be replaced.
+          refs="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG")"
+          jq -e --arg ref "refs/tags/$TAG" --arg head "$HEAD" '
+            [.[] | select(.ref == $ref)] |
+            length == 0 or (length == 1 and .[0].object.type == "commit" and .[0].object.sha == $head)
+          ' <<< "$refs" >/dev/null
+          find_release() {
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
+              jq -s --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)]'
+          }
+          require_draft() {
+            jq -e --arg tag "$TAG" --arg head "$HEAD" '
+              .tag_name == $tag and .draft == true and .prerelease == true and
+              .target_commitish == $head
+            ' <<< "$1" >/dev/null
+          }
+          releases="$(find_release)"
+          count="$(jq length <<< "$releases")"
+          test "$count" -le 1
+          if test "$count" -eq 0; then
+            cat > qa-notes.md <<NOTES
+          Internal QA beta only; this is a draft, not a public release.
+
+          Source commit: $HEAD
+          Desktop Actions run: $DESKTOP_RUN
+          Mobile Actions run: $MOBILE_RUN
+
+          - macOS: locally ad-hoc signed; not notarized.
+          - Windows: unsigned NSIS per-user installation; OS warnings can still appear.
+          - Linux: DEB and AppImage with SHA-256 checksums.
+          - Android: stable QA debug key; not a production or store build.
+          - iOS: unsigned ARM64 simulator ZIP; cannot install on a physical iPhone.
+          - Local YAMNet QA only; no private AST/rhythm model weights or user recordings.
+          - Acoustic screening only; not a medical diagnosis. Manual review required.
+          NOTES
+            gh release create "$TAG" --draft --prerelease --target "$HEAD" --title "XrapaNet $TAG (internal QA)" --notes-file qa-notes.md
+            releases="$(find_release)"
+            test "$(jq length <<< "$releases")" = 1
+          fi
+          release="$(jq -c '.[0]' <<< "$releases")"
+          require_draft "$release"
+          release_id="$(jq -r .id <<< "$release")"
+          [[ "$release_id" =~ ^[1-9][0-9]*$ ]]
+          current_release() {
+            gh api "repos/$GH_REPO/releases/$release_id"
+          }
+          assets_json() {
+            gh api --paginate "repos/$GH_REPO/releases/$release_id/assets?per_page=100" | jq -s 'add // []'
+          }
+
+          # Resume only a matching draft; pre-existing files must match by SHA256.
+          # Never overwrite, delete, publish, or upload to a different release.
+          require_draft "$(current_release)"
+          existing="$(assets_json)"
+          jq -e '[.[].name] | length == (unique | length)' <<< "$existing" >/dev/null
+          while IFS= read -r entry; do
+            name="$(jq -r .name <<< "$entry")"
+            [[ "$name" != */* && "$name" != .* ]]
+            test -f "verified/$name" && test ! -L "verified/$name"
+            digest="sha256:$(sha256sum "verified/$name" | cut -d' ' -f1)"
+            test "$(jq -r .digest <<< "$entry")" = "$digest"
+          done < <(jq -c '.[]' <<< "$existing")
+
+          while IFS= read -r -d '' asset; do
+            require_draft "$(current_release)"
+            name="$(basename "$asset")"
+            digest="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
+            existing="$(assets_json)"
+            matches="$(jq -c --arg name "$name" '[.[] | select(.name == $name)]' <<< "$existing")"
+            count="$(jq length <<< "$matches")"
+            test "$count" -le 1
+            if test "$count" -eq 1; then
+              test "$(jq -r '.[0].digest' <<< "$matches")" = "$digest"
+            else
+              gh release upload "$TAG" "$asset"
+            fi
+          done < <(find verified -maxdepth 1 -type f -print0 | sort -z)
+
+          require_draft "$(current_release)"
+          existing="$(assets_json)"
+          test "$(jq length <<< "$existing")" = "$(find verified -maxdepth 1 -type f | wc -l | tr -d ' ')"
+          while IFS= read -r -d '' asset; do
+            name="$(basename "$asset")"
+            digest="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
+            jq -e --arg name "$name" --arg digest "$digest" '
+              [.[] | select(.name == $name and .digest == $digest)] | length == 1
+            ' <<< "$existing" >/dev/null
+          done < <(find verified -maxdepth 1 -type f -print0)
+          printf 'Verified QA draft (not published): %s\n' "$(jq -r .html_url <<< "$(current_release)")" >> "$GITHUB_STEP_SUMMARY"

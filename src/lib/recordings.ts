@@ -1,3 +1,6 @@
+import { isAbpmSession, type AbpmSession } from "./abpm";
+import { isValidVitals, type Vitals } from "./bp-correlation";
+import { isCardioAcoustics, type CardioAcoustics } from "./cardio-values";
 import {
   clusterCentroid,
   diarizeBedPartner,
@@ -33,6 +36,7 @@ export type SnoreEvent = {
   model: string;
   userReview?: SnoreEventReview;
   userNote?: string;
+  acoustics?: CardioAcoustics;
   /** Retained only for borderline review windows and local opt-in adaptation. */
   personalizationEmbedding?: number[];
   partnerEmbedding?: number[];
@@ -65,22 +69,38 @@ export type Recording = {
   startedAt: number;
   lastActivityAt?: number;
   endedAt?: number;
+  /** Paused recorder time omits wall-clock intervals; absolute event alignment is unsafe. */
+  audioClockDiscontinuous?: boolean;
   recoveryPending?: boolean;
   duration: number;
   size: number;
   mimeType: string;
   status: RecordingStatus;
   samples: SoundSample[];
+  /** Среднеквадратичная амплитуда каждой полной секунды по шкале AST. */
+  cardioRms?: number[];
   /** Optional wearable/HealthKit time series; kept local and aligned by epoch-ms timestamp. */
   biometrics?: BiometricSample[];
+  abpm?: AbpmSession;
   snoreEvents?: SnoreEvent[];
   /** Optional outputs from future audio-pattern heads; never interpreted as a diagnosis. */
   respiratoryAcousticEvents?: RespiratoryAcousticEvent[];
   snoreReviewCandidates?: SnoreReviewCandidate[];
   snoreAnalysisStatus?: SnoreAnalysisStatus;
   snoreAnalysisCoverage?: number;
+  snoreAnalysisModelVersion?: string;
   note?: string;
 };
+export function hasContinuousAudioClock(recording: Recording): boolean {
+  if (recording.audioClockDiscontinuous === true) return false;
+  return (
+    recording.endedAt === undefined ||
+    (Number.isFinite(recording.endedAt) &&
+      Math.abs(
+        recording.endedAt - recording.startedAt - recording.duration * 1000,
+      ) <= 10_000)
+  );
+}
 export const SLEEP_DEVICE_OPTIONS = [
   { id: "nasal_aid", label: "Назальная полоска / расширитель" },
   {
@@ -96,6 +116,8 @@ export type SleepDeviceId = (typeof SLEEP_DEVICE_OPTIONS)[number]["id"];
 
 export type NightJournal = {
   recordingId: string;
+  eveningVitals?: Vitals;
+  morningVitals?: Vitals;
   alcohol: boolean;
   caffeine: boolean;
   lateMeal: boolean;
@@ -166,8 +188,63 @@ type AudioPart = {
   key: string;
   recordingId: string;
   index: number;
-  data: Blob;
-};
+  nativeSha256?: string;
+} & (
+  { data: Blob; mimeType?: never } | { data: ArrayBuffer; mimeType: string }
+);
+
+function audioPartSize(part: AudioPart | undefined): number {
+  return part
+    ? typeof part.mimeType === "string"
+      ? part.data.byteLength
+      : part.data.size
+    : 0;
+}
+
+function audioPartBlob(part: AudioPart): Blob {
+  return typeof part.mimeType === "string"
+    ? new Blob([part.data], { type: part.mimeType })
+    : part.data;
+}
+
+function assembleAudioParts(parts: AudioPart[], recordingMimeType = ""): Blob {
+  const chunks = parts.sort((a, b) => a.index - b.index).map(audioPartBlob);
+  const audioMime = /^audio\/[a-z0-9.+-]+(?:\s*;|$)/i;
+  const firstAudioType = chunks
+    .find((chunk) => audioMime.test(chunk.type.trim()))
+    ?.type.trim();
+  const metadata =
+    typeof recordingMimeType === "string" ? recordingMimeType.trim() : "";
+  return new Blob(chunks, {
+    type:
+      firstAudioType ?? (audioMime.test(metadata) ? metadata : "audio/webm"),
+  });
+}
+
+// Query by recording index first, with a primary-key fallback for WebKit's
+// Blob/index storage edge cases. Never scan all nights or mutate legacy rows.
+function readRecordingParts(
+  tx: IDBTransaction,
+  id: string,
+  complete: (parts: AudioPart[]) => void,
+) {
+  const store = tx.objectStore("parts");
+  const request = store.index("by-recording").getAll(IDBKeyRange.only(id));
+  request.onsuccess = () => {
+    const rows = request.result as AudioPart[];
+    if (rows.length && rows.some((part) => audioPartSize(part) > 0)) {
+      complete(rows);
+      return;
+    }
+    const fallback = store.getAll(IDBKeyRange.bound(`${id}:`, `${id}:\uffff`));
+    fallback.onsuccess = () =>
+      complete(
+        (fallback.result as AudioPart[]).filter(
+          (part) => part.recordingId === id,
+        ),
+      );
+  };
+}
 
 const DB_NAME = "hrapnet-local";
 const DB_VERSION = 3;
@@ -439,6 +516,12 @@ export const savePart = async (
   data: Blob,
   endSecond = (index + 1) * 10,
 ) => {
+  // MediaRecorder may return file-backed Blob handles. Materialize the bytes
+  // before opening an IndexedDB transaction, so WebKit cannot silently lose
+  // the external Blob backing while recording metadata still reports its size.
+  const bytes = await data.arrayBuffer();
+  if (bytes.byteLength !== data.size)
+    throw new Error("Не удалось прочитать полный аудиофрагмент.");
   const db = await openDb();
   return new Promise<void>((resolve, reject) => {
     let tx: IDBTransaction;
@@ -464,18 +547,49 @@ export const savePart = async (
         tx.abort();
         return;
       }
-      partStore.put({ key, recordingId, index, data } satisfies AudioPart);
-      row.size = Math.max(
-        0,
-        (row.size ?? 0) + data.size - (previousPart?.data.size ?? 0),
-      );
-      row.duration = Math.max(
-        row.duration ?? 0,
-        Number.isFinite(endSecond) ? Math.max(0, endSecond) : 0,
-      );
-      row.lastActivityAt = Date.now();
-      row.samples ??= [];
-      store.put(row);
+      const currentRow = row;
+      const put = partStore.put({
+        key,
+        recordingId,
+        index,
+        data: bytes,
+        mimeType: data.type,
+      } satisfies AudioPart);
+      put.onsuccess = () => {
+        const verify = partStore.get(key);
+        verify.onsuccess = () => {
+          const saved = verify.result as AudioPart | undefined;
+          const original = new Uint8Array(bytes);
+          if (
+            !saved ||
+            saved.mimeType !== data.type ||
+            audioPartSize(saved) !== bytes.byteLength ||
+            !(saved.data instanceof ArrayBuffer) ||
+            !new Uint8Array(saved.data).every(
+              (byte, offset) => byte === original[offset],
+            )
+          ) {
+            failure = new Error(
+              "Не удалось проверить сохранённый аудиофрагмент.",
+            );
+            tx.abort();
+            return;
+          }
+          currentRow.size = Math.max(
+            0,
+            (currentRow.size ?? 0) +
+              bytes.byteLength -
+              audioPartSize(previousPart),
+          );
+          currentRow.duration = Math.max(
+            currentRow.duration ?? 0,
+            Number.isFinite(endSecond) ? Math.max(0, endSecond) : 0,
+          );
+          currentRow.lastActivityAt = Date.now();
+          currentRow.samples ??= [];
+          store.put(currentRow);
+        };
+      };
     };
     const get = store.get(recordingId);
     get.onsuccess = () => {
@@ -572,6 +686,9 @@ export const finishRecording = (recording: Recording) =>
       const storedEvent = eventsById.get(event.id);
       eventsById.set(event.id, {
         ...event,
+        ...(event.acoustics === undefined && storedEvent?.acoustics
+          ? { acoustics: storedEvent.acoustics }
+          : {}),
         userReview: event.userReview ?? storedEvent?.userReview,
         userNote: event.userNote ?? storedEvent?.userNote,
       });
@@ -584,6 +701,11 @@ export const finishRecording = (recording: Recording) =>
         : undefined;
     return {
       ...recording,
+      snoreAnalysisModelVersion:
+        recording.snoreAnalysisModelVersion &&
+        LIVE_DETECTOR_VERSIONS.has(recording.snoreAnalysisModelVersion)
+          ? recording.snoreAnalysisModelVersion
+          : stored.snoreAnalysisModelVersion,
       bedroomMode: normalizeBedroomMode(stored.bedroomMode),
       recoveryPending: false,
       ...(snoreEvents ? { snoreEvents } : {}),
@@ -672,6 +794,9 @@ export function saveSnoreEvent(recordingId: string, event: SnoreEvent) {
     else
       events[existing] = {
         ...event,
+        ...(event.acoustics === undefined && events[existing].acoustics
+          ? { acoustics: events[existing].acoustics }
+          : {}),
         userReview: event.userReview ?? events[existing].userReview,
         userNote: event.userNote ?? events[existing].userNote,
       };
@@ -745,6 +870,31 @@ export function touchRecording(recordingId: string, now = Date.now()) {
   });
 }
 
+export function saveRecordingAbpm(
+  recordingId: string,
+  session: AbpmSession | null,
+  expected?: AbpmSession | null,
+) {
+  return updateRecording(recordingId, (row) => {
+    if (row.status !== "ready")
+      throw new Error("Для СМАД нужна завершённая запись.");
+    const current = isAbpmSession(row.abpm, row) ? row.abpm : null;
+    if (
+      expected !== undefined &&
+      JSON.stringify(current) !== JSON.stringify(expected)
+    )
+      throw new Error("СМАД изменился в другой вкладке. Откройте ночь заново.");
+    if (session === null) {
+      const clean = { ...row };
+      delete clean.abpm;
+      return clean;
+    }
+    if (!isAbpmSession(session, row))
+      throw new Error("Проверьте время сна и показания СМАД.");
+    return { ...row, abpm: session };
+  });
+}
+
 export function saveRecordingBiometrics(
   recordingId: string,
   biometrics: BiometricSample[],
@@ -755,9 +905,19 @@ export function saveRecordingBiometrics(
   }));
 }
 
+// Versions emitted by the verified detector branches, not marketing names or
+// caller-supplied arbitrary identities. Missing historical identity stays unknown.
+const LIVE_DETECTOR_VERSIONS = new Set([
+  "v6.2",
+  "v5-clinical",
+  "approved-snore-head-v4",
+  "yamnet-audioset-fallback",
+]);
+
 export function updateSnoreAnalysisStatus(
   recordingId: string,
   status: SnoreAnalysisStatus,
+  modelVersion?: string,
 ) {
   return updateRecording(recordingId, (row) => {
     if (
@@ -765,7 +925,15 @@ export function updateSnoreAnalysisStatus(
       (row.status !== "recording" || row.snoreAnalysisStatus === "incomplete")
     )
       return row;
-    return { ...row, snoreAnalysisStatus: status };
+    return {
+      ...row,
+      snoreAnalysisStatus: status,
+      ...(status === "ready" &&
+      typeof modelVersion === "string" &&
+      LIVE_DETECTOR_VERSIONS.has(modelVersion)
+        ? { snoreAnalysisModelVersion: modelVersion }
+        : {}),
+    };
   });
 }
 const validTimestamp = (value: number | undefined) =>
@@ -818,7 +986,7 @@ const normalizeBiometrics = (
   }
   return [...byTimestamp.values()]
     .sort((a, b) => a.timestamp - b.timestamp)
-    .slice(-20_000);
+    .slice(-100_000);
 };
 
 const isSoundSample = (value: unknown): value is SoundSample => {
@@ -861,8 +1029,13 @@ const isSnoreEvent = (value: unknown): value is SnoreEvent => {
 };
 
 const normalizeSnoreEvent = (event: SnoreEvent): SnoreEvent => {
-  const { userReview, userNote, personalizationEmbedding, ...modelEvent } =
-    event;
+  const {
+    userReview,
+    userNote,
+    personalizationEmbedding,
+    acoustics,
+    ...modelEvent
+  } = event;
   const validEmbedding =
     event.score >= 0.45 &&
     event.score <= 0.8 &&
@@ -873,6 +1046,7 @@ const normalizeSnoreEvent = (event: SnoreEvent): SnoreEvent => {
     );
   return {
     ...modelEvent,
+    ...(isCardioAcoustics(acoustics) ? { acoustics } : {}),
     ...(validEmbedding ? { personalizationEmbedding } : {}),
     ...(userReview === "sounds_like_snore" || userReview === "other_sound"
       ? { userReview }
@@ -1026,6 +1200,8 @@ const normalizeRecording = (row: Recording): Recording => ({
   startedAt: validTimestamp(row.startedAt) ?? 0,
   lastActivityAt: validTimestamp(row.lastActivityAt),
   endedAt: validTimestamp(row.endedAt),
+  audioClockDiscontinuous:
+    row.audioClockDiscontinuous === true ? true : undefined,
   recoveryPending: row.recoveryPending === true,
   status:
     row.status === undefined
@@ -1036,7 +1212,16 @@ const normalizeRecording = (row: Recording): Recording => ({
         ? row.status
         : "interrupted",
   samples: normalizeSoundSamples(row.samples),
+  cardioRms:
+    Array.isArray(row.cardioRms) &&
+    row.cardioRms.length <= row.duration &&
+    row.cardioRms.every(
+      (level) => Number.isFinite(level) && level >= 0 && level <= 1,
+    )
+      ? row.cardioRms
+      : undefined,
   biometrics: normalizeBiometrics(row.biometrics),
+  abpm: isAbpmSession(row.abpm, row) ? row.abpm : undefined,
   bedroomMode: normalizeBedroomMode(row.bedroomMode),
   bedroomDiarizationStatus:
     normalizeBedroomMode(row.bedroomMode) === "solo"
@@ -1096,6 +1281,20 @@ export async function getRecording(id: string) {
   return row ? normalizeRecording(row) : undefined;
 }
 
+/** Discard unsaved intervals and retain metadata for the audible part of a crossing event. */
+function clipToSavedAudio<T extends { startSecond: number; endSecond: number }>(
+  events: T[],
+  duration: number,
+): T[] {
+  return events
+    .filter((event) => event.startSecond < duration)
+    .map((event) => ({
+      ...event,
+      endSecond: Math.min(event.endSecond, duration),
+    }))
+    .filter((event) => event.endSecond > event.startSecond);
+}
+
 async function recoverIfStillStale(
   recordingId: string,
   now: number,
@@ -1124,13 +1323,26 @@ async function recoverIfStillStale(
         ),
         ...(current.snoreEvents
           ? {
-              snoreEvents: current.snoreEvents
-                .filter((event) => event.startSecond < current.duration)
-                .map((event) => ({
-                  ...event,
-                  endSecond: Math.min(event.endSecond, current.duration),
-                }))
-                .filter((event) => event.endSecond > event.startSecond),
+              snoreEvents: clipToSavedAudio(
+                current.snoreEvents,
+                current.duration,
+              ),
+            }
+          : {}),
+        ...(current.respiratoryAcousticEvents
+          ? {
+              respiratoryAcousticEvents: clipToSavedAudio(
+                current.respiratoryAcousticEvents,
+                current.duration,
+              ),
+            }
+          : {}),
+        ...(current.snoreReviewCandidates
+          ? {
+              snoreReviewCandidates: clipToSavedAudio(
+                current.snoreReviewCandidates,
+                current.duration,
+              ),
             }
           : {}),
         ...(current.snoreAnalysisStatus !== "unavailable"
@@ -1177,14 +1389,14 @@ export async function getRecordingBlob(id: string): Promise<Blob> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("parts", "readonly");
-    const request = tx.objectStore("parts").index("by-recording").getAll(id);
-    request.onsuccess = () => {
-      const chunks = (request.result as AudioPart[])
-        .sort((a, b) => a.index - b.index)
-        .map((part) => part.data);
-      resolve(new Blob(chunks, { type: chunks[0]?.type || "audio/webm" }));
+    let parts: AudioPart[] = [];
+    readRecordingParts(tx, id, (rows) => {
+      parts = rows;
+    });
+    tx.oncomplete = () => {
+      db.close();
+      resolve(assembleAudioParts(parts));
     };
-    tx.oncomplete = () => db.close();
     tx.onerror = () => {
       db.close();
       reject(tx.error);
@@ -1192,10 +1404,6 @@ export async function getRecordingBlob(id: string): Promise<Blob> {
     tx.onabort = () => {
       db.close();
       reject(tx.error ?? new Error("Чтение аудиозаписи прервано."));
-    };
-    request.onerror = () => {
-      db.close();
-      reject(request.error);
     };
   });
 }
@@ -1210,6 +1418,12 @@ function normalizeJournal(
   const updatedAt = value.updatedAt;
   return {
     recordingId,
+    ...(isValidVitals(value.eveningVitals)
+      ? { eveningVitals: value.eveningVitals }
+      : {}),
+    ...(isValidVitals(value.morningVitals)
+      ? { morningVitals: value.morningVitals }
+      : {}),
     alcohol: typeof value.alcohol === "boolean" ? value.alcohol : false,
     caffeine: typeof value.caffeine === "boolean" ? value.caffeine : false,
     lateMeal: typeof value.lateMeal === "boolean" ? value.lateMeal : false,
@@ -1280,6 +1494,10 @@ export async function saveJournal(
 ) {
   if (typeof journal.recordingId !== "string" || !journal.recordingId)
     throw new Error("Не указана запись для дневника.");
+  for (const vitals of [journal.eveningVitals, journal.morningVitals]) {
+    if (vitals !== undefined && !isValidVitals(vitals))
+      throw new Error("Проверьте давление и пульс в дневнике.");
+  }
   const normalized = normalizeJournal(journal, journal.recordingId);
   if (!normalized) throw new Error("Данные дневника имеют неверный формат.");
   const expectedVersion =
@@ -1923,10 +2141,6 @@ export async function exportRecording(id: string) {
   }>((resolve, reject) => {
     const tx = db.transaction(["recordings", "parts", "journal"], "readonly");
     const recordingRequest = tx.objectStore("recordings").get(id);
-    const partsRequest = tx
-      .objectStore("parts")
-      .index("by-recording")
-      .getAll(id);
     const journalRequest = tx.objectStore("journal").get(id);
     let recording: Recording | undefined;
     let parts: AudioPart[] = [];
@@ -1935,9 +2149,9 @@ export async function exportRecording(id: string) {
       if (recordingRequest.result)
         recording = normalizeRecording(recordingRequest.result);
     };
-    partsRequest.onsuccess = () => {
-      parts = partsRequest.result as AudioPart[];
-    };
+    readRecordingParts(tx, id, (rows) => {
+      parts = rows;
+    });
     journalRequest.onsuccess = () => {
       journal = normalizeJournal(journalRequest.result, id);
     };
@@ -1947,24 +2161,186 @@ export async function exportRecording(id: string) {
         reject(new Error("Запись не найдена."));
         return;
       }
-      const chunks = parts
-        .sort((left, right) => left.index - right.index)
-        .map((part) => part.data);
+      const blob = assembleAudioParts(parts, recording.mimeType);
+      if (recording.size > 0 && !blob.size) {
+        reject(
+          new Error(
+            "Сохранённые аудиофрагменты недоступны, хотя метаданные записи сохранились.",
+          ),
+        );
+        return;
+      }
       resolve({
         recording: stripBedroomExport(recording),
-        blob: new Blob(chunks, { type: chunks[0]?.type || "audio/webm" }),
+        blob,
         journal,
       });
     };
     tx.onerror = () => {
       db.close();
       reject(
-        tx.error ?? new Error("Не удалось прочитать запись для экспорта."),
+        tx.error ??
+          new Error("Чтение записи для экспорта прервано или недоступно."),
       );
     };
     tx.onabort = () => {
       db.close();
       reject(tx.error ?? new Error("Чтение записи для экспорта прервано."));
+    };
+  });
+}
+
+// Native imports use deterministic IDs. Parts remain invisible until final commit.
+export async function saveNativeImportPart(
+  recordingId: string,
+  index: number,
+  data: Blob,
+  nativeSha256?: string,
+) {
+  const db = await openDb();
+  return new Promise<void>((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction("parts", "readwrite", { durability: "strict" });
+    } catch {
+      tx = db.transaction("parts", "readwrite");
+    }
+    tx.objectStore("parts").put({
+      key: `${recordingId}:${index}`,
+      recordingId,
+      index,
+      data,
+      nativeSha256,
+    } satisfies AudioPart);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onabort = tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error("Native part save failed"));
+    };
+  });
+}
+export async function getNativeImportPartInfo(
+  recordingId: string,
+  index: number,
+) {
+  const part = await run<AudioPart | undefined>(
+    "parts",
+    (tx) => tx.objectStore("parts").get(`${recordingId}:${index}`),
+    "readonly",
+  );
+  if (
+    !part ||
+    part.recordingId !== recordingId ||
+    part.index !== index ||
+    part.key !== `${recordingId}:${index}`
+  )
+    return undefined;
+  return { data: audioPartBlob(part), nativeSha256: part.nativeSha256 };
+}
+export async function getNativeImportPart(recordingId: string, index: number) {
+  return (await getNativeImportPartInfo(recordingId, index))?.data;
+}
+export async function commitNativeImport(recording: Recording, header: Blob) {
+  const db = await openDb();
+  return new Promise<void>((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(["parts", "recordings"], "readwrite", {
+        durability: "strict",
+      });
+    } catch {
+      tx = db.transaction(["parts", "recordings"], "readwrite");
+    }
+    tx.objectStore("parts").put({
+      key: `${recording.id}:0`,
+      recordingId: recording.id,
+      index: 0,
+      data: header,
+    } satisfies AudioPart);
+    // add instead of put: a prior successful import must not overwrite edits.
+    tx.objectStore("recordings").add(sanitizeBedroomRecording(recording));
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onabort = tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error("Native import commit failed"));
+    };
+  });
+}
+
+export function countNativeImportParts(recordingId: string) {
+  return run<number>(
+    "parts",
+    (tx) => tx.objectStore("parts").index("by-recording").count(recordingId),
+    "readonly",
+  );
+}
+
+/** Only update the amplitude envelope of a preserved native recording. */
+export function commitNativeSoundSamples(
+  original: Recording,
+  samples: SoundSample[],
+  signal?: AbortSignal,
+) {
+  return updateRecording(original.id, (row) => {
+    if (signal?.aborted) throw new Error("Расчёт графика отменён");
+    if (
+      !row.id.startsWith("native-night-") ||
+      row.status !== original.status ||
+      row.status === "recording" ||
+      row.size !== original.size ||
+      row.duration !== original.duration ||
+      row.mimeType !== "audio/wav"
+    )
+      throw new Error("Запись изменилась");
+    return row.samples.length ? row : { ...row, samples };
+  });
+}
+/** Commit only analysis fields for an imported native night. Never overwrite reviews. */
+export function commitNativeNightAnalysis(
+  original: Recording,
+  result: Pick<
+    Recording,
+    | "snoreEvents"
+    | "respiratoryAcousticEvents"
+    | "snoreReviewCandidates"
+    | "cardioRms"
+    | "samples"
+    | "rhythmModelAvailable"
+    | "snoreAnalysisStatus"
+    | "snoreAnalysisCoverage"
+    | "bedroomMode"
+    | "bedroomDiarizationStatus"
+  > & { snoreAnalysisModelVersion?: string },
+  signal?: AbortSignal,
+) {
+  return updateRecording(original.id, (row) => {
+    if (signal?.aborted) throw new Error("Анализ отменён");
+    if (
+      !row.id.startsWith("native-night-") ||
+      row.mimeType !== "audio/wav" ||
+      row.status === "recording" ||
+      row.status !== original.status ||
+      row.duration !== original.duration ||
+      row.size !== original.size ||
+      row.snoreAnalysisStatus === "ready" ||
+      (row.snoreEvents?.length ?? 0) > 0 ||
+      (row.snoreReviewCandidates?.length ?? 0) > 0 ||
+      (row.respiratoryAcousticEvents?.length ?? 0) > 0 ||
+      (row.cardioRms?.length ?? 0) > 0
+    )
+      throw new Error(
+        "Запись изменилась или уже содержит результаты. Анализ не был заменён.",
+      );
+    return {
+      ...row,
+      ...result,
+      samples: row.samples.length ? row.samples : result.samples,
     };
   });
 }

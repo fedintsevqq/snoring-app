@@ -1,4 +1,8 @@
 import {
+  analyzeCardioAcoustics,
+  type CardioAcoustics,
+} from "./cardio-acoustics";
+import {
   dbfs,
   isExactRhythmBase,
   loadRhythm,
@@ -6,6 +10,8 @@ import {
   normalizedEmbedding,
   RHYTHM_THRESHOLD,
   RhythmRolling,
+  sha256Buffer,
+  V62_SHA256,
   type RhythmProvider,
 } from "./rhythm-detection";
 import type {
@@ -52,6 +58,8 @@ export const DEFAULT_SNORE_DETECTION_CONFIG: Readonly<SnoreDetectionConfig> = {
 export const YAMNET_MODEL_VERSION = "approved-snore-head-v4";
 export const YAMNET_BASE_MODEL_VERSION = "yamnet-tfjs-v1";
 export const SNORE_HEAD_ARTIFACT_URL = "/models/snore-head-v4.json";
+export const V62_HEAD_SHA256 =
+  "47aeb0c175efd192342cac9f7997012bd2e8ba3b99b9d0233baaaf0064b68427";
 
 export async function hasV6OnnxBundle(
   origin = typeof window === "undefined"
@@ -84,7 +92,7 @@ type SnoreHeadArtifact = {
   bias: number;
   threshold?: number;
 };
-type LoadedAudioHeads = {
+export type LoadedAudioHeads = {
   snore: SnoreHeadArtifact | null;
   respiratoryAcousticPattern: SnoreHeadArtifact | null;
   embeddingDimensions: number;
@@ -334,7 +342,8 @@ export class SnoreEventTracker {
     if (
       !isValidModelScore(score) ||
       !Number.isFinite(startSecond) ||
-      startSecond < 0
+      startSecond < 0 ||
+      startSecond <= this.lastWindowStart
     )
       return;
     const windowGap = startSecond - this.lastWindowStart;
@@ -390,7 +399,7 @@ export class SnoreEventTracker {
   }
 }
 
-class RespiratoryPatternTracker {
+export class RespiratoryPatternTracker {
   private candidate: {
     start: number;
     end: number;
@@ -411,7 +420,8 @@ class RespiratoryPatternTracker {
     if (
       !isValidModelScore(score) ||
       !Number.isFinite(startSecond) ||
-      startSecond < 0
+      startSecond < 0 ||
+      startSecond <= this.lastStart
     )
       return;
     const consecutive =
@@ -488,7 +498,10 @@ export class AstSnoreHysteresisTracker {
     score: number;
     lastStart: number;
     partner?: PartnerAccumulator;
+    samples?: Float32Array;
   } | null = null;
+  private analyzedWindows = 0;
+  private periodicWindows = 0;
   private partner?: PartnerAccumulator;
   private active: SnoreEvent | null = null;
   private lastStart = -Infinity;
@@ -514,6 +527,7 @@ export class AstSnoreHysteresisTracker {
     startSecond: number,
     embedding?: Float32Array,
     level?: number,
+    samples?: Float32Array,
   ): void {
     const capture =
       this.capturePartner &&
@@ -541,6 +555,7 @@ export class AstSnoreHysteresisTracker {
 
     if (this.active) {
       if (score >= this.threshold * 0.8) {
+        this.includeWindow(samples);
         this.active.endSecond = startSecond + this.windowSeconds;
         this.active.score = Math.max(this.active.score, score);
         if (capture && level !== undefined)
@@ -565,6 +580,8 @@ export class AstSnoreHysteresisTracker {
         model: this.modelVersion,
       };
       this.partner = this.candidate.partner;
+      this.includeWindow(this.candidate.samples);
+      this.includeWindow(samples);
       if (capture && level !== undefined)
         this.partner = addPartner(this.partner, capture, level);
       this.candidate = null;
@@ -575,6 +592,7 @@ export class AstSnoreHysteresisTracker {
       start: startSecond,
       score,
       lastStart: startSecond,
+      samples,
       ...(capture && level !== undefined
         ? { partner: addPartner(undefined, capture, level) }
         : {}),
@@ -586,15 +604,74 @@ export class AstSnoreHysteresisTracker {
     this.finish();
   }
 
+  // Считаем только подтверждённые окна. Для длинного эпизода храним
+  // скользящее среднее признаков, без массива звуковых фрагментов.
+  private includeWindow(samples?: Float32Array) {
+    if (!this.active || !samples) return;
+    const next = analyzeCardioAcoustics(samples);
+    if (!next) return;
+    const previous = this.active.acoustics;
+    this.analyzedWindows++;
+    if (next.jitterPct !== null) this.periodicWindows++;
+    if (!previous) {
+      this.active.acoustics = next;
+      return;
+    }
+    const blend = (a: number, b: number) => a + (b - a) / this.analyzedWindows;
+    // Все три показателя требуют надёжного периода в одном и том же окне.
+    const periodic = (
+      key: keyof Pick<CardioAcoustics, "jitterPct" | "shimmerPct" | "hnrDb">,
+    ) => {
+      const a = previous[key],
+        b = next[key];
+      if (a === null || b === null) return b ?? a;
+      return a + (b - a) / this.periodicWindows;
+    };
+    this.active.acoustics = {
+      jitterPct: periodic("jitterPct"),
+      shimmerPct: periodic("shimmerPct"),
+      hnrDb: periodic("hnrDb"),
+      tiltDb: blend(previous.tiltDb, next.tiltDb),
+      mfcc: previous.mfcc.map((value, i) => blend(value, next.mfcc[i])),
+    };
+  }
+
   private finish(): void {
     this.active = null;
+    this.analyzedWindows = this.periodicWindows = 0;
     this.partner = undefined;
   }
 }
 
+// Огибающая по часам аудиопотока. В фоне браузер может остановить
+// requestAnimationFrame, поэтому счётчик интерфейса здесь не подходит.
+export class SecondRms {
+  readonly values: number[] = [];
+  readonly peaks: number[] = [];
+  private peak = 0;
+  private energy = 0;
+  private count = 0;
+
+  add(samples: Float32Array) {
+    for (const sample of samples) {
+      this.energy += sample * sample;
+      this.peak = Math.max(this.peak, Math.abs(sample));
+      if (++this.count === YAMNET_RATE) {
+        this.values.push(Math.min(1, Math.sqrt(this.energy / YAMNET_RATE)));
+        this.peaks.push(Math.min(1, this.peak));
+        this.peak = 0;
+        this.energy = 0;
+        this.count = 0;
+      }
+    }
+  }
+}
+
 export type SnoreDetectionSession = {
+  readonly modelVersion?: string;
   stop: (expectedDurationSeconds?: number) => Promise<void>;
   readonly coverage: number;
+  readonly cardioRms?: readonly number[];
 };
 
 export function startWorkletPort(
@@ -625,6 +702,118 @@ export function startWorkletPort(
   }
 }
 
+export async function selectAudioBackend<T>(
+  load: (config: AudioEncoderConfig, exactDefault: boolean) => Promise<T>,
+  explicit?: AudioEncoderConfig,
+  includedAtBuild = process.env.NEXT_PUBLIC_SNORE_AST_V62_PRESENT,
+  probe: () => Promise<boolean> = hasV6OnnxBundle,
+): Promise<T> {
+  if (explicit) return load(explicit, false);
+  const astPresent =
+    includedAtBuild === "1" ||
+    (includedAtBuild !== "0" && (await probe().catch(() => false)));
+  if (astPresent) {
+    try {
+      return await load(V6_ONNX_ENCODER_CONFIG, true);
+    } catch {
+      // A broken or inaccessible AST bundle must not prevent local recording.
+    }
+  }
+  return load(DEFAULT_AUDIO_ENCODER_CONFIG, false);
+}
+
+export async function loadSnoreBackend(
+  options: {
+    encoder?: AudioEncoderConfig;
+    headArtifactUrl?: string;
+    bedroomMode?: "solo" | "partner";
+    onRespiratoryPattern?: (event: RespiratoryAcousticEvent) => void;
+  } = {},
+) {
+  const loadBackend = async (
+    encoderConfig: AudioEncoderConfig,
+    exactDefault: boolean,
+  ) => {
+    let tf: typeof import("@tensorflow/tfjs") | null = null;
+    if (encoderConfig.kind === "yamnet") {
+      tf = await import("@tensorflow/tfjs");
+      await tf.ready();
+    }
+    const defaultHeadUrl =
+      encoderConfig.kind === "onnx"
+        ? encoderConfig.modelUrl.replace(/\.onnx$/i, "-head.json")
+        : SNORE_HEAD_ARTIFACT_URL;
+    const headUrl = new URL(
+      options.headArtifactUrl ?? defaultHeadUrl,
+      window.location.origin,
+    );
+    const [encoderResult, headResult] = await Promise.allSettled([
+      createAudioEncoderProvider(
+        tf,
+        encoderConfig.kind === "onnx" && exactDefault
+          ? {
+              ...encoderConfig,
+              verifyModelSha256: true,
+              expectedModelSha256: V62_SHA256,
+            }
+          : encoderConfig.kind === "onnx" &&
+              (options.bedroomMode === "partner" ||
+                options.onRespiratoryPattern !== undefined)
+            ? { ...encoderConfig, verifyModelSha256: true }
+            : encoderConfig,
+      ),
+      (async (): Promise<LoadedAudioHeads> => {
+        if (
+          encoderConfig.kind === "yamnet" &&
+          !options.headArtifactUrl &&
+          process.env.NEXT_PUBLIC_SNORE_YAMNET_HEAD_PRESENT === "0"
+        )
+          throw new Error("No optional YAMNet head in the build.");
+        const response = await fetch(headUrl);
+        if (!response.ok)
+          throw new Error(
+            "Не удалось загрузить локальную модель звуковых паттернов.",
+          );
+        if (exactDefault) {
+          const bytes = await response.arrayBuffer();
+          if ((await sha256Buffer(bytes)) !== V62_HEAD_SHA256)
+            throw new Error("AST head checksum mismatch.");
+          return parseYamnetHeadArtifact(
+            JSON.parse(new TextDecoder().decode(bytes)),
+          );
+        }
+        return parseYamnetHeadArtifact(await response.json());
+      })(),
+    ]);
+    if (encoderResult.status === "rejected") throw encoderResult.reason;
+    const encoder: AudioEncoderProvider = encoderResult.value;
+    const headArtifact: LoadedAudioHeads =
+      headResult.status === "fulfilled"
+        ? headResult.value
+        : encoder.kind === "yamnet"
+          ? {
+              snore: null,
+              respiratoryAcousticPattern: null,
+              embeddingDimensions: encoder.embeddingDimensions,
+              threshold: YAMNET_SCORE_THRESHOLD,
+              scoreSource: "linear-head",
+              modelVersion: "yamnet-audioset-fallback",
+            }
+          : (() => {
+              encoder.dispose();
+              throw headResult.reason;
+            })();
+    if (encoder.embeddingDimensions !== headArtifact.embeddingDimensions) {
+      encoder.dispose();
+      throw new Error(
+        "Размерность ONNX/YAMNet эмбеддинга не совпадает с файлом головы.",
+      );
+    }
+    return { encoder, headArtifact };
+  };
+  return selectAudioBackend(loadBackend, options.encoder);
+}
+
 export async function attachSnoreDetection(
   context: AudioContext,
   stream: MediaStream,
@@ -647,67 +836,8 @@ export async function attachSnoreDetection(
   if (!context.audioWorklet || typeof AudioWorkletNode === "undefined")
     throw new Error("Этот браузер не поддерживает локальный анализ микрофона.");
 
-  const encoderConfig =
-    options.encoder ??
-    ((await hasV6OnnxBundle())
-      ? V6_ONNX_ENCODER_CONFIG
-      : DEFAULT_AUDIO_ENCODER_CONFIG);
-  let tf: typeof import("@tensorflow/tfjs") | null = null;
-  if (encoderConfig.kind === "yamnet") {
-    tf = await import("@tensorflow/tfjs");
-    await tf.ready();
-  }
-  const defaultHeadUrl =
-    encoderConfig.kind === "onnx"
-      ? encoderConfig.modelUrl.replace(/\.onnx$/i, "-head.json")
-      : SNORE_HEAD_ARTIFACT_URL;
-  const headUrl = new URL(
-    options.headArtifactUrl ?? defaultHeadUrl,
-    window.location.origin,
-  );
-  const [encoderResult, headResult] = await Promise.allSettled([
-    createAudioEncoderProvider(
-      tf,
-      encoderConfig.kind === "onnx" &&
-        (options.bedroomMode === "partner" ||
-          options.onRespiratoryPattern !== undefined)
-        ? { ...encoderConfig, verifyModelSha256: true }
-        : encoderConfig,
-    ),
-    (async (): Promise<LoadedAudioHeads> => {
-      const response = await fetch(headUrl);
-      if (!response.ok)
-        throw new Error(
-          "Не удалось загрузить локальную модель звуковых паттернов.",
-        );
-      return parseYamnetHeadArtifact(await response.json());
-    })(),
-  ]);
-  if (encoderResult.status === "rejected") throw encoderResult.reason;
-  const encoder: AudioEncoderProvider = encoderResult.value;
-  const headArtifact: LoadedAudioHeads =
-    headResult.status === "fulfilled"
-      ? headResult.value
-      : encoder.kind === "yamnet"
-        ? {
-            snore: null,
-            respiratoryAcousticPattern: null,
-            embeddingDimensions: encoder.embeddingDimensions,
-            threshold: YAMNET_SCORE_THRESHOLD,
-            scoreSource: "linear-head",
-            modelVersion: "yamnet-audioset-fallback",
-          }
-        : (() => {
-            encoder.dispose();
-            throw headResult.reason;
-          })();
+  const { encoder, headArtifact } = await loadSnoreBackend(options);
   const head = headArtifact.snore;
-  if (encoder.embeddingDimensions !== headArtifact.embeddingDimensions) {
-    encoder.dispose();
-    throw new Error(
-      "Размерность ONNX/YAMNet эмбеддинга не совпадает с файлом головы.",
-    );
-  }
   let personalLayer: PersonalLayer | null = null;
   try {
     personalLayer = await getPersonalLayer();
@@ -881,8 +1011,14 @@ export async function attachSnoreDetection(
     }
     const score = applyPersonalLayer(factoryScore, embedding, personalLayer);
     const startSecond = startSample / YAMNET_RATE;
-    if (tracker instanceof AstSnoreHysteresisTracker && capturePartner)
-      tracker.add(score, startSecond, embedding, dbfs(samples));
+    if (tracker instanceof AstSnoreHysteresisTracker)
+      tracker.add(
+        score,
+        startSecond,
+        embedding,
+        capturePartner ? dbfs(samples) : undefined,
+        samples,
+      );
     else tracker.add(score, startSecond);
     if (rhythm && rolling) {
       try {
@@ -968,9 +1104,11 @@ export async function attachSnoreDetection(
       });
   };
 
+  const secondRms = isAstLogitModel ? new SecondRms() : undefined;
   const onMessage = (message: MessageEvent<Float32Array>) => {
     if (disposed) return;
     const resampled = resampler.process(message.data);
+    secondRms?.add(resampled);
     for (const sample of resampled) buffered.push(sample);
     while (buffered.length >= encoder.windowSamples) {
       const startSample = bufferStart;
@@ -1002,6 +1140,8 @@ export async function attachSnoreDetection(
   });
 
   return {
+    modelVersion: headArtifact.modelVersion,
+    cardioRms: secondRms?.values,
     get coverage() {
       const total = expectedWindowCount ?? windowCount;
       return total ? Math.min(1, completedCount / total) : 0;

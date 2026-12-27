@@ -1,14 +1,14 @@
-name: Publish desktop release artifacts
+name: Stage desktop release draft
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to publish
+        description: Existing version tag at the source run commit
         required: true
         type: string
       source_run_id:
-        description: Completed Desktop release installers run containing the platform artifacts
+        description: Successful Desktop release installers run
         required: true
         type: string
 
@@ -18,34 +18,69 @@ permissions:
 
 jobs:
   publish:
-    name: Publish verified desktop assets
+    name: Stage verified draft (never publish)
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Validate release inputs
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Validate source run, version tag and source commit
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Tag must use the vMAJOR.MINOR.PATCH format."
-            exit 1
-          fi
-          if [[ ! "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]; then
-            echo "::error::Source run ID must be numeric."
-            exit 1
-          fi
-      - name: Download platform installer artifacts
-        uses: actions/download-artifact@v4
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
+          expected="$(git rev-list -n1 "refs/tags/$RELEASE_TAG")"
+          test "$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN_ID" --jq .head_sha)" = "$expected"
+          test "$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN_ID" --jq .conclusion)" = success
+          test "$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN_ID" --jq .event)" = workflow_dispatch
+          test "$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN_ID" --jq .path)" = .github/workflows/desktop-release.yml
+      - uses: actions/download-artifact@v8
         with:
           pattern: xrapa-release-*
           run-id: ${{ inputs.source_run_id }}
           github-token: ${{ github.token }}
           path: release-assets
-      - name: Publish installers and diagnostics
+      - name: Verify all platform checksum manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          for platform in macos-arm64 macos-x64 windows-x64 linux-x64; do
+            test -d "xrapa-release-$platform"
+          done
+          for platform in macos-arm64 macos-x64; do
+            (
+              cd "xrapa-release-$platform"
+              shopt -s nullglob
+              images=(*.dmg)
+              test "${#images[@]}" -ge 1
+              for image in "${images[@]}"; do sha256sum -c "$image.sha256"; done
+            )
+          done
+          (
+            cd xrapa-release-windows-x64
+            shopt -s nullglob
+            installers=(*-setup.exe)
+            test "${#installers[@]}" -ge 1
+            sha256sum -c SHA256SUMS
+            mv SHA256SUMS windows-x64-SHA256SUMS
+          )
+          (
+            cd xrapa-release-linux-x64
+            shopt -s nullglob
+            debs=(*.deb)
+            appimages=(*.AppImage)
+            test "${#debs[@]}" -ge 1 && test "${#appimages[@]}" -ge 1
+            sha256sum -c SHA256SUMS
+            mv SHA256SUMS linux-x64-SHA256SUMS
+          )
+      - name: Stage installer assets into a draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -53,45 +88,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$(find release-assets -type f -print -quit)"
-          while IFS= read -r -d '' checksum; do
-            folder="$(basename "$(dirname "$checksum")")"
-            mv "$checksum" "$(dirname "$checksum")/${folder}-SHA256SUMS"
-          done < <(find release-assets -type f -name SHA256SUMS -print0)
-
-          report_error() {
-            local detail
-            detail="$(tail -n 30 publish-release.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g; s/:/%3A/g; s/,/%2C/g')"
-            echo "::error title=Release publishing diagnostic::$detail"
-          }
-
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            if ! gh release create "$RELEASE_TAG" --draft --verify-tag --title "ХрапаНет $RELEASE_TAG" --notes "Готовые установщики ХрапаНет для macOS, Windows и Linux. Архивы не подписаны. MSI включается только при доступности WiX; на Windows всегда прикладывается NSIS установщик. Файлы SHA-256 включены в assets." >publish-release.log 2>&1; then
-              cat publish-release.log
-              report_error
-              exit 1
-            fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          else
+            gh release create "$RELEASE_TAG" --draft --verify-tag --title "XrapaNet $RELEASE_TAG (candidate)" --notes "Unsigned installers. Local-only models; no research artifacts. Manual release review required."
           fi
-
           while IFS= read -r -d '' asset; do
-            echo "Uploading $(basename "$asset")"
-            if ! gh release upload "$RELEASE_TAG" "$asset" --clobber >publish-release.log 2>&1; then
-              cat publish-release.log
-              report_error
-              exit 1
-            fi
+            case "$asset" in
+              *.dmg|*.deb|*.AppImage|*.msi|*-setup.exe|*.sha256|*-SHA256SUMS) gh release upload "$RELEASE_TAG" "$asset" ;;
+              *) echo "Unexpected artifact type"; exit 1 ;;
+            esac
           done < <(find release-assets -type f -print0 | sort -z)
-
-          if ! gh release edit "$RELEASE_TAG" --draft=false >publish-release.log 2>&1; then
-            cat publish-release.log
-            report_error
-            exit 1
-          fi
-      - name: Upload publish diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-publish-diagnostics
-          path: publish-release.log
-          if-no-files-found: ignore
-          retention-days: 7

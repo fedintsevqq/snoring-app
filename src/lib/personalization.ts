@@ -14,6 +14,7 @@ export function supportsPersonalizationEmbeddingDimensions(
 const DATABASE = "hrapanet-personalization";
 const STORE = "reviewed-embeddings";
 const DB_VERSION = 1;
+const LAYER_ID = "__personal_layer__";
 
 export type PersonalExample = {
   id: string;
@@ -91,6 +92,10 @@ export function trainPersonalLayer(
       example.score <= PERSONAL_MAX_SCORE &&
       isValidPersonalEmbedding(example.embedding),
   );
+  if (valid.length > PERSONAL_MAX_EXAMPLES)
+    throw new Error(
+      `Для персонального обучения допустимо не более ${PERSONAL_MAX_EXAMPLES} корректных примеров.`,
+    );
   const positives = valid.filter(
     (item) => item.label === "sounds_like_snore",
   ).length;
@@ -281,8 +286,7 @@ export async function getPersonalExamples(): Promise<PersonalExample[]> {
         resolve(
           (request.result as PersonalExample[]).filter(
             (item) =>
-              item.id !== "__personal_layer__" &&
-              isValidPersonalEmbedding(item.embedding),
+              item.id !== LAYER_ID && isValidPersonalEmbedding(item.embedding),
           ),
         );
       request.onerror = () =>
@@ -314,6 +318,8 @@ export async function savePersonalExample(
     throw new Error(
       "Для обучения подходят только корректные пограничные окна 0,45–0,80.",
     );
+  if (example.id === LAYER_ID)
+    throw new Error("Идентификатор зарезервирован для персонального слоя.");
   if (example.label !== "sounds_like_snore" && example.label !== "other_sound")
     throw new Error("Нужна явная пользовательская метка.");
   const db = await openPersonalDb();
@@ -322,14 +328,23 @@ export async function savePersonalExample(
       const tx = db.transaction(STORE, "readwrite");
       const store = tx.objectStore(STORE);
       let keptExamples: PersonalExample[] | null = null;
-      store.put({ ...example, embedding: [...example.embedding] });
+      // Persist only reviewed feature data, never arbitrary caller metadata.
+      const reviewed: PersonalExample = {
+        id: example.id,
+        recordingId: example.recordingId,
+        createdAt: example.createdAt,
+        label: example.label,
+        score: example.score,
+        embedding: [...example.embedding],
+      };
+      store.put(reviewed);
       const request = store.getAll();
       request.onsuccess = () => {
         try {
           const sorted = (request.result as PersonalExample[])
             .filter(
               (item) =>
-                item.id !== "__personal_layer__" &&
+                item.id !== LAYER_ID &&
                 isValidPersonalEmbedding(item.embedding),
             )
             .sort((a, b) => a.createdAt - b.createdAt);
@@ -340,8 +355,8 @@ export async function savePersonalExample(
             store.delete(old.id);
           keptExamples = sorted.slice(-PERSONAL_MAX_EXAMPLES);
           const layer = trainPersonalLayer(keptExamples);
-          if (layer) store.put({ id: "__personal_layer__", layer });
-          else store.delete("__personal_layer__");
+          if (layer) store.put({ id: LAYER_ID, layer });
+          else store.delete(LAYER_ID);
         } catch (error) {
           try {
             tx.abort();
@@ -377,7 +392,7 @@ export async function getPersonalLayer(): Promise<PersonalLayer | null> {
       const request = db
         .transaction(STORE, "readonly")
         .objectStore(STORE)
-        .get("__personal_layer__");
+        .get(LAYER_ID);
       request.onsuccess = () => {
         const layer = (request.result as { layer?: PersonalLayer } | undefined)
           ?.layer;

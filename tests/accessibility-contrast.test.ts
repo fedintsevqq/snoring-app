@@ -22,7 +22,9 @@ function contrast(foreground: string, background: string): number {
 }
 
 function declaration(css: string, selector: string, property: string): string {
-  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  const rules = [
+    ...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g),
+  ];
   const matchingRules = rules.filter(([, selectors]) =>
     selectors.split(",").some((candidate) => candidate.trim() === selector),
   );
@@ -155,4 +157,68 @@ test("reported light/dark interface surfaces keep readable foreground contrast",
   const fieldBackground = themeVariable("white");
   assert.ok(contrast(muted, fieldBackground) >= 4.5);
   assert.ok(contrast(ink, fieldBackground) >= 4.5);
+});
+
+test("night palette keeps semantic notices, profile fields and journal text readable", async () => {
+  const sleep = await readFile("src/app/sleep-tools.css", "utf8");
+  const theme = await readFile("src/app/theme.css", "utf8");
+  const assertPair = (
+    css: string,
+    selector: string,
+    background: string,
+    property = "color",
+    threshold = 4.5,
+  ) => {
+    const color = declaration(css, selector, property);
+    assert.match(color, /^#[0-9a-f]{6}$/i);
+    assert.match(background, /^#[0-9a-f]{6}$/i);
+    assert.ok(
+      contrast(color, background) >= threshold,
+      `${selector} ${property}: ${color} on ${background}`,
+    );
+  };
+  for (const selector of [
+    ".notice",
+    ".notice-success",
+    ".notice-info",
+    ".notice-warning",
+    ".notice-error",
+  ]) {
+    assertPair(theme, selector, declaration(theme, selector, "background"));
+  }
+  for (const prefix of [".profile-settings", ".profile-onboarding"]) {
+    const field = `${prefix} input:not([type="checkbox"]):not([type="range"])`;
+    const background = declaration(sleep, field, "background-color");
+    assert.equal(background, "#101525");
+    assertPair(sleep, field, background);
+    assertPair(sleep, `${prefix} input::placeholder`, background);
+    assertPair(sleep, `${prefix} select`, background);
+    assertPair(sleep, `${prefix} textarea`, background);
+  }
+  for (const selector of [
+    ".journal-modal .sleep-safety-note",
+    ".profile-settings .profile-metric",
+  ]) {
+    assertPair(sleep, selector, declaration(sleep, selector, "background"));
+  }
+  for (const background of ["#211d39", "#141a2a"])
+    assertPair(theme, ".security-card li", background);
+  assertPair(
+    theme,
+    ".warning-card b",
+    declaration(theme, ".warning-card", "background"),
+  );
+  assertPair(theme, ".rating-value", "#141a2a");
+  assertPair(
+    theme,
+    '.journal-fields input[type="range"]',
+    "#141a2a",
+    "accent-color",
+    3,
+  );
+  assertPair(theme, ".journal-modal", "#141a2a", "border-color", 3);
+  assertPair(theme, ".night-detail-modal", "#141a2a", "border-color", 3);
+  // Journal flags are checked/un-checked semantic surfaces.
+  for (const selector of [".journal-flag", ".journal-flag.checked"])
+    assertPair(theme, selector, declaration(theme, selector, "background"));
 });

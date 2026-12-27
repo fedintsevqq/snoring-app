@@ -1,0 +1,2 @@
+# Bundled model artifacts and attribution are verified byte-for-byte across OSes.
+public/models/yamnet/** -text

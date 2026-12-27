@@ -1,0 +1,7 @@
+{
+  "identifier": "macos-local-report-print",
+  "description": "Allow the main macOS webview to present the native print/PDF dialog for local reports",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "permissions": ["core:webview:allow-print"]
+}

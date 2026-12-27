@@ -1,0 +1,186 @@
+name: Mobile development builds
+
+on:
+  workflow_dispatch:
+    inputs:
+      require_stable_qa_key:
+        description: Require the trusted local QA signing key (fail instead of ephemeral debug signing)
+        type: boolean
+        default: false
+  push:
+    branches: [feat/mobile-local]
+  pull_request:
+    branches: [main, feat/cardio-diary-local]
+    paths:
+      - "src-tauri/**"
+      - "src/**"
+      - "tests/mobile*"
+      - "scripts/mobile-*"
+      - "scripts/generate-aurora-icons.mjs"
+      - "tests/aurora-app-icons.test.ts"
+      - ".github/workflows/mobile-ci.yml"
+      - "package*.json"
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Mobile frontend checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check && npm run lint && npm run typecheck && npm test
+      - run: npm run build
+      - run: node scripts/fetch-snore-model.mjs --verify-packaged
+
+  android:
+    name: Android ARM64 debug APK
+    needs: quality
+    # ubuntu-latest moved to 26.04, which no longer ships Android SDK tools.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Set up Android toolchain
+        run: |
+          sdk=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          # Android 17 uses the major.minor SDK package android-37.0.
+          # ubuntu-24.04 already supplies the platform, tools and NDK; do not install or accept licenses.
+          test -s "$sdk/platforms/android-37.0/android.jar"
+          test -s "$sdk/platforms/android-37.0/package.xml"
+          test -x "$sdk/build-tools/37.0.0/aapt2"
+          test -x "$sdk/build-tools/37.0.0/apksigner"
+          test -x "$sdk/platform-tools/adb"
+          test -x "$sdk/cmdline-tools/latest/bin/apkanalyzer"
+          test -s "$sdk/ndk/27.3.13750724/source.properties"
+          test -x "$sdk/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$sdk/ndk/27.3.13750724" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/27.3.13750724" >> "$GITHUB_ENV"
+          echo "$sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          rustup update stable
+          rustup default stable
+          rustup target add aarch64-linux-android
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/fetch-snore-model.mjs --verify-packaged
+      - name: Initialize Android project
+        run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Sync Aurora icons
+        run: node scripts/generate-aurora-icons.mjs --sync-mobile android
+      - name: Disable automatic Android backups of local audio and diaries
+        run: node scripts/mobile-android-manifest.mjs
+      - name: Install stable QA debug keystore
+        id: qa-keystore
+        # Never expose this secret to PR code, including same-repository PRs.
+        if: github.ref == 'refs/heads/feat/mobile-local' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          QA_KEYSTORE_B64: ${{ secrets.XRAPA_QA_ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$QA_KEYSTORE_B64" ]]; then
+            echo "No persistent QA key available; candidate will use ephemeral debug signing."
+            exit 0
+          fi
+          umask 077
+          # Keep the exact key outside Gradle's mutable default debug-key location.
+          key="$RUNNER_TEMP/xrapa-qa-debug.keystore"
+          printf '%s' "$QA_KEYSTORE_B64" | base64 --decode > "$key"
+          chmod 600 "$key"
+          keytool -list -keystore "$key" -storetype JKS -storepass android -alias androiddebugkey >/dev/null 2>&1
+          fingerprint=$(keytool -exportcert -keystore "$key" -storetype JKS -storepass android -alias androiddebugkey | sha256sum | cut -d ' ' -f1)
+          [[ "$fingerprint" =~ ^[a-f0-9]{64}$ ]]
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Enforce requested stable QA signing
+        if: github.event_name == 'workflow_dispatch' && inputs.require_stable_qa_key && !steps.qa-keystore.outputs.fingerprint
+        run: |
+          echo "Stable QA signing is required but unavailable on this ref." >&2
+          exit 1
+      - name: Build debug APK with local frontend and YAMNet
+        run: npm run tauri -- android build --ci --debug --apk --target aarch64 --config src-tauri/security.generated.conf.json
+      - name: Run Android JVM tests
+        working-directory: src-tauri/gen/android
+        run: ./gradlew testDebugUnitTest --stacktrace
+      - name: Verify APK exists and local recording permissions
+        run: |
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -print -quit)
+          test -n "$apk"
+          apkanalyzer manifest print "$apk" > "$RUNNER_TEMP/android-manifest.xml"
+          grep -q 'android:allowBackup="false"' "$RUNNER_TEMP/android-manifest.xml"
+          grep -q 'android.permission.RECORD_AUDIO' "$RUNNER_TEMP/android-manifest.xml"
+          grep -q 'android.permission.FOREGROUND_SERVICE_MICROPHONE' "$RUNNER_TEMP/android-manifest.xml"
+          grep -q 'NightRecorderService' "$RUNNER_TEMP/android-manifest.xml"
+      - name: Verify APK signatures
+        id: qa-signature
+        env:
+          EXPECTED_QA_FINGERPRINT: ${{ steps.qa-keystore.outputs.fingerprint }}
+        run: node scripts/mobile-android-qa-sign.mjs
+      - name: Remove QA signing key from runner temp
+        if: always()
+        run: rm -f "$RUNNER_TEMP/xrapa-qa-debug.keystore"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-arm64-debug-apk-${{ steps.qa-signature.outputs.mode }}
+          path: ${{ runner.temp }}/xrapa-qa-apks/**/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    name: iOS Apple Silicon simulator (unsigned)
+    needs: quality
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Set up Apple tooling
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          rustup update stable
+          rustup default stable
+          rustup target add aarch64-apple-ios-sim
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/fetch-snore-model.mjs --verify-packaged
+      - name: Configure generated mobile CSP
+        run: node scripts/mobile-apply-csp.mjs ios
+      - name: Initialize iOS project
+        run: npm run tauri -- ios init --ci --skip-targets-install
+      - name: Sync Aurora icons
+        run: node scripts/generate-aurora-icons.mjs --sync-mobile ios
+      - name: Build unsigned simulator app with Tauri CLI
+        # Tauri starts the options server needed by the generated Xcode Rust phase.
+        run: npm run tauri -- ios build --ci --debug --target aarch64-sim --config src-tauri/security.generated.conf.json
+      - name: Verify physical bundle declarations and package simulator candidate
+        run: |
+          app=$(find src-tauri/gen/apple/build -name '*.app' -type d -print -quit)
+          test -n "$app"
+          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$app/Info.plist" | grep -q audio
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/xrapanet-ios-simulator.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-arm64-unsigned-simulator
+          path: ${{ runner.temp }}/xrapanet-ios-simulator.zip
+          if-no-files-found: error
+          retention-days: 7

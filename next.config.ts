@@ -7,6 +7,18 @@ const nextConfig: NextConfig = {
   output: "export",
   // Static export/dev snapshot: skip absent optional asset without a 404 probe.
   env: {
+    NEXT_PUBLIC_SNORE_AST_V62_PRESENT:
+      existsSync(path.join(process.cwd(), "public/models/snore-ast-v6.onnx")) &&
+      existsSync(
+        path.join(process.cwd(), "public/models/snore-ast-v6-head.json"),
+      )
+        ? "1"
+        : "0",
+    NEXT_PUBLIC_SNORE_YAMNET_HEAD_PRESENT: existsSync(
+      path.join(process.cwd(), "public/models/snore-head-v4.json"),
+    )
+      ? "1"
+      : "0",
     NEXT_PUBLIC_SNORE_RHYTHM_V72_PRESENT: existsSync(
       path.join(process.cwd(), "public/models/snore-rhythm-v7.2.onnx"),
     )

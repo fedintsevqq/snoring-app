@@ -40,10 +40,12 @@ export function recordingAudioFileName(
     : `${String(date.getHours()).padStart(2, "0")}-${String(date.getMinutes()).padStart(2, "0")}-${String(date.getSeconds()).padStart(2, "0")}`;
   const safeId =
     recording.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 36) || "recording";
-  const ext = blobType.includes("ogg")
-    ? "ogg"
-    : blobType.includes("mp4")
-      ? "m4a"
-      : "webm";
+  const ext = /^audio\/(wav|wave|x-wav)(?:;|$)/i.test(blobType)
+    ? "wav"
+    : blobType.includes("ogg")
+      ? "ogg"
+      : blobType.includes("mp4")
+        ? "m4a"
+        : "webm";
   return `xrapa-net-${datePart}-${timePart}-${safeId}.${ext}`;
 }

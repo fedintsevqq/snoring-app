@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import React from "react";
 import { JSDOM } from "jsdom";
 import { IDBKeyRange, indexedDB } from "fake-indexeddb";
@@ -354,69 +354,94 @@ test("Mac security help opens FileVault and audio export uses native save-dialog
   }
 });
 
-test("Windows desktop exports use a browser download instead of Mac-only IPC", async () => {
-  const { render, screen, waitFor, userEvent, Home, store } = await ui();
-  await clearDatabase(store);
-  await store.saveSettings({
-    ...store.DEFAULT_SETTINGS,
-    profile: { ...store.DEFAULT_SETTINGS.profile, setupComplete: true },
-  });
-  const night = {
-    id: "windows-export-night",
-    startedAt: Date.now() - 86_400_000,
-    duration: 60,
-    size: 16,
-    mimeType: "audio/webm",
-    status: "ready" as const,
-    samples: [],
-    snoreEvents: [],
-  };
-  await store.createRecording(night);
-  await store.savePart(
-    night.id,
-    0,
-    new Blob(["local-audio"], { type: "audio/webm" }),
-  );
-
-  const calls: string[] = [];
-  Object.defineProperty(dom.window.navigator, "platform", {
-    configurable: true,
-    value: "Win32",
-  });
-  Object.defineProperty(dom.window, "__TAURI_INTERNALS__", {
-    configurable: true,
-    value: {
-      invoke: async (command: string) => {
-        calls.push(command);
-        return null;
-      },
-    },
-  });
-  const view = render(React.createElement(Home));
-  try {
-    await waitFor(() => screen.getByRole("button", { name: "Настройки" }));
-    await userEvent
-      .setup()
-      .click(screen.getByRole("button", { name: /^История ночей/ }));
-    await userEvent
-      .setup()
-      .click(await screen.findByRole("button", { name: "Открыть запись" }));
-    await userEvent
-      .setup()
-      .click(screen.getByRole("button", { name: "Скачать аудио" }));
-    await screen.findByText(
-      "Скачивание аудиофайла начато; папку сохранения определяет браузер.",
-    );
-    assert.deepEqual(calls, []);
-  } finally {
-    view.unmount();
+for (const platform of ["Win32", "Linux x86_64"]) {
+  test(`${platform} desktop exports use native save-dialog commands without Mac-only help`, async () => {
+    const { render, screen, waitFor, userEvent, Home, store } = await ui();
     await clearDatabase(store);
-    delete (dom.window as unknown as { __TAURI_INTERNALS?: unknown })
-      .__TAURI_INTERNALS;
+    await store.saveSettings({
+      ...store.DEFAULT_SETTINGS,
+      profile: { ...store.DEFAULT_SETTINGS.profile, setupComplete: true },
+    });
+    const night = {
+      id: `native-export-${platform}`,
+      startedAt: Date.now() - 86400000,
+      duration: 60,
+      size: 0,
+      mimeType: "audio/webm",
+      status: "ready" as const,
+      samples: [],
+      snoreEvents: [],
+    };
+    await store.createRecording(night);
+    await store.savePart(
+      night.id,
+      0,
+      new Blob(["local-audio"], { type: "audio/webm" }),
+    );
+    const calls: { command: string; args: Record<string, unknown> }[] = [];
+    Object.defineProperty(globalThis, "isTauri", {
+      configurable: true,
+      value: true,
+    });
     Object.defineProperty(dom.window.navigator, "platform", {
       configurable: true,
-      value: "MacIntel",
+      value: platform,
     });
-    Reflect.deleteProperty(globalThis, "isTauri");
-  }
-});
+    Object.defineProperty(dom.window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      value: {
+        invoke: async (command: string, args: Record<string, unknown> = {}) => {
+          calls.push({ command, args });
+          return command === "begin_export_file" ? "native-session" : null;
+        },
+      },
+    });
+    const view = render(React.createElement(Home));
+    try {
+      const user = userEvent.setup();
+      await waitFor(() => screen.getByRole("button", { name: "Настройки" }));
+      await user.click(screen.getByRole("button", { name: "Настройки" }));
+      assert.equal(
+        screen.queryByRole("button", { name: "Как защитить данные на Mac" }),
+        null,
+      );
+      await user.click(screen.getByRole("button", { name: /^История ночей/ }));
+      await user.click(
+        await screen.findByRole("button", { name: "Открыть запись" }),
+      );
+      const start = calls.length;
+      await user.click(screen.getByRole("button", { name: "Скачать аудио" }));
+      await waitFor(() =>
+        assert.ok(
+          calls.slice(start).some((c) => c.command === "finish_export_file"),
+        ),
+      );
+      assert.deepEqual(
+        calls.slice(start).map((c) => c.command),
+        ["begin_export_file", "write_export_chunk", "finish_export_file"],
+      );
+      assert.equal(
+        new TextDecoder().decode(
+          Uint8Array.from(
+            calls.slice(start).find((c) => c.command === "write_export_chunk")
+              ?.args.bytes as number[],
+          ),
+        ),
+        "local-audio",
+      );
+      assert.ok(screen.getByText("Аудиофайл сохранён в выбранную папку."));
+      assert.ok(calls.every((c) => c.command !== "open_filevault_settings"));
+    } finally {
+      view.unmount();
+      await clearDatabase(store);
+      Reflect.deleteProperty(dom.window, "__TAURI_INTERNALS__");
+      Object.defineProperty(dom.window.navigator, "platform", {
+        configurable: true,
+        value: "MacIntel",
+      });
+      Reflect.deleteProperty(globalThis, "isTauri");
+    }
+  });
+}
+
+after(() => dom.window.close());

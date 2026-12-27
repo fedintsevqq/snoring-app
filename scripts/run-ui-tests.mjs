@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,11 +17,38 @@ if (testCases.length === 0) {
 }
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const coverageDirectory = process.env.XRAPA_COVERAGE_DIR;
+if (
+  coverageDirectory &&
+  !path
+    .resolve(coverageDirectory)
+    .startsWith(path.join(root, ".qa", "coverage") + path.sep)
+) {
+  throw new Error("Coverage output must be inside .qa/coverage/");
+}
 let failures = 0;
 for (const [index, name] of testCases.entries()) {
+  const coverageFile = coverageDirectory
+    ? path.join(
+        coverageDirectory,
+        `ui-${String(index + 1).padStart(3, "0")}.lcov`,
+      )
+    : null;
   const args = [
     "--max-old-space-size=512",
-    path.join(root, "node_modules/tsx/dist/cli.mjs"),
+    ...(coverageFile
+      ? [
+          "--import",
+          "tsx",
+          "--experimental-test-coverage",
+          "--test-coverage-include=src/**/*.ts",
+          "--test-coverage-include=src/**/*.tsx",
+          "--test-reporter=spec",
+          "--test-reporter-destination=stdout",
+          "--test-reporter=lcov",
+          "--test-reporter-destination=" + coverageFile,
+        ]
+      : [path.join(root, "node_modules/tsx/dist/cli.mjs")]),
     "--test",
     "--test-concurrency=1",
     "--test-name-pattern",
@@ -37,6 +64,7 @@ for (const [index, name] of testCases.entries()) {
   // A transient runner OOM can kill a child before Node reports test details.
   // Retry only that signal; ordinary assertion failures remain immediate.
   if (result.signal === "SIGKILL") {
+    if (coverageFile) await rm(coverageFile, { force: true });
     result = spawnSync(process.execPath, args, {
       cwd: root,
       encoding: "utf8",

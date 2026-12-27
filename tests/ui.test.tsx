@@ -279,9 +279,8 @@ test("nested modal focus trapping keeps Tab navigation inside the top dialog", a
     const dialogs = screen.getAllByRole("dialog");
     const topDialog = dialogs[dialogs.length - 1];
     await user.tab();
-    assert.equal(
-      document.activeElement,
-      within(topDialog).getByRole("button", { name: "Алкоголь" }),
+    assert.ok(
+      document.activeElement === within(topDialog).getByLabelText("Утро — SYS"),
       "Tab should advance to the next control in the top dialog, not reset to the first control",
     );
   } finally {
@@ -388,6 +387,60 @@ test("journal editor refreshes untouched entries without discarding a local draf
   }
 });
 
+test("journal confirms before discarding an edited draft", async () => {
+  const { render, screen, userEvent, JournalEditor } = await ui();
+  const night = makeNight("dirty-diary", Date.now(), "ready");
+  const initial = {
+    recordingId: night.id,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    position: "unknown" as const,
+    rested: 3,
+    note: "",
+    updatedAt: 1,
+  };
+  const user = userEvent.setup();
+  let closeCount = 0;
+  let confirmCount = 0;
+  let accept = false;
+  const oldConfirm = dom.window.confirm;
+  dom.window.confirm = () => {
+    confirmCount++;
+    return accept;
+  };
+  const view = render(
+    React.createElement(JournalEditor, {
+      night,
+      initial,
+      onSave: async () => {},
+      onClose: () => {
+        closeCount++;
+      },
+    }),
+  );
+  try {
+    await user.click(screen.getByRole("button", { name: "Алкоголь" }));
+    await user.click(screen.getByRole("button", { name: "Закрыть" }));
+    assert.equal(closeCount, 0);
+    assert.equal(confirmCount, 1);
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Алкоголь" })
+        .getAttribute("aria-pressed"),
+      "true",
+    );
+    accept = true;
+    await user.click(screen.getByRole("button", { name: "Закрыть" }));
+    assert.equal(closeCount, 1);
+    assert.equal(confirmCount, 2);
+  } finally {
+    view.unmount();
+    dom.window.confirm = oldConfirm;
+  }
+});
+
 test("profile setup locks its fields and prevents duplicate saves while persistence is pending", async () => {
   const { render, screen, userEvent, act, ProfileSetupDialog, store } =
     await ui();
@@ -415,6 +468,11 @@ test("profile setup locks its fields and prevents duplicate saves while persiste
     }),
   );
   try {
+    assert.equal(
+      document.activeElement?.id,
+      "profile-onboarding-title",
+      "initial focus must not trigger the iOS keyboard or input zoom",
+    );
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Имя или обращение"), "Ирина");
     const saveButton = screen.getByRole("button", {
@@ -442,6 +500,61 @@ test("profile setup locks its fields and prevents duplicate saves while persiste
     });
     assert.equal(
       (screen.getByLabelText("Имя или обращение") as HTMLInputElement).disabled,
+      false,
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
+test("profile skip disables duplicate actions and displays a failed persistence attempt", async () => {
+  const { render, screen, userEvent, act, ProfileSetupDialog, store } =
+    await ui();
+  let resolve!: (value: boolean) => void;
+  let calls = 0;
+  const pending = new Promise<boolean>((done) => {
+    resolve = done;
+  });
+  const view = render(
+    React.createElement(ProfileSetupDialog, {
+      initial: store.DEFAULT_SETTINGS.profile,
+      today: "2026-12-27",
+      onSave: () => {
+        throw new Error("unexpected save");
+      },
+      onSkip: () => {
+        calls += 1;
+        return pending;
+      },
+    }),
+  );
+  try {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Пропустить" }));
+    const busy = await screen.findByRole("button", {
+      name: "Сохраняем пропуск…",
+    });
+    assert.equal(busy.hasAttribute("disabled"), true);
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Сохранить профиль" })
+        .hasAttribute("disabled"),
+      true,
+    );
+    await user.click(busy);
+    assert.equal(calls, 1);
+    await act(async () => {
+      resolve(false);
+      await pending;
+    });
+    assert.match(
+      screen.getByRole("alert").textContent ?? "",
+      /Не удалось сохранить/,
+    );
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Пропустить" })
+        .hasAttribute("disabled"),
       false,
     );
   } finally {
@@ -500,6 +613,57 @@ test("skipping onboarding recovers from an invalid legacy birth date", async () 
     const saved = await store.getSettings();
     assert.equal(saved.profile.setupComplete, true);
     assert.equal(saved.profile.birthDate, "");
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("Vox shows an honest empty state and no extra recording action", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, Home, store } = await ui();
+  await prepareSettings(store);
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    const card = screen.getByRole("region", {
+      name: "Локальный помощник Вокс",
+    });
+    assert.match(card.textContent ?? "", /после первой ночи/);
+    assert.match(card.textContent ?? "", /не диагноз/);
+    assert.equal(card.querySelector("button"), null);
+    assert.ok(card.querySelector("details:not([open])"));
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+test("Vox opens the latest saved night and exposes only descriptive observations", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store } = await ui();
+  await prepareSettings(store);
+  await store.createRecording({
+    ...makeNight("vox-fixture", Date.now(), "ready"),
+    snoreAnalysisStatus: "ready",
+    snoreEvents: [],
+  });
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    const card = screen.getByRole("region", {
+      name: "Локальный помощник Вокс",
+    });
+    await waitFor(() =>
+      assert.match(card.textContent ?? "", /удалось заметить/),
+    );
+    assert.match(card.textContent ?? "", /не исключает/);
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Посмотреть наблюдения"));
+    assert.ok(card.querySelector("details[open]"));
+    await user.click(
+      screen.getByRole("button", { name: "Открыть запись ночи" }),
+    );
+    await screen.findByRole("dialog");
   } finally {
     view.unmount();
     await clearTestDatabase();
@@ -998,7 +1162,7 @@ test("an in-progress recording cannot be deleted and history refreshes after ano
     await act(async () => {
       window.dispatchEvent(new dom.window.Event("focus"));
     });
-    await screen.findByText("Аудио готово");
+    await screen.findByText("Запись завершена");
     assert.equal(deleteButton.hasAttribute("disabled"), false);
   } finally {
     view.unmount();
@@ -1011,10 +1175,22 @@ test("an open night closes and releases its audio URL when another tab deletes i
   const { act } = await import("@testing-library/react");
   const { render, screen, waitFor, userEvent, Home, store } = await ui();
   const night = makeNight("deleted-in-another-tab", Date.now(), "ready");
-  await store.createRecording(night);
+  const fixture = new Blob(["synthetic audio for URL lifecycle"], {
+    type: "audio/webm",
+  });
+  await store.createRecording({ ...night, status: "recording", size: 0 });
+  await store.savePart(night.id, 0, fixture, night.duration);
+  await store.finishRecording({ ...night, size: fixture.size });
   const revoked: string[] = [];
+  const created: string[] = [];
   const originalRevoke = URL.revokeObjectURL;
+  const originalCreate = URL.createObjectURL;
   URL.revokeObjectURL = (url: string) => revoked.push(url);
+  URL.createObjectURL = (blob: Blob | MediaSource) => {
+    const url = originalCreate(blob);
+    created.push(url);
+    return url;
+  };
   await prepareSettings(store);
   const user = userEvent.setup();
   const view = render(React.createElement(Home));
@@ -1024,6 +1200,9 @@ test("an open night closes and releases its audio URL when another tab deletes i
       screen.getAllByRole("button", { name: "Открыть запись" })[0],
     );
     await screen.findByRole("dialog");
+    await waitFor(() =>
+      assert.deepEqual(created, ["blob:https://xrapa.test/report"]),
+    );
     await store.removeRecording(night.id);
     await act(async () => {
       window.dispatchEvent(new dom.window.Event("focus"));
@@ -1035,6 +1214,7 @@ test("an open night closes and releases its audio URL when another tab deletes i
   } finally {
     view.unmount();
     URL.revokeObjectURL = originalRevoke;
+    URL.createObjectURL = originalCreate;
     await clearTestDatabase();
   }
 });
@@ -1137,6 +1317,11 @@ test("history search, date/status filters and CSV export work together", async (
     await user.click(screen.getByRole("button", { name: /История ночей/ }));
     await screen.findByRole("heading", { name: "Ночи." });
     await screen.findByText(/Показано 2 из 2/);
+    assert.ok(
+      screen.getByRole("option", { name: "Любое" }),
+      "mobile status text must fit its compact selector",
+    );
+    assert.ok(screen.getByRole("option", { name: "7 дней" }));
     assert.ok(screen.getByText("14.0 ч"));
     assert.ok(
       screen.getByText(/Экспериментальная модель может отмечать звуки/),
@@ -1161,8 +1346,8 @@ test("history search, date/status filters and CSV export work together", async (
     await user.type(search, "тихий");
     await screen.findByText(/Показано 1 из 2/);
     assert.equal(
-      screen.getByText(/Аудио готово/).textContent?.trim(),
-      "Аудио готово",
+      screen.getByText(/Запись завершена/).textContent?.trim(),
+      "Запись завершена",
     );
     assert.equal(screen.queryByText(/Восстановлена/), null);
 
@@ -1194,6 +1379,90 @@ test("history search, date/status filters and CSV export work together", async (
   } finally {
     view.unmount();
     await clearTestDatabase();
+  }
+});
+
+test("unified acoustic timeline shows all five colors and zooms without a second graph", async () => {
+  const { render, screen, userEvent } = await ui();
+  const { AudioPeakTimeline } =
+    await import("../src/components/AudioPeakTimeline");
+  const start = Date.now();
+  const samples = [0.002, 0.01, 0.07, 0.5, 0.9].map((peak, i) => ({
+    second: 60 + i * 120,
+    rms: peak / 2,
+    peak,
+  }));
+  const night = {
+    ...makeNight("synthetic-color-qa", start, "ready"),
+    duration: 3600,
+    endedAt: start + 3_600_000,
+    samples: [...samples, { second: 61, rms: 0.45, peak: 0.9 }],
+    snoreEvents: samples.slice(0, 4).map((sample, i) => ({
+      id: `event-${i}`,
+      startSecond: sample.second,
+      endSecond: sample.second + 1,
+      score: 0.8,
+      model: "synthetic-qa",
+    })),
+  };
+  const clips: { startSecond: number; endSecond: number }[] = [];
+  const view = render(
+    React.createElement(
+      AudioPeakTimeline,
+      {
+        night,
+        current: 0,
+        enabled: true,
+        onPlay: (next) => {
+          clips.push(next);
+        },
+      },
+      React.createElement("button", {}, "Плеер"),
+    ),
+  );
+  try {
+    const graph = screen.getByRole("group", {
+      name: "Интерактивный график уровня звука",
+    });
+    for (const tone of ["quiet", "light", "loud", "very-loud", "noise"])
+      assert.ok(
+        graph.querySelector(`.peak-timeline-bin.${tone}`),
+        `missing ${tone} severity`,
+      );
+    const quiet = graph.querySelector(".peak-timeline-bin.quiet")!;
+    const soundBed = quiet.querySelector<HTMLElement>(".timeline-sound-bed")!;
+    const snoreMark = quiet.querySelector<HTMLElement>(".timeline-snore-mark")!;
+    assert.ok(
+      soundBed && snoreMark,
+      "same bin must show background and snore separately",
+    );
+    assert.ok(
+      parseFloat(soundBed.style.height) > parseFloat(snoreMark.style.height),
+      "unrelated loud noise must not inflate the colored snore peak",
+    );
+    const user = userEvent.setup();
+    const loud = graph.querySelector<HTMLButtonElement>(
+      ".peak-timeline-bin.very-loud",
+    )!;
+    await user.click(loud);
+    assert.ok(clips[0]);
+    assert.ok(clips[0].endSecond - clips[0].startSecond <= 12);
+    await user.click(screen.getByRole("button", { name: "Увеличить график" }));
+    assert.equal(document.querySelectorAll(".peak-timeline-bars").length, 1);
+    assert.ok(screen.getByText("Выбранный участок"));
+    await user.click(
+      screen.getByRole("button", { name: "Следующий участок таймлайна" }),
+    );
+    assert.ok(
+      screen.getByRole("button", { name: "Показать всю запись" }),
+      "empty zoom window cannot trap the user",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Показать всю запись" }),
+    );
+    assert.ok(screen.getByText("Вся запись"));
+  } finally {
+    view.unmount();
   }
 });
 
@@ -1257,10 +1526,48 @@ test("history shows model-marked events and plays only their nearby audio interv
     await user.click(screen.getByRole("button", { name: "Открыть запись" }));
     await screen.findByRole("dialog");
     assert.equal(
-      document.querySelectorAll(".waveform .wave-has-data").length,
+      document.querySelectorAll(".peak-timeline-bin[data-has-signal=true]")
+        .length,
       1,
       "samples beyond the saved duration must not distort the waveform timeline",
     );
+    const singleTimeline = screen.getByRole("group", {
+      name: "Интерактивный график уровня звука",
+    });
+    assert.equal(document.querySelectorAll(".peak-timeline-bars").length, 1);
+    assert.equal(
+      document.querySelectorAll(".peak-timeline-overview, .snore-timeline")
+        .length,
+      0,
+      "one acoustic timeline without duplicate charts",
+    );
+    const timelinePlayer = await screen.findByRole("button", {
+      name: "Воспроизвести",
+    });
+    assert.ok(
+      singleTimeline.compareDocumentPosition(timelinePlayer) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      "player must follow the graph",
+    );
+    assert.ok(screen.getByRole("button", { name: "Увеличить график" }));
+    assert.ok(screen.getByText("Вся запись"));
+    const clinicSections = [
+      "Дневник и акустические признаки",
+      "Данные часов и СМАД · нет данных",
+      "Сопоставление звука и показателей",
+    ];
+    for (const name of clinicSections) {
+      const section = screen.getByRole("button", { name });
+      assert.equal(section.getAttribute("aria-expanded"), "false");
+      const panel = document.getElementById(
+        section.getAttribute("aria-controls")!,
+      );
+      assert.ok(panel?.hidden);
+      await user.click(section);
+      assert.equal(panel?.hidden, false);
+      await user.click(section);
+      assert.ok(panel?.hidden);
+    }
     const axe = (await import("axe-core")).default;
     const accessibility = await axe.run(document);
     assert.deepEqual(
@@ -1276,7 +1583,7 @@ test("history shows model-marked events and plays only their nearby audio interv
     assert.ok(screen.getByText("Оценка модели 0.42"));
     assert.equal(
       screen.queryByRole("button", {
-        name: "Прослушать фрагмент предполагаемого храпа около 420:00",
+        name: /Прослушать фрагмент предполагаемого храпа около .*\+07:00:00/,
       }),
       null,
       "events at or beyond the saved audio duration must not be shown as playable",
@@ -1296,12 +1603,11 @@ test("history shows model-marked events and plays only their nearby audio interv
     );
     await user.click(playButton);
     assert.equal(playCalls, 0);
-    const timelineMarker = screen.getByRole("button", {
+    const timelineMarkers = screen.getAllByRole("button", {
       name: /Прослушать предполагаемый эпизод/,
     });
-    assert.equal(
-      timelineMarker.hasAttribute("disabled"),
-      true,
+    assert.ok(
+      timelineMarkers.every((marker) => marker.hasAttribute("disabled")),
       "timeline markers must not start overlapping playback while audio loads",
     );
     deferMetadata = false;
@@ -1323,10 +1629,40 @@ test("history shows model-marked events and plays only their nearby audio interv
     await waitFor(() =>
       assert.equal(eventButton.hasAttribute("disabled"), false),
     );
+    // The clip waits for metadata, so seeking must not race the queued clip start.
+    Object.defineProperty(audio, "readyState", {
+      configurable: true,
+      value: 0,
+    });
+    deferMetadata = true;
     await user.click(eventButton);
+    await screen.findByText("Подготавливаем аудио…");
+    const seekSlider = screen.getByRole("slider", {
+      name: "Позиция воспроизведения",
+    }) as HTMLInputElement;
+    assert.ok(
+      seekSlider.disabled,
+      "seek is locked while the clip waits for metadata",
+    );
+    const beforePendingSeek = audio.currentTime;
+    fireEvent.change(seekSlider, { target: { value: "70" } });
+    assert.equal(
+      audio.currentTime,
+      beforePendingSeek,
+      "pending seek cannot race the clip",
+    );
+    deferMetadata = false;
+    await act(async () => {
+      Object.defineProperty(audio, "readyState", {
+        configurable: true,
+        value: 1,
+      });
+      audio.dispatchEvent(new dom.window.Event("loadedmetadata"));
+    });
     await waitFor(() =>
       assert.equal(document.querySelector("audio")?.currentTime, 10.5),
     );
+    await waitFor(() => assert.equal(seekSlider.disabled, false));
     await waitFor(() => assert.equal(playCalls, 2));
     await user.click(screen.getByRole("button", { name: "Пауза" }));
     await user.click(screen.getByRole("button", { name: "Воспроизвести" }));
@@ -1602,6 +1938,71 @@ test("microphone preflight captures a live meter then releases the device withou
   }
 });
 
+test("optional evening pressure starts collapsed and cannot hide invalid inputs", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, within, Home, store } =
+    await ui();
+  await prepareSettings(store);
+  const user = userEvent.setup();
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await user.click(
+      within(
+        screen.getByRole("navigation", { name: "Основная навигация" }),
+      ).getByRole("button", { name: /Записать ночь/ }),
+    );
+    const section = screen.getByRole("button", { name: /Вечерние АД и пульс/ });
+    const panel = document.getElementById(
+      section.getAttribute("aria-controls")!,
+    );
+    assert.ok(panel?.hidden);
+    assert.equal(section.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      screen.queryByRole("spinbutton", { name: "Вечер — SYS" }),
+      null,
+    );
+    section.focus();
+    await user.tab();
+    assert.ok(!panel?.contains(document.activeElement));
+    section.focus();
+    await user.keyboard("{Enter}");
+    assert.equal(section.getAttribute("aria-expanded"), "true");
+    const sys = screen.getByRole("spinbutton", { name: "Вечер — SYS" });
+    await user.tab();
+    assert.equal(document.activeElement, sys);
+    await user.type(sys, "120");
+    assert.equal(section.getAttribute("aria-disabled"), "true");
+    assert.ok(screen.getByText(/Проверьте вечерние измерения/));
+    section.focus();
+    await user.keyboard("{Enter}");
+    assert.equal(section.getAttribute("aria-expanded"), "true");
+    assert.equal(panel?.hidden, false);
+    await user.type(
+      screen.getByRole("spinbutton", { name: "Вечер — DIA" }),
+      "80",
+    );
+    assert.equal(section.getAttribute("aria-disabled"), null);
+    await user.click(section);
+    assert.equal(section.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      screen.queryByRole("spinbutton", { name: "Вечер — SYS" }),
+      null,
+    );
+    await user.click(section);
+    assert.equal(
+      (
+        screen.getByRole("spinbutton", {
+          name: "Вечер — SYS",
+        }) as HTMLInputElement
+      ).value,
+      "120",
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
 test("microphone permission denial is explained and never creates an empty recording", async () => {
   await clearTestDatabase();
   const { render, screen, waitFor, userEvent, within, Home, store } =
@@ -1694,6 +2095,7 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
       enumerateDevices: async () => [],
     },
   });
+  let emitAudio = true;
   class MockMediaRecorder {
     static isTypeSupported() {
       return true;
@@ -1715,9 +2117,10 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     stop() {
       if (this.state === "inactive") return;
       this.state = "inactive";
-      this.ondataavailable?.({
-        data: new Blob(["night-audio"], { type: this.mimeType }),
-      } as BlobEvent);
+      if (emitAudio)
+        this.ondataavailable?.({
+          data: new Blob(["night-audio"], { type: this.mimeType }),
+        } as BlobEvent);
       this.onstop?.();
     }
   }
@@ -1898,6 +2301,12 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     await user.click(screen.getByRole("button", { name: /Завершить ночь/ }));
     await screen.findByText(/Ночь сохранена на этом устройстве/);
 
+    await waitFor(() =>
+      assert.equal(
+        view.container.querySelector(".record-clock")?.textContent?.trim(),
+        "00:00:00",
+      ),
+    );
     const [night] = await store.listRecordings();
     assert.ok(night);
     assert.deepEqual(
@@ -1918,6 +2327,25 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
       "night-audio",
     );
     assert.equal(stoppedTracks, 1);
+
+    // A recorder that emits no nonempty audio chunks must never be shown as ready.
+    emitAudio = false;
+    await user.click(screen.getByRole("button", { name: /Начать запись/ }));
+    await screen.findByRole("dialog", { name: "Будильник" });
+    await user.click(
+      screen.getByRole("button", {
+        name: /Продолжить без изменения будильника/,
+      }),
+    );
+    await screen.findByText("ИДЁТ ЗАПИСЬ");
+    await user.click(screen.getByRole("button", { name: /Завершить ночь/ }));
+    await screen.findByText(/Запись сохранена не полностью/);
+    const records = await store.listRecordings();
+    assert.equal(records.length, 2);
+    const empty = records.find((r) => r.id !== night.id)!;
+    assert.equal(empty.status, "interrupted");
+    assert.equal(empty.size, 0);
+    assert.equal((await store.getRecordingBlob(night.id)).size, 11);
   } finally {
     Object.defineProperty(dom.window.navigator, "storage", {
       configurable: true,
@@ -2042,4 +2470,452 @@ test("print report shows only selected night acoustic intervals and no sensitive
   }
 });
 
+function cardioJournal(recordingId: string) {
+  return {
+    recordingId,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    position: "unknown" as const,
+    rested: 3,
+    note: "личные заметки",
+    updatedAt: 0,
+  };
+}
+
+test("Дневник проверяет давление и сохраняет вечерние и утренние показатели в IndexedDB", async () => {
+  const { render, screen, fireEvent, JournalEditor, store, waitFor } =
+    await ui();
+  await clearTestDatabase();
+  const night = makeNight("vitals", Date.now(), "ready");
+  await store.createRecording(night);
+  const initial = cardioJournal(night.id);
+  const view = render(
+    React.createElement(JournalEditor, {
+      night,
+      initial,
+      onClose: () => {},
+      onSave: (journal) => store.saveJournal(journal),
+    }),
+  );
+  try {
+    const change = (name: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(name), { target: { value } });
+    const save = screen.getByRole("button", { name: "Сохранить заметку" });
+    change("Вечер — SYS", "120");
+    assert.ok(save.hasAttribute("disabled"));
+    assert.ok(screen.getByRole("alert"));
+    change("Вечер — DIA", "80");
+    change("Вечер — ЧСС", "65");
+    change("Вечер — приём назначенных врачом препаратов", "no");
+    change("Утро — SYS", "126");
+    change("Утро — DIA", "83");
+    change("Утро — ЧСС", "221");
+    assert.ok(save.hasAttribute("disabled"));
+    change("Утро — ЧСС", "72");
+    change("Утро — приём назначенных врачом препаратов", "yes");
+    assert.equal(save.hasAttribute("disabled"), false);
+    fireEvent.click(save);
+    await waitFor(() =>
+      assert.ok(screen.getByRole("button", { name: "Сохранить заметку" })),
+    );
+    const saved = await store.getJournal(night.id);
+    assert.ok(saved);
+    assert.deepEqual(saved.eveningVitals, {
+      sys: 120,
+      dia: 80,
+      hr: 65,
+      medication: false,
+    });
+    assert.deepEqual(saved.morningVitals, {
+      sys: 126,
+      dia: 83,
+      hr: 72,
+      medication: true,
+    });
+    await assert.rejects(
+      store.saveJournal({ ...saved, morningVitals: { sys: 100 } }),
+      /давление/,
+    );
+    assert.deepEqual(await store.getJournal(night.id), saved);
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("Печать отчёта для врача учитывает период и скрывает личные заметки и храп партнёра", async () => {
+  const { render, screen, fireEvent } = await ui();
+  const { CardioReport } = await import("../src/components/CardioReport");
+  const date = (day: number) => new Date(2026, 0, day, 12).getTime();
+  const recent = {
+    ...makeNight("private-recent", date(17), "ready"),
+    bedroomMode: "partner" as const,
+    snoreEvents: [
+      {
+        id: "private-user",
+        model: "test",
+        score: 0.91,
+        startSecond: 10,
+        endSecond: 14,
+        speakerLabel: "user" as const,
+      },
+      {
+        id: "private-partner",
+        model: "test",
+        score: 0.99,
+        startSecond: 40,
+        endSecond: 44,
+        speakerLabel: "partner" as const,
+      },
+    ],
+  };
+  const older = makeNight("private-older", date(1), "ready");
+  const view = render(
+    React.createElement(CardioReport, {
+      recordings: [
+        recent,
+        older,
+        makeNight("private-expired", date(0), "ready"),
+      ],
+      journals: {
+        [recent.id]: {
+          ...cardioJournal(recent.id),
+          eveningVitals: { sys: 125, dia: 79, hr: 65, medication: false },
+          morningVitals: { sys: 129, dia: 83, hr: 72, medication: true },
+        },
+      },
+      now: date(30),
+    }),
+  );
+  const oldPrint = dom.window.print;
+  const reports: Element[] = [];
+  dom.window.print = () => {
+    const report = document.body.querySelector(
+      ":scope > .night-print-report.doctor-report",
+    );
+    if (report) reports.push(report);
+  };
+  try {
+    const print = screen.getByRole("button", { name: /Отчёт для врача/ });
+    const period = screen.getByLabelText("Период отчёта") as HTMLSelectElement;
+    assert.equal(period.value, "14");
+    fireEvent.click(print);
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].querySelectorAll("tbody tr").length, 1);
+    assert.equal(document.querySelector(".doctor-report"), null);
+    fireEvent.change(period, { target: { value: "30" } });
+    fireEvent.click(print);
+    assert.equal(reports.length, 2);
+    assert.equal(reports[1].querySelectorAll("tbody tr").length, 2);
+    const content = reports[1].textContent ?? "";
+    assert.match(content, /125\/79 · 65 · нет/);
+    assert.match(content, /129\/83 · 72 · да/);
+    assert.match(content, /00:00:10–00:00:14/);
+    assert.match(content, /не ставит диагнозы/);
+    assert.doesNotMatch(
+      content,
+      /private-|личные заметки|00:00:40|NaN|Infinity/,
+    );
+    assert.equal(document.querySelector(".doctor-report"), null);
+  } finally {
+    view.unmount();
+    dom.window.print = oldPrint;
+  }
+});
 after(() => dom.window.close());
+
+test("ABPM panel imports CSV locally, validates sleep bounds, saves and deletes", async () => {
+  const { render, screen, fireEvent, store, waitFor } = await ui();
+  const { AbpmPanel } = await import("../src/components/AbpmPanel");
+  await clearTestDatabase();
+  const startedAt = Date.parse("2026-03-03T23:00:00Z");
+  const night = {
+    ...makeNight("abpm-ui", startedAt, "ready"),
+    snoreAnalysisStatus: "ready" as const,
+  };
+  await store.createRecording(night);
+  const save = (session: import("../src/lib/abpm").AbpmSession | null) =>
+    store.saveRecordingAbpm(night.id, session);
+  const view = render(
+    React.createElement(AbpmPanel, { recording: night, onSave: save }),
+  );
+  try {
+    const input =
+      view.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const upload = (text: string) =>
+      fireEvent.change(input, {
+        target: {
+          files: [
+            {
+              name: "synthetic.csv",
+              size: text.length,
+              text: async () => text,
+            },
+          ],
+        },
+      });
+    upload("timestamp,sys,dia\n2026-03-03T23:15:00,120,80");
+    await waitFor(() =>
+      assert.match(screen.getByRole("status").textContent ?? "", /2026-03-03/),
+    );
+    assert.equal((await store.getRecording(night.id))?.abpm, undefined);
+    upload("timestamp,sys,dia,hr\n2026-03-03T23:15:00Z,120,80,68");
+    const saveButton = await screen.findByRole("button", {
+      name: "Сохранить СМАД",
+    });
+    const sleepStart =
+      view.container.querySelector<HTMLInputElement>('input[type="text"]')!;
+    const original = sleepStart.value;
+    fireEvent.change(sleepStart, { target: { value: "2000-01-01T01:00" } });
+    assert.ok(saveButton.hasAttribute("disabled"));
+    fireEvent.change(sleepStart, { target: { value: original } });
+    assert.ok(saveButton.hasAttribute("disabled"));
+    fireEvent.click(
+      view.container.querySelector<HTMLInputElement>('input[type="checkbox"]')!,
+    );
+    assert.equal(saveButton.hasAttribute("disabled"), false);
+    fireEvent.click(saveButton);
+    await waitFor(async () =>
+      assert.equal(
+        (await store.getRecording(night.id))?.abpm?.readings[0].sys,
+        120,
+      ),
+    );
+    const saved = await store.getRecording(night.id);
+    assert.ok(saved);
+    view.rerender(
+      React.createElement(AbpmPanel, { recording: saved, onSave: save }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Удалить СМАД" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Подтвердить удаление" }),
+    );
+    await waitFor(async () =>
+      assert.equal((await store.getRecording(night.id))?.abpm, undefined),
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("paired pressure UI requires minute spacing and persists mean inputs", async () => {
+  const { render, screen, fireEvent, JournalEditor, store, waitFor } =
+    await ui();
+  await clearTestDatabase();
+  const night = makeNight("paired-ui", Date.now(), "ready");
+  await store.createRecording(night);
+  const view = render(
+    React.createElement(JournalEditor, {
+      night,
+      initial: cardioJournal(night.id),
+      onClose: () => {},
+      onSave: (journal) => store.saveJournal(journal),
+    }),
+  );
+  try {
+    const change = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const save = screen.getByRole("button", { name: "Сохранить заметку" });
+    change("Утро — SYS", "120");
+    change("Утро — DIA", "80");
+    change("Утро — SYS 2", "124");
+    change("Утро — DIA 2", "84");
+    change("Утро — время первого замера", "07:00");
+    change("Утро — время второго замера", "07:03");
+    assert.ok(save.hasAttribute("disabled"));
+    change("Утро — время второго замера", "07:01");
+    assert.equal(save.hasAttribute("disabled"), false);
+    assert.ok(screen.getByText(/122\/82/));
+    fireEvent.click(save);
+    await waitFor(async () =>
+      assert.deepEqual((await store.getJournal(night.id))?.morningVitals, {
+        sys: 120,
+        dia: 80,
+        sys2: 124,
+        dia2: 84,
+        time: "07:00",
+        time2: "07:01",
+      }),
+    );
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("cardio report displays measured response and does not invent missing values", async () => {
+  const { render, screen, userEvent } = await ui();
+  const { CardioReport } = await import("../src/components/CardioReport");
+  const startedAt = Date.parse("2026-03-03T22:00:00Z");
+  const recording = {
+    ...makeNight("response-ui", startedAt, "ready"),
+    endedAt: startedAt + 192000,
+    duration: 192,
+    snoreAnalysisStatus: "ready" as const,
+    snoreEvents: [
+      {
+        id: "snore",
+        startSecond: 40,
+        endSecond: 42,
+        score: 0.9,
+        model: "test",
+      },
+    ],
+    cardioRms: Array(192).fill(0.001),
+    biometrics: Array.from({ length: 192 }, (_, i) => ({
+      timestamp: startedAt + i * 1000,
+      heartRate: i >= 42 && i < 102 ? 66 : 60,
+      spo2: i >= 52 && i < 72 ? 95 : 98,
+      motion: 0,
+    })),
+  };
+  const now = startedAt + 192000;
+  const view = render(
+    React.createElement(CardioReport, {
+      recordings: [recording],
+      journals: {},
+      now,
+    }),
+  );
+  try {
+    const summary = screen.getByRole("button", {
+      name: "Сводка данных устройств по ночам",
+    });
+    assert.equal(summary.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      view.container.querySelector(".cardio-devices tbody tr"),
+      null,
+    );
+    await userEvent.setup().click(summary);
+    assert.equal(summary.getAttribute("aria-expanded"), "true");
+    const response = view.container.querySelector(".cardio-devices tbody tr");
+    assert.ok(response);
+    const cells = Array.from(
+      response.querySelectorAll("td"),
+      (td) => td.textContent,
+    );
+    assert.ok(cells.includes("1/1"));
+    assert.ok(cells.includes("+6,0"));
+    assert.ok(cells.includes("60,0"));
+    assert.doesNotMatch(response.textContent ?? "", /NaN|Infinity/);
+    view.rerender(
+      React.createElement(CardioReport, {
+        recordings: [{ ...recording, biometrics: [] }],
+        journals: {},
+        now,
+      }),
+    );
+    assert.equal(
+      view.container.querySelector(".cardio-devices tbody tr"),
+      null,
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
+test("support clipboard copy rejects stale success and failure while pending", async () => {
+  const { render, screen, fireEvent, act } =
+    await import("@testing-library/react");
+  const { FeedbackDialog } = await import("../src/app/feedback-tools");
+  const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+    navigator,
+    "clipboard",
+  );
+  const pending: { text: string; resolve: () => void; reject: () => void }[] =
+    [];
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: (text: string) =>
+        new Promise<void>((resolve, reject) => {
+          pending.push({
+            text,
+            resolve,
+            reject: () => reject(new Error("denied")),
+          });
+        }),
+    },
+  });
+  const view = render(<FeedbackDialog onClose={() => undefined} />);
+  try {
+    const [description, steps] = view.container.querySelectorAll("textarea");
+    const button = view.container.querySelector<HTMLButtonElement>(
+      ".feedback-actions .button-primary",
+    )!;
+    fireEvent.change(description, { target: { value: "first report" } });
+    fireEvent.click(button);
+    assert.equal(button.disabled, true);
+    fireEvent.click(button);
+    assert.equal(pending.length, 1, "pending copy blocks a second request");
+    fireEvent.change(steps, { target: { value: "edited steps" } });
+    await act(async () => pending[0].resolve());
+    assert.equal(
+      screen.queryByRole("status"),
+      null,
+      "stale success must not appear",
+    );
+    assert.equal(button.disabled, false);
+
+    fireEvent.click(button);
+    fireEvent.change(description, { target: { value: "final report" } });
+    await act(async () => pending[1].reject());
+    assert.equal(
+      screen.queryByRole("status"),
+      null,
+      "stale failure must not appear",
+    );
+    assert.equal(button.disabled, false);
+
+    fireEvent.click(button);
+    assert.match(pending[2].text, /final report/);
+    assert.match(pending[2].text, /edited steps/);
+    await act(async () => pending[2].resolve());
+    assert.ok(screen.getByRole("status"));
+    assert.equal(button.disabled, false);
+  } finally {
+    view.unmount();
+    if (clipboardDescriptor)
+      Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+test("mobile bottom navigation goes directly to five sections without starting recording", async () => {
+  const { render, screen, userEvent } = await ui();
+  const { MobileTabBar } = await import("../src/components/MobileTabBar");
+  const chosen: string[] = [];
+  const view = render(
+    React.createElement(MobileTabBar, {
+      page: "journal",
+      onNavigate: (p) => chosen.push(p),
+    }),
+  );
+  try {
+    const nav = screen.getByRole("navigation", {
+      name: "Основная мобильная навигация",
+    });
+    assert.equal(nav.querySelectorAll("button").length, 5);
+    assert.equal(
+      screen
+        .getByRole("button", { name: "История" })
+        .getAttribute("aria-current"),
+      "page",
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Запись" }));
+    assert.deepEqual(chosen, ["record"]);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Настройки" }));
+    assert.deepEqual(chosen, ["record", "settings"]);
+  } finally {
+    view.unmount();
+  }
+});

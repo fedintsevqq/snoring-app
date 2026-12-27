@@ -1,5 +1,15 @@
 "use client";
 import { createPortal } from "react-dom";
+import { useState } from "react";
+import { nightClockLabel } from "@/lib/audio-timeline";
+import { hasContinuousAudioClock } from "@/lib/recordings";
+import {
+  isNativeMacPrint,
+  printLocalMacReport,
+  printLocalMobileReport,
+  saveLocalMacReport,
+} from "@/lib/mobile-print-report";
+import { isNativeMobile } from "@/lib/mobile-night-recorder";
 import type { NightJournal, Recording } from "@/lib/recordings";
 import {
   getValidRespiratoryAcousticEvents,
@@ -36,6 +46,12 @@ export function NightPrintReport({
         Период: {formatTime(night.startedAt)} —{" "}
         {formatTime(night.endedAt ?? night.startedAt + night.duration * 1000)}
       </p>
+      {(!hasContinuousAudioClock(night) || night.status === "interrupted") && (
+        <p>
+          ≈ — расчётные часы; паузы и восстановление записи могут нарушать
+          точное сопоставление с медицинскими измерениями.
+        </p>
+      )}
       <p>
         Длительность записи: {Math.floor(Math.max(0, night.duration) / 60)} мин.
         Статус:{" "}
@@ -49,7 +65,12 @@ export function NightPrintReport({
       <p>
         Режим:{" "}
         {partner ? "С партнёром" : "Один источник / совместный режим не указан"}
-        . Предполагаемые звуки храпа: {events.length}. Покрытие анализа:{" "}
+        . Предполагаемые звуки храпа:{" "}
+        {night.snoreAnalysisStatus === "unavailable" ||
+        (night.snoreAnalysisStatus === undefined && !events.length)
+          ? "нет данных"
+          : events.length}
+        . Покрытие анализа:{" "}
         {night.snoreAnalysisCoverage === undefined
           ? "неизвестно"
           : Math.round(night.snoreAnalysisCoverage * 100) + "%"}
@@ -111,8 +132,12 @@ export function NightPrintReport({
           <tbody>
             {rhythm.map((e) => (
               <tr key={e.id}>
-                <td>{formatTime(night.startedAt + e.startSecond * 1000)}</td>
-                <td>{formatTime(night.startedAt + e.endSecond * 1000)}</td>
+                <td>
+                  {nightClockLabel(night, e.startSecond, true) ?? "Неизвестно"}
+                </td>
+                <td>
+                  {nightClockLabel(night, e.endSecond, true) ?? "Неизвестно"}
+                </td>
                 <td>
                   {Math.round(e.startSecond)}–{Math.round(e.endSecond)}
                 </td>
@@ -145,15 +170,72 @@ export function PrintNightReportButton({
   night: Recording;
   journal?: NightJournal;
 }) {
+  const [printing, setPrinting] = useState(false);
+  const [error, setError] = useState("");
+  const [saveStatus, setSaveStatus] = useState("");
+  const [showHtmlFallback, setShowHtmlFallback] = useState(false);
+  const selector = "body > .night-print-report:not(.doctor-report)";
+  const macNative = isNativeMacPrint();
+  const saveHtml = async () => {
+    if (printing) return;
+    setPrinting(true);
+    setSaveStatus("");
+    try {
+      const saved = await saveLocalMacReport(selector);
+      if (saved) setError("");
+      setSaveStatus(
+        saved
+          ? "HTML-отчёт сохранён. Откройте его для печати или сохранения в PDF."
+          : "Сохранение отменено.",
+      );
+    } catch {
+      setError("Не удалось сохранить HTML-отчёт. Повторите попытку.");
+    } finally {
+      setPrinting(false);
+    }
+  };
+  const print = async () => {
+    if (printing) return;
+    setError("");
+    setSaveStatus("");
+    setPrinting(true);
+    if (macNative) setShowHtmlFallback(true);
+    try {
+      if (isNativeMobile()) await printLocalMobileReport(selector);
+      else if (macNative) await printLocalMacReport(selector);
+      else window.print();
+    } catch {
+      setError(
+        macNative
+          ? "Не удалось открыть диалог печати. Повторите попытку или сохраните локальный HTML-отчёт."
+          : "Не удалось открыть диалог печати. Попробуйте ещё раз.",
+      );
+    } finally {
+      setPrinting(false);
+    }
+  };
   return (
     <>
       <button
         type="button"
         className="button-secondary small"
-        onClick={() => window.print()}
+        disabled={printing}
+        onClick={print}
       >
         Печатный отчёт для сомнолога
       </button>
+      {error && <p role="alert">{error}</p>}
+      {showHtmlFallback && macNative && (
+        <button
+          type="button"
+          className="button-secondary small"
+          disabled={printing}
+          onClick={saveHtml}
+        >
+          Сохранить отчёт (HTML)
+        </button>
+      )}
+      {saveStatus && <p role="status">{saveStatus}</p>}
       {createPortal(
         <NightPrintReport night={night} journal={journal} />,
         document.body,

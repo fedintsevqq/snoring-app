@@ -160,3 +160,42 @@ test("startup keeps its last valid settings snapshot if a reconciliation read fa
   );
   assert.equal(snapshot, "valid startup value");
 });
+
+test("first-run profile submission is not mistaken for a concurrent edit", () => {
+  const baseline = structuredClone(DEFAULT_SETTINGS);
+  const submitted = {
+    ...baseline,
+    profile: { ...baseline.profile, setupComplete: true, name: "QA profile" },
+  };
+  const saved = structuredClone(submitted);
+  const visible = reconcileSettingsAfterSave(
+    saved,
+    submitted,
+    baseline,
+    true,
+    baseline,
+    baseline,
+  );
+  assert.equal(visible.profile.setupComplete, true);
+  assert.equal(visible.profile.name, "QA profile");
+  assert.deepEqual(settingsPatchBetween(saved, visible), {});
+});
+
+test("actual concurrent edits survive a programmatic profile or alarm submission", () => {
+  const baseline = structuredClone(DEFAULT_SETTINGS);
+  const submitted = {
+    ...baseline,
+    alarm: { ...baseline.alarm, time: "06:45" },
+  };
+  const latest = { ...baseline, bedroomMode: "partner" as const };
+  const visible = reconcileSettingsAfterSave(
+    submitted,
+    submitted,
+    latest,
+    false,
+    baseline,
+    baseline,
+  );
+  assert.equal(visible.alarm.time, "06:45");
+  assert.equal(visible.bedroomMode, "partner");
+});

@@ -48,3 +48,29 @@ test("AST classifier converts ONNX logits to a stable probability", () => {
   assert.ok(probabilityFromLogit(-1_000) > 0);
   assert.throws(() => probabilityFromLogit(Number.NaN), /non-finite/);
 });
+
+test("expected AST checksum rejects unknown bytes or unavailable fetch before ONNX inference", async (t) => {
+  if (V6_ONNX_ENCODER_CONFIG.kind !== "onnx") assert.fail("AST must use ONNX");
+  const config = {
+    ...V6_ONNX_ENCODER_CONFIG,
+    expectedModelSha256: "a".repeat(64),
+  };
+  const fetchMock = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(new Uint8Array([0, 1, 2]), { status: 200 }),
+  );
+  await assert.rejects(
+    createAudioEncoderProvider(null, config),
+    /checksum mismatch or unavailable/,
+  );
+  assert.equal(fetchMock.mock.callCount(), 1);
+  fetchMock.mock.mockImplementation(
+    async () => new Response(null, { status: 404 }),
+  );
+  await assert.rejects(
+    createAudioEncoderProvider(null, config),
+    /checksum mismatch or unavailable/,
+  );
+  assert.equal(fetchMock.mock.callCount(), 2);
+});

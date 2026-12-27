@@ -246,6 +246,7 @@ export function AlarmPanel({
   const [scheduleRevision, setScheduleRevision] = useState(0);
   const [scheduleMessage, setScheduleMessage] = useState("");
   const levelRef = useRef(currentLevel);
+  const motionEventsRef = useRef(motionEvents);
   const audioContextRef = useRef<AudioContext | null>(null);
   const soundRequestRef = useRef(0);
   const customAudioReadRef = useRef(0);
@@ -295,7 +296,8 @@ export function AlarmPanel({
 
   useEffect(() => {
     levelRef.current = currentLevel;
-  }, [currentLevel]);
+    motionEventsRef.current = motionEvents;
+  }, [currentLevel, motionEvents]);
   const stopSound = useCallback(() => {
     soundRequestRef.current += 1;
     const player = soundRef.current;
@@ -601,7 +603,7 @@ export function AlarmPanel({
         activeWakeWindow.targetAt - activeWakeWindow.wakeWindowMinutes * 60_000;
       if (
         motionSensorStatus === "ready" &&
-        hasRecentMotionWakeSignal(motionEvents, now, windowStart)
+        hasRecentMotionWakeSignal(motionEventsRef.current, now, windowStart)
       ) {
         ring(activeWakeWindow);
         setScheduleMessage(
@@ -635,7 +637,6 @@ export function AlarmPanel({
     return () => window.clearInterval(timer);
   }, [
     audioMeterAvailable,
-    motionEvents,
     motionSensorStatus,
     recordingActive,
     recordingInProgress,
@@ -1424,27 +1425,19 @@ export function BedtimeScene({
     setDark(false);
     setMessage("");
     try {
-      if (
-        usesMacNativeServices(
-          isTauri(),
-          typeof navigator === "undefined" ? undefined : navigator.platform,
-        )
-      ) {
+      let displayHeld = false;
+      if (isTauri()) {
         try {
           await displayAssertionLock.setWanted(true);
           if (!mountedRef.current || requestId !== displayRequestRef.current)
             return;
-          setMessage(
-            "Спокойная сцена включена. Через выбранное время экран приглушится до почти чёрного.",
-          );
+          displayHeld = true;
         } catch {
           if (!mountedRef.current || requestId !== displayRequestRef.current)
             return;
-          setMessage(
-            "Не удалось удержать экран включённым. Запись всё ещё можно начать.",
-          );
         }
-      } else if ("wakeLock" in navigator) {
+      }
+      if (!displayHeld && "wakeLock" in navigator) {
         try {
           const sentinel = await navigator.wakeLock.request("screen");
           if (!mountedRef.current || requestId !== displayRequestRef.current) {
@@ -1455,18 +1448,11 @@ export function BedtimeScene({
           sentinel.addEventListener("release", () => {
             if (wakeLockRef.current === sentinel) wakeLockRef.current = null;
           });
-          setMessage(
-            "Экран временно остаётся включённым, затем сцена погаснет.",
-          );
+          displayHeld = true;
         } catch {
           if (!mountedRef.current || requestId !== displayRequestRef.current)
             return;
-          setMessage(
-            "Браузер не разрешил удерживать экран. Не закрывайте вкладку.",
-          );
         }
-      } else {
-        setMessage("Удержание экрана недоступно в этой среде.");
       }
       if (!mountedRef.current || requestId !== displayRequestRef.current)
         return;
@@ -1487,7 +1473,11 @@ export function BedtimeScene({
         );
         return;
       }
-      setMessage("Запись началась. Экран приглушится через выбранное время.");
+      setMessage(
+        displayHeld
+          ? "Запись началась. Экран приглушится через выбранное время."
+          : "Запись началась. Не удалось удержать экран активным; проверьте настройки энергосбережения.",
+      );
       timerRef.current = window.setTimeout(() => {
         setDark(true);
         releaseDisplay();

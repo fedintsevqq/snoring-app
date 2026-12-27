@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import React from "react";
 import { JSDOM } from "jsdom";
 
@@ -140,12 +140,88 @@ test("bedtime scene cannot close while an uncancellable recording start is pendi
     assert.equal(closeButton.hasAttribute("disabled"), false);
     assert.ok(
       screen.getByText(
-        "Запись началась. Экран приглушится через выбранное время.",
+        "Запись началась. Не удалось удержать экран активным; проверьте настройки энергосбережения.",
       ),
     );
     await user.click(closeButton);
     assert.equal(closeCalls, 1);
   } finally {
     view.unmount();
+  }
+});
+
+after(() => dom.window.close());
+
+test("native bedtime display lock is released; failed IPC falls back to browser wake lock", async () => {
+  const { render, screen, waitFor } = await import("@testing-library/react");
+  const userEvent = (await import("@testing-library/user-event")).default;
+  const { BedtimeScene } = await import("../src/app/sleep-tools");
+  for (const nativeFails of [false, true]) {
+    const calls: string[] = [];
+    let screenRequests = 0,
+      screenReleases = 0;
+    const sentinel = new dom.window.EventTarget();
+    Object.defineProperty(sentinel, "release", {
+      value: async () => {
+        screenReleases++;
+      },
+    });
+    Object.defineProperty(globalThis, "isTauri", {
+      configurable: true,
+      value: true,
+    });
+    Object.defineProperty(dom.window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      value: {
+        invoke: async (command: string) => {
+          calls.push(command);
+          if (nativeFails && command === "prevent_display_sleep")
+            throw new Error("native unavailable");
+          return null;
+        },
+      },
+    });
+    Object.defineProperty(dom.window.navigator, "wakeLock", {
+      configurable: true,
+      value: {
+        request: async (kind: string) => {
+          assert.equal(kind, "screen");
+          screenRequests++;
+          return sentinel;
+        },
+      },
+    });
+    const view = render(
+      <BedtimeScene
+        onClose={() => undefined}
+        onStartRecording={async () => true}
+      />,
+    );
+    try {
+      await userEvent
+        .setup()
+        .click(
+          screen.getByRole("button", { name: "Начать запись и тихую сцену" }),
+        );
+      await screen.findByText(
+        "Запись началась. Экран приглушится через выбранное время.",
+      );
+      assert.deepEqual(calls, ["prevent_display_sleep"]);
+      assert.equal(screenRequests, nativeFails ? 1 : 0);
+      view.unmount();
+      await waitFor(() =>
+        assert.equal(
+          nativeFails
+            ? screenReleases
+            : calls.filter((c) => c === "allow_display_sleep").length,
+          1,
+        ),
+      );
+    } finally {
+      view.unmount();
+      Reflect.deleteProperty(globalThis, "isTauri");
+      Reflect.deleteProperty(dom.window, "__TAURI_INTERNALS__");
+      Reflect.deleteProperty(dom.window.navigator, "wakeLock");
+    }
   }
 });

@@ -720,6 +720,76 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
     if (title) await visible(heading(title), title + " heading");
     await stressAndOverflow(id);
   }
+  async function checkStyledRadios(group, name) {
+    const styles = await group.getByRole("radio").evaluateAll((radios) =>
+      radios.map((input) => {
+        const css = getComputedStyle(input),
+          rect = input.getBoundingClientRect();
+        const label = input.closest("label"),
+          card = input.nextElementSibling;
+        const labelCss = label && getComputedStyle(label),
+          cardCss = card && getComputedStyle(card);
+        const labelRect = label?.getBoundingClientRect(),
+          cardRect = card?.getBoundingClientRect();
+        const mark = card?.querySelector(".alarm-choice-check");
+        return {
+          value: input.value,
+          checked: input.checked,
+          attached: input.isConnected,
+          enabled: !input.disabled,
+          focusable: input.tabIndex >= 0,
+          opacity: css.opacity,
+          appearance: css.appearance || css.webkitAppearance,
+          background: css.backgroundColor,
+          borders: [
+            css.borderTopWidth,
+            css.borderRightWidth,
+            css.borderBottomWidth,
+            css.borderLeftWidth,
+          ],
+          pointer: css.pointerEvents,
+          inputTarget: rect.width >= 43.99 && rect.height >= 43.99,
+          labelTarget:
+            !!labelRect &&
+            labelRect.width >= 43.99 &&
+            labelRect.height >= 43.99 &&
+            labelCss?.visibility === "visible" &&
+            labelCss?.pointerEvents !== "none",
+          cardVisible:
+            !!cardRect &&
+            cardRect.width >= 43.99 &&
+            cardRect.height >= 43.99 &&
+            cardCss?.visibility === "visible" &&
+            cardCss?.display !== "none",
+          mark: mark ? getComputedStyle(mark).visibility : "missing",
+        };
+      }),
+    );
+    const transparent = (color) =>
+      color === "transparent" || /^rgba\(0,\s*0,\s*0,\s*0\)$/.test(color);
+    check(
+      styles.length > 0 &&
+        styles.filter((r) => r.checked).length === 1 &&
+        styles.every(
+          (r) =>
+            r.attached &&
+            r.enabled &&
+            r.focusable &&
+            r.opacity === "0" &&
+            r.appearance === "none" &&
+            transparent(r.background) &&
+            r.borders.every((b) => parseFloat(b) === 0) &&
+            r.pointer !== "none" &&
+            r.inputTarget &&
+            r.labelTarget &&
+            r.cardVisible &&
+            r.mark === (r.checked ? "visible" : "hidden"),
+        ),
+      name +
+        " semantic radio overlays have no native disc and correct visible check",
+      styles,
+    );
+  }
   function soundPicker(dialog) {
     const opener = dialog.getByRole("button", {
       name: "Звук будильника",
@@ -754,6 +824,7 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       await reachable(label, "Sound radio row " + id, { min: 44 });
       await label.click();
       check(await radio.isChecked(), "Sound radio checked " + id);
+      await checkStyledRadios(group, "Sound picker " + id);
       if (
         id === studioTracks[0].id &&
         [
@@ -1085,6 +1156,7 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         });
         await label.click();
         check(await target.isChecked(), name + " selects draft setting");
+        await checkStyledRadios(group, name);
         if (profile.id === "desktop-1440x900")
           await capture(
             configured === "15" ? "alarm-fade-segments" : "alarm-wake-segments",

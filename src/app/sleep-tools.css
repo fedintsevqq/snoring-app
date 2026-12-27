@@ -503,7 +503,9 @@
   opacity: 1;
 }
 .alarm-panel
-  input:not([type="checkbox"]):not([type="range"]):not([type="file"]),
+  input:not([type="checkbox"]):not([type="range"]):not([type="file"]):not(
+    [type="radio"]
+  ),
 .alarm-panel select,
 .alarm-panel textarea {
   color: var(--alarm-panel-text, #182820) !important;

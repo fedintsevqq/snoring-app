@@ -45,6 +45,11 @@
   width: 100%;
   height: 100%;
   margin: 0;
+  padding: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  border: 0;
   opacity: 0;
   cursor: pointer;
   touch-action: manipulation;
@@ -101,7 +106,8 @@
   opacity: var(--alarm-panel-disabled-opacity, 0.58);
   cursor: not-allowed;
 }
-.alarm-choice-radio:disabled {
+input.alarm-choice-radio:disabled {
+  opacity: 0;
   cursor: not-allowed;
 }
 @media (hover: hover) and (pointer: fine) {

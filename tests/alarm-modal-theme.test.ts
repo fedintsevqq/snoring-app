@@ -168,3 +168,31 @@ test("Aurora radio cards provide touch targets, wrapping, visible checked and fo
   assert.match(choices, /minmax\(min\(100%,\s*5\.3rem\),\s*1fr\)/);
   assert.match(choices, /overflow-wrap:\s*anywhere/);
 });
+
+test("alarm text-field high contrast rule does not paint native radio circles over Aurora cards", () => {
+  const sleepCss = readFileSync(
+    new URL("../src/app/sleep-tools.css", import.meta.url),
+    "utf8",
+  );
+  const choices = readFileSync(
+    new URL("../src/app/alarm-choice-controls.css", import.meta.url),
+    "utf8",
+  );
+  const textFieldRule = sleepCss.match(
+    /\.alarm-panel\s+input:[^{]+\{[^}]*opacity:\s*1;[^}]*\}/,
+  )?.[0];
+  assert.ok(textFieldRule, "high contrast text-field rule must remain present");
+  assert.match(
+    textFieldRule,
+    /:not\(\s*\[type="radio"\]\s*\)/,
+    "native radio must not acquire text-field background, border and opacity",
+  );
+  const overlay =
+    choices.match(/\.alarm-choice-radio\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(overlay, /(?:^|;)\s*appearance:\s*none;/);
+  assert.match(overlay, /-webkit-appearance:\s*none;/);
+  assert.match(overlay, /opacity:\s*0;/);
+  assert.match(overlay, /background:\s*transparent;/);
+  assert.match(overlay, /border:\s*0;/);
+  assert.doesNotMatch(overlay, /display:\s*none|visibility:\s*hidden/);
+});

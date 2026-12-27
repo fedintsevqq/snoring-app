@@ -1,0 +1,1 @@
+Original sampled instrumental alarm candidate: cinematic piano/strings/bass/light beat, 8 bars ~23 s plus 3 s render tail. Gentle start, developmental return; no copied music. Draft review and technical render only, listening by user remains pending.

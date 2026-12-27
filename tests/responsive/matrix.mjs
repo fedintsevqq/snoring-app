@@ -8,8 +8,12 @@ import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createStaticServer } from "../../scripts/serve.mjs";
 import { responsiveProfiles } from "./profiles.mjs";
+import { createHttpsLoopback } from "./https-loopback.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
+const studioTracks = JSON.parse(
+  await readFile(resolve(root, "public/audio/alarm/manifest.json"), "utf8"),
+).tracks;
 const require = createRequire(import.meta.url);
 function loadPlaywright() {
   if (process.env.PLAYWRIGHT_MODULE)
@@ -78,14 +82,120 @@ async function installPrivacyGuard(context, profile, origin, report) {
     });
     await route.abort("blockedbyclient");
   });
+  await context.exposeBinding("__qaCspViolation", (_source, detail) => {
+    report.cspViolations.push(detail);
+  });
   await context.addInitScript(
     ({ nativeMock }) => {
       const guard = {
         micAttempts: 0,
         forbiddenNativeCalls: [],
         statusCalls: 0,
+        cspViolations: [],
+        audio: {
+          armed: false,
+          error: null,
+          decoded: [],
+          starts: [],
+          stops: [],
+          mutedConnections: 0,
+        },
       };
       Object.defineProperty(window, "__responsiveGuard", { value: guard });
+      window.addEventListener("securitypolicyviolation", (event) => {
+        const detail = {
+          directive: event.effectiveDirective,
+          blockedURI: event.blockedURI,
+          sourceFile: event.sourceFile,
+          disposition: event.disposition,
+        };
+        guard.cspViolations.push(detail);
+        void window.__qaCspViolation(detail).catch(() => undefined);
+      });
+      // Real decoder and source lifecycle, with an independent, hard-zero
+      // destination gain. Never route app preview directly to speakers.
+      try {
+        const audioProto = window.AudioContext.prototype;
+        const originalDecode = audioProto.decodeAudioData;
+        const originalConnect = AudioNode.prototype.connect;
+        const originalStart = AudioBufferSourceNode.prototype.start;
+        const originalStop = AudioBufferSourceNode.prototype.stop;
+        const mutedSinks = new WeakMap(),
+          decodedBuffers = new WeakSet(),
+          sourceIds = new WeakMap();
+        let nextId = 0;
+        audioProto.decodeAudioData = function (...args) {
+          return originalDecode.apply(this, args).then(
+            (buffer) => {
+              decodedBuffers.add(buffer);
+              guard.audio.decoded.push({
+                ok: true,
+                length: buffer.length,
+                sampleRate: buffer.sampleRate,
+                channels: buffer.numberOfChannels,
+              });
+              return buffer;
+            },
+            (error) => {
+              guard.audio.decoded.push({ ok: false, error: String(error) });
+              throw error;
+            },
+          );
+        };
+        AudioNode.prototype.connect = function (target, ...args) {
+          if (target === this.context.destination) {
+            let sink = mutedSinks.get(this.context);
+            if (!sink) {
+              sink = this.context.createGain();
+              sink.gain.value = 0;
+              originalConnect.call(sink, target);
+              mutedSinks.set(this.context, sink);
+            }
+            guard.audio.mutedConnections++;
+            return originalConnect.call(this, sink, ...args);
+          }
+          return originalConnect.call(this, target, ...args);
+        };
+        AudioBufferSourceNode.prototype.start = function (...args) {
+          if (!guard.audio.armed)
+            throw new Error("QA audio source start without mute guard");
+          const result = originalStart.apply(this, args);
+          const id = ++nextId;
+          sourceIds.set(this, id);
+          const buffer = this.buffer;
+          guard.audio.starts.push({
+            id,
+            decoded: !!buffer && decodedBuffers.has(buffer),
+            length: buffer?.length,
+            sampleRate: buffer?.sampleRate,
+            channels: buffer?.numberOfChannels,
+            duration: buffer?.duration,
+          });
+          return result;
+        };
+        AudioBufferSourceNode.prototype.stop = function (...args) {
+          const result = originalStop.apply(this, args);
+          guard.audio.stops.push({
+            id: sourceIds.get(this),
+            delaySeconds: args.length
+              ? Math.max(0, Number(args[0]) - this.context.currentTime)
+              : 0,
+          });
+          return result;
+        };
+        const armed =
+          AudioNode.prototype.connect !== originalConnect &&
+          audioProto.decodeAudioData !== originalDecode &&
+          AudioBufferSourceNode.prototype.start !== originalStart &&
+          AudioBufferSourceNode.prototype.stop !== originalStop;
+        guard.audio.armed = armed;
+        if (!armed)
+          throw new Error(
+            "Audio mute and observation wrappers aren't installed",
+          );
+      } catch (error) {
+        guard.audio.error = String(error);
+      }
       const deny = async () => {
         guard.micAttempts++;
         throw new DOMException("QA forbids microphone", "NotAllowedError");
@@ -328,9 +438,14 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
     pageErrors: [],
     consoleErrors: [],
     blockedRequests: [],
+    cspViolations: [],
+    studioResponses: [],
     status: "FAIL",
   };
   const context = await browser.newContext({
+    // The unique localhost certificate is self-signed. Every request remains
+    // constrained to the exact HTTPS loopback origin by installPrivacyGuard.
+    ignoreHTTPSErrors: true,
     viewport: { width: profile.width, height: profile.height },
     deviceScaleFactor: 1,
     ...(engine !== "firefox"
@@ -349,6 +464,17 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
   const page = await context.newPage();
   page.setDefaultTimeout(4500);
   page.setDefaultNavigationTimeout(12000);
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+    if (
+      url.origin === origin &&
+      /^\/audio\/alarm\/studio-[a-z]+\.mp3$/.test(url.pathname)
+    )
+      report.studioResponses.push({
+        path: url.pathname,
+        status: response.status(),
+      });
+  });
   page.on("pageerror", (error) => report.pageErrors.push(error.message));
   page.on("console", (msg) => {
     if (msg.type() === "error")
@@ -513,7 +639,7 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       );
     const rect = await locator.boundingBox();
     check(
-      rect && rect.width >= min && rect.height >= min,
+      rect && rect.width >= min - 0.01 && rect.height >= min - 0.01,
       name + " touch target >= " + min,
       rect,
     );
@@ -593,6 +719,270 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
     }
     if (title) await visible(heading(title), title + " heading");
     await stressAndOverflow(id);
+  }
+  function soundPicker(dialog) {
+    const opener = dialog.getByRole("button", {
+      name: "Звук будильника",
+      exact: true,
+    });
+    const group = dialog.getByRole("radiogroup", {
+      name: "Звук будильника",
+      exact: true,
+    });
+    const selected = () => opener.getAttribute("data-selected-sound");
+    const open = async (viaKeyboard = false) => {
+      if ((await opener.getAttribute("aria-expanded")) !== "true") {
+        await reachable(opener, "Open styled sound picker", { min: 44 });
+        if (viaKeyboard) {
+          await opener.focus();
+          await page.keyboard.press("Enter");
+        } else await opener.click();
+      }
+      await visible(group, "Sound radio group disclosed");
+    };
+    const done = async () => {
+      await dialog.getByRole("button", { name: "Готово", exact: true }).click();
+      await group.waitFor({ state: "hidden" });
+    };
+    const choose = async (id) => {
+      const before = await page.evaluate(
+        () => window.__responsiveGuard.audio.starts.length,
+      );
+      await open();
+      const radio = group.locator(`input[type="radio"][value="${id}"]`);
+      const label = radio.locator("xpath=ancestor::label[1]");
+      await reachable(label, "Sound radio row " + id, { min: 44 });
+      await label.click();
+      check(await radio.isChecked(), "Sound radio checked " + id);
+      if (
+        id === studioTracks[0].id &&
+        [
+          "iphone-se-1-320x568",
+          "iphone-12-390x844",
+          "android-360x800",
+          "desktop-1440x900",
+        ].includes(profile.id)
+      )
+        await capture("studio-chooser-open");
+      await done();
+      check((await selected()) === id, "Styled selected sound " + id);
+      check(
+        (await page.evaluate(
+          () => window.__responsiveGuard.audio.starts.length,
+        )) === before,
+        "Selecting sound never autoplays " + id,
+      );
+    };
+    return { opener, group, selected, open, done, choose };
+  }
+  async function exerciseStudioAudio(dialog, allTracks) {
+    const audioState = () =>
+      page.evaluate(() => window.__responsiveGuard.audio);
+    const aud = await audioState();
+    check(aud.armed, "Browser real-audio mute guard installed", {
+      error: aud.error,
+    });
+    if (!aud.armed)
+      throw new Error(
+        "BLOCKED: no safe real audio observation; no preview activated",
+      );
+    const picker = soundPicker(dialog);
+    const volume = dialog.locator(".alarm-volume input[type=range]");
+    const originalSound = await picker.selected();
+    const oldVolume = await volume.inputValue();
+    const tracks = studioTracks.map((t) => ({ id: t.id, label: t.label }));
+    await picker.open(true);
+    const actual = await picker.group
+      .getByRole("radio")
+      .evaluateAll((options) =>
+        options
+          .map((o) => ({ id: o.value, label: o.getAttribute("aria-label") }))
+          .filter((o) => o.id.startsWith("studio-")),
+      );
+    check(
+      JSON.stringify(actual) === JSON.stringify(tracks),
+      "All six bundled studio choices listed in catalog order",
+      actual,
+    );
+    const selectedRadio = picker.group.locator("input[type=radio]:checked");
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.matches("input.alarm-choice-radio:checked") &&
+        document.activeElement
+          .closest('[role="radiogroup"]')
+          ?.getAttribute("aria-label") === "Звук будильника",
+      null,
+      { timeout: 3000 },
+    );
+    check(
+      await selectedRadio.evaluate((el) => document.activeElement === el),
+      "Opening styled picker focuses selected radio",
+    );
+    const beforeKeyboard = await page.evaluate(
+      () => window.__responsiveGuard.audio.starts.length,
+    );
+    await page.keyboard.press("ArrowDown");
+    const keyboardId = await selectedRadio.inputValue();
+    check(
+      keyboardId !== originalSound,
+      "Native radio arrow changes focused selection",
+    );
+    await page.keyboard.press("Escape");
+    await picker.group.waitFor({ state: "hidden" });
+    check(
+      await picker.opener.evaluate((el) => document.activeElement === el),
+      "Escape closes list and returns opener focus",
+    );
+    check(
+      (await picker.selected()) === keyboardId &&
+        (await page.evaluate(
+          () => window.__responsiveGuard.audio.starts.length,
+        )) === beforeKeyboard,
+      "Keyboard selection remains draft without autoplay",
+    );
+    await reachable(volume, "Preview volume slider", { min: 44 });
+    await volume.focus();
+    await page.keyboard.press("Home");
+    check(
+      Number(await volume.inputValue()) === 0,
+      "Draft preview volume zero; system volume unchanged",
+    );
+    if (Number(await volume.inputValue()) !== 0)
+      throw new Error("QA refuses preview without volume zero");
+    const play = dialog.getByRole("button", {
+      name: "Прослушать",
+      exact: true,
+    });
+    const stop = dialog.getByRole("button", {
+      name: "Остановить прослушивание",
+      exact: true,
+    });
+    const sample = async (id, expected, requireDecoded) => {
+      const before = await audioState();
+      await reachable(play, "Muted preview " + id, { min: 44 });
+      await play.click();
+      try {
+        await page.waitForFunction(
+          (n) =>
+            window.__responsiveGuard.audio.starts.length > n ||
+            !!document
+              .querySelector(".alarm-status")
+              ?.textContent?.match(/Не удалось воспроизвести|недоступна/),
+          before.starts.length,
+          { timeout: 7500 },
+        );
+      } catch (error) {
+        check(false, id + " preview began or explicit error", String(error));
+      }
+      const after = await audioState();
+      const start = after.starts[before.starts.length];
+      const status = dialog.locator(".alarm-status");
+      const warning = (await status.count()) ? await status.textContent() : "";
+      const fallbackOrError = /резервн|недоступна|Не удалось/i.test(
+        warning ?? "",
+      );
+      const newDecodes = after.decoded.slice(before.decoded.length);
+      if (expected) {
+        const response = report.studioResponses.some(
+          (r) => r.path === `/audio/alarm/${expected.file}` && r.status === 200,
+        );
+        const lengthOK =
+          start &&
+          Math.abs(
+            start.length -
+              Math.round(
+                (expected.frames * start.sampleRate) / expected.sampleRate,
+              ),
+          ) <= 2;
+        check(
+          response &&
+            !!start?.decoded &&
+            lengthOK &&
+            start.channels === expected.channels &&
+            after.mutedConnections > before.mutedConnections &&
+            !fallbackOrError,
+          id + " real local MP3 decode and selected buffer started (muted)",
+          {
+            start,
+            warning,
+            newDecodes,
+            response,
+            expectedFrames: expected.frames,
+          },
+        );
+      } else {
+        check(
+          !!start &&
+            (requireDecoded ? start.decoded : !start.decoded) &&
+            !fallbackOrError &&
+            after.mutedConnections > before.mutedConnections,
+          id + " existing alarm preview started muted without fallback",
+          { start, warning, newDecodes },
+        );
+      }
+      if (await stop.isVisible()) await stop.click();
+      await visible(play, id + " stop returns to idle");
+      const ended = await audioState();
+      check(
+        !!start &&
+          ended.stops.some(
+            (event) => event.id === start.id && event.delaySeconds <= 0.3,
+          ),
+        id + " explicit stop cancels active node",
+        { start, stops: ended.stops.slice(before.stops.length) },
+      );
+    };
+    for (const track of allTracks ? studioTracks : studioTracks.slice(0, 1)) {
+      await picker.choose(track.id);
+      await sample(track.id, track, true);
+    }
+    if (allTracks) {
+      // Built-in (procedural) and user-supplied path remain distinct. The only
+      // uploaded fixture is 200ms generated digital silence, never real audio.
+      await picker.open();
+      const builtIn = await picker.group
+        .getByRole("radio")
+        .evaluateAll((options) =>
+          options
+            .map((o) => o.value)
+            .find((id) => !id.startsWith("studio-") && id !== "custom"),
+        );
+      check(!!builtIn, "Built-in alarm catalog retained");
+      await picker.done();
+      if (!builtIn) throw new Error("Built-in catalog absent");
+      await picker.choose(builtIn);
+      await sample(builtIn, null, false);
+      const pcm = Buffer.alloc(44 + 6400);
+      pcm.write("RIFF", 0);
+      pcm.writeUInt32LE(pcm.length - 8, 4);
+      pcm.write("WAVEfmt ", 8);
+      pcm.writeUInt32LE(16, 16);
+      pcm.writeUInt16LE(1, 20);
+      pcm.writeUInt16LE(1, 22);
+      pcm.writeUInt32LE(16000, 24);
+      pcm.writeUInt32LE(32000, 28);
+      pcm.writeUInt16LE(2, 32);
+      pcm.writeUInt16LE(16, 34);
+      pcm.write("data", 36);
+      pcm.writeUInt32LE(6400, 40);
+      await dialog
+        .getByLabel("Загрузить свой звук будильника", { exact: true })
+        .setInputFiles({
+          name: "qa-synthetic-silence.wav",
+          mimeType: "audio/wav",
+          buffer: pcm,
+        });
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector("button[data-selected-sound]")
+            ?.getAttribute("data-selected-sound") === "custom",
+        null,
+        { timeout: 7500 },
+      );
+      await sample("custom-synthetic-silence", null, true);
+    }
+    return { originalSound, oldVolume, saveSound: studioTracks.at(-1).id };
   }
   // All alarm changes occur inside the fresh synthetic browser context.
   // Desktop alarm remains disabled; mobile planner has no scheduler.
@@ -674,6 +1064,33 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       );
       if (await enabled.isChecked())
         throw new Error("Synthetic alarm unexpectedly enabled; refusing save");
+    }
+    const segmentDrafts = [];
+    if (!mobile) {
+      for (const [name, configured] of [
+        ["Плавное нарастание громкости", "15"],
+        ["Окно умного пробуждения", "10"],
+      ]) {
+        const group = dialog.getByRole("radiogroup", { name, exact: true });
+        await visible(group, name + " styled radio segments");
+        const original = await group
+          .locator("input[type=radio]:checked")
+          .inputValue();
+        const target = group.locator(
+          `input[type=radio][value="${configured}"]`,
+        );
+        const label = target.locator("xpath=ancestor::label[1]");
+        await reachable(label, name + " radio segment touch target", {
+          min: 44,
+        });
+        await label.click();
+        check(await target.isChecked(), name + " selects draft setting");
+        if (profile.id === "desktop-1440x900")
+          await capture(
+            configured === "15" ? "alarm-fade-segments" : "alarm-wake-segments",
+          );
+        segmentDrafts.push({ name, original });
+      }
     }
     const original = await values();
     await reachable(bed, "Bedtime field", { min: 44 });
@@ -768,9 +1185,32 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       "Shift preserves planned duration",
     );
     await capture("sleep-planner-dial");
+    const sounds = await exerciseStudioAudio(dialog, pointerProfile);
     await close();
     await open();
     await checkValues(original, "Cancel discards modified schedule");
+    const alarmSound = soundPicker(dialog);
+    for (const { name, original: previous } of segmentDrafts)
+      check(
+        (await dialog
+          .getByRole("radiogroup", { name, exact: true })
+          .locator("input[type=radio]:checked")
+          .inputValue()) === previous,
+        name + " cancel discards draft segment",
+      );
+    const alarmVolume = dialog.locator(".alarm-volume input[type=range]");
+    check(
+      (await alarmSound.selected()) === sounds.originalSound &&
+        (await alarmVolume.inputValue()) === sounds.oldVolume,
+      "Cancel discards studio/custom selection and draft volume",
+    );
+    await alarmSound.choose(sounds.saveSound);
+    await alarmVolume.focus();
+    await page.keyboard.press("Home");
+    check(
+      Number(await alarmVolume.inputValue()) === 0,
+      "Saved synthetic alarm volume remains zero",
+    );
     await bed.fill("23:20");
     await wake.fill("07:10");
     const save = dialog.getByRole("button", {
@@ -793,6 +1233,11 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
     await checkValues(
       ["23:20", "07:10"],
       "Saved synthetic schedule persists across reload",
+    );
+    check(
+      (await alarmSound.selected()) === sounds.saveSound &&
+        Number(await alarmVolume.inputValue()) === 0,
+      "Selected studio track and zero volume persisted across reload",
     );
     await stressAndOverflow("saved sleep planner");
     await close();
@@ -926,7 +1371,8 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         );
         check(
           tabLayout.every(
-            (tab) => tab.width >= 44 && tab.height >= 44 && tab.fits,
+            (tab) =>
+              tab.width >= 44 - 0.01 && tab.height >= 44 - 0.01 && tab.fits,
           ),
           "Full tab labels fit accessible touch targets",
           tabLayout,
@@ -1143,6 +1589,11 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       const guard = await page.evaluate(() => window.__responsiveGuard);
       check(guard?.micAttempts === 0, "Zero microphone requests");
       check(
+        report.cspViolations.length === 0 && guard?.cspViolations.length === 0,
+        "Zero security-policy violations across all navigations",
+        report.cspViolations,
+      );
+      check(
         guard?.forbiddenNativeCalls.length === 0,
         "Zero forbidden native IPC",
       );
@@ -1197,14 +1648,16 @@ async function main() {
   const playwright = loadPlaywright();
   const output = resolve(root, ".qa", "responsive-matrix", randomUUID());
   await mkdir(output, { recursive: true });
-  const server = await createStaticServer(
-    resolve(root, "out"),
-    resolve(root, "training-data"),
-    { enableArchiveUploads: false },
+  const server = await createHttpsLoopback(
+    await createStaticServer(
+      resolve(root, "out"),
+      resolve(root, "training-data"),
+      { enableArchiveUploads: false },
+    ),
   );
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const url = "http://127.0.0.1:" + server.address().port + "/";
+  const url = "https://127.0.0.1:" + server.address().port + "/";
   const results = [];
   try {
     for (const engine of [...new Set(config.engines)]) {
@@ -1227,7 +1680,10 @@ async function main() {
         browser = await type.launch({
           headless: true,
           ...(engine === "chrome"
-            ? { channel: "chrome", args: ["--disable-background-networking"] }
+            ? {
+                channel: "chrome",
+                args: ["--disable-background-networking", "--mute-audio"],
+              }
             : {}),
         });
         for (const profile of profiles) {

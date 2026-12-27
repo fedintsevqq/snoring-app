@@ -225,3 +225,66 @@ test("native bedtime display lock is released; failed IPC falls back to browser 
     }
   }
 });
+
+test("quiet scene Aurora radio groups select animation and duration without starting recording", async () => {
+  const { render, screen, within } = await import("@testing-library/react");
+  const user = (await import("@testing-library/user-event")).default.setup();
+  const { BedtimeScene } = await import("../src/app/sleep-tools");
+  let starts = 0;
+  const view = render(
+    <BedtimeScene
+      onClose={() => undefined}
+      onStartRecording={async () => {
+        starts++;
+        return false;
+      }}
+    />,
+  );
+  try {
+    const dialog = screen.getByRole("dialog", { name: "Пора замедлиться" });
+    assert.ok(!dialog.querySelector("select"));
+    const animation = within(dialog).getByRole("radiogroup", {
+      name: "Вид расслабляющей анимации",
+    });
+    const duration = within(dialog).getByRole("radiogroup", {
+      name: "Время спокойной сцены",
+    });
+    assert.equal(
+      (
+        within(animation).getByRole("radio", {
+          checked: true,
+        }) as HTMLInputElement
+      ).value,
+      "aurora",
+    );
+    assert.equal(
+      (
+        within(duration).getByRole("radio", {
+          checked: true,
+        }) as HTMLInputElement
+      ).value,
+      "20",
+    );
+    await user.click(
+      within(animation).getByRole("radio", { name: "Тихий океан" }),
+    );
+    assert.ok(dialog.classList.contains("scene-ocean"));
+    const ten = within(duration).getByRole("radio", {
+      name: "10 минут",
+    }) as HTMLInputElement;
+    await user.click(ten);
+    assert.equal(ten.checked, true);
+    await user.keyboard("{ArrowRight}");
+    assert.equal(
+      (
+        within(duration).getByRole("radio", {
+          checked: true,
+        }) as HTMLInputElement
+      ).value,
+      "20",
+    );
+    assert.equal(starts, 0);
+  } finally {
+    view.unmount();
+  }
+});

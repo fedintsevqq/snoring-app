@@ -325,6 +325,9 @@ export default function Home() {
     isNativeMobile,
     () => false,
   );
+  // Native Android WebView needs a conservative compositing path; do not
+  // change iOS Liquid Glass or ordinary Android browser rendering.
+  const nativeAndroid = nativeMobile && /Android/i.test(navigator.userAgent);
   const desktopNativeServices = isTauri() && !nativeMobile;
   const macNativeServices = usesMacNativeServices(
     isTauri() && !nativeMobile,
@@ -3875,7 +3878,7 @@ export default function Home() {
     );
   return (
     <main
-      className={`app-shell ${nativeMobile ? "native-mobile" : ""}`}
+      className={`app-shell ${nativeMobile ? "native-mobile" : ""}${nativeAndroid ? " native-android" : ""}`}
       id="home"
     >
       {!nativeMobile && (

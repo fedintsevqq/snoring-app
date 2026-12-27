@@ -1,0 +1,4773 @@
+{
+  "schema": "music-production/v1",
+  "title": "City Spark",
+  "version": "1.0",
+  "clock": {
+    "bars": 8,
+    "meter": [
+      4,
+      4
+    ],
+    "tail_seconds": 2,
+    "tempo": [
+      [
+        0,
+        96
+      ]
+    ]
+  },
+  "sections": [
+    {
+      "id": "firstlight",
+      "start_bar": 0,
+      "bars": 2,
+      "intent": "Answering Rhodes and alto pickup; rhythm enters after the calm start"
+    },
+    {
+      "id": "spark",
+      "start_bar": 2,
+      "bars": 4,
+      "intent": "Funk bass and syncopated stabs support a rising, hook-like melody with space"
+    },
+    {
+      "id": "return",
+      "start_bar": 6,
+      "bars": 2,
+      "intent": "Rhythmic call and response, dominant turnaround leads back to E"
+    }
+  ],
+  "tracks": [
+    {
+      "id": "alto_lead",
+      "role": "melody",
+      "engine": "soundfont",
+      "notes": [
+        {
+          "id": "alto_lead_b001_t084_p71",
+          "on": 1.75,
+          "duration": 0.38,
+          "pitch": 71
+        },
+        {
+          "id": "alto_lead_b001_t108_p68",
+          "on": 2.25,
+          "duration": 0.4,
+          "pitch": 68
+        },
+        {
+          "id": "alto_lead_b001_t132_p66",
+          "on": 2.75,
+          "duration": 0.8,
+          "pitch": 66
+        },
+        {
+          "id": "alto_lead_b002_t012_p64",
+          "on": 4.25,
+          "duration": 0.5,
+          "pitch": 64
+        },
+        {
+          "id": "alto_lead_b002_t048_p68",
+          "on": 5.0,
+          "duration": 0.38,
+          "pitch": 68
+        },
+        {
+          "id": "alto_lead_b002_t072_p71",
+          "on": 5.5,
+          "duration": 0.5,
+          "pitch": 71
+        },
+        {
+          "id": "alto_lead_b002_t120_p73",
+          "on": 6.5,
+          "duration": 0.9,
+          "pitch": 73
+        },
+        {
+          "id": "alto_lead_b003_t024_p69",
+          "on": 8.5,
+          "duration": 0.38,
+          "pitch": 69
+        },
+        {
+          "id": "alto_lead_b003_t048_p73",
+          "on": 9.0,
+          "duration": 0.38,
+          "pitch": 73
+        },
+        {
+          "id": "alto_lead_b003_t072_p80",
+          "on": 9.5,
+          "duration": 0.55,
+          "pitch": 80
+        },
+        {
+          "id": "alto_lead_b003_t120_p76",
+          "on": 10.5,
+          "duration": 0.5,
+          "pitch": 76
+        },
+        {
+          "id": "alto_lead_b003_t156_p73",
+          "on": 11.25,
+          "duration": 0.5,
+          "pitch": 73
+        },
+        {
+          "id": "alto_lead_b004_t012_p75",
+          "on": 12.25,
+          "duration": 0.5,
+          "pitch": 75
+        },
+        {
+          "id": "alto_lead_b004_t048_p69",
+          "on": 13.0,
+          "duration": 0.5,
+          "pitch": 69
+        },
+        {
+          "id": "alto_lead_b004_t096_p66",
+          "on": 14.0,
+          "duration": 0.38,
+          "pitch": 66
+        },
+        {
+          "id": "alto_lead_b004_t132_p71",
+          "on": 14.75,
+          "duration": 0.7,
+          "pitch": 71
+        },
+        {
+          "id": "alto_lead_b005_t000_p73",
+          "on": 16.0,
+          "duration": 0.6,
+          "pitch": 73
+        },
+        {
+          "id": "alto_lead_b005_t036_p76",
+          "on": 16.75,
+          "duration": 0.4,
+          "pitch": 76
+        },
+        {
+          "id": "alto_lead_b005_t072_p71",
+          "on": 17.5,
+          "duration": 0.5,
+          "pitch": 71
+        },
+        {
+          "id": "alto_lead_b005_t108_p68",
+          "on": 18.25,
+          "duration": 0.5,
+          "pitch": 68
+        },
+        {
+          "id": "alto_lead_b005_t144_p73",
+          "on": 19.0,
+          "duration": 0.6,
+          "pitch": 73
+        },
+        {
+          "id": "alto_lead_b006_t012_p71",
+          "on": 20.25,
+          "duration": 0.38,
+          "pitch": 71
+        },
+        {
+          "id": "alto_lead_b006_t036_p75",
+          "on": 20.75,
+          "duration": 0.38,
+          "pitch": 75
+        },
+        {
+          "id": "alto_lead_b006_t060_p78",
+          "on": 21.25,
+          "duration": 0.7,
+          "pitch": 78
+        },
+        {
+          "id": "alto_lead_b006_t120_p80",
+          "on": 22.5,
+          "duration": 0.7,
+          "pitch": 80
+        },
+        {
+          "id": "alto_lead_b007_t000_p76",
+          "on": 24.0,
+          "duration": 0.5,
+          "pitch": 76
+        },
+        {
+          "id": "alto_lead_b007_t036_p73",
+          "on": 24.75,
+          "duration": 0.38,
+          "pitch": 73
+        },
+        {
+          "id": "alto_lead_b007_t072_p69",
+          "on": 25.5,
+          "duration": 0.5,
+          "pitch": 69
+        },
+        {
+          "id": "alto_lead_b007_t108_p68",
+          "on": 26.25,
+          "duration": 0.5,
+          "pitch": 68
+        },
+        {
+          "id": "alto_lead_b007_t156_p73",
+          "on": 27.25,
+          "duration": 0.5,
+          "pitch": 73
+        },
+        {
+          "id": "alto_lead_b008_t012_p75",
+          "on": 28.25,
+          "duration": 0.5,
+          "pitch": 75
+        },
+        {
+          "id": "alto_lead_b008_t048_p71",
+          "on": 29.0,
+          "duration": 0.5,
+          "pitch": 71
+        },
+        {
+          "id": "alto_lead_b008_t084_p69",
+          "on": 29.75,
+          "duration": 0.5,
+          "pitch": 69
+        },
+        {
+          "id": "alto_lead_b008_t120_p66",
+          "on": 30.5,
+          "duration": 0.38,
+          "pitch": 66
+        },
+        {
+          "id": "alto_lead_b008_t144_p63",
+          "on": 31.0,
+          "duration": 0.6,
+          "pitch": 63
+        }
+      ],
+      "performance": {
+        "notes": {
+          "alto_lead_b001_t084_p71": {
+            "velocity": 57,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b001_t108_p68": {
+            "velocity": 61,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b001_t132_p66": {
+            "velocity": 65,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b002_t012_p64": {
+            "velocity": 68,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b002_t048_p68": {
+            "velocity": 73,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b002_t072_p71": {
+            "velocity": 76,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b002_t120_p73": {
+            "velocity": 75,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b003_t024_p69": {
+            "velocity": 75,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b003_t048_p73": {
+            "velocity": 78,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b003_t072_p80": {
+            "velocity": 82,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b003_t120_p76": {
+            "velocity": 76,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b003_t156_p73": {
+            "velocity": 72,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b004_t012_p75": {
+            "velocity": 76,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b004_t048_p69": {
+            "velocity": 70,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b004_t096_p66": {
+            "velocity": 68,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b004_t132_p71": {
+            "velocity": 74,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b005_t000_p73": {
+            "velocity": 79,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b005_t036_p76": {
+            "velocity": 83,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b005_t072_p71": {
+            "velocity": 76,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b005_t108_p68": {
+            "velocity": 72,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b005_t144_p73": {
+            "velocity": 80,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b006_t012_p71": {
+            "velocity": 78,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b006_t036_p75": {
+            "velocity": 81,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b006_t060_p78": {
+            "velocity": 85,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b006_t120_p80": {
+            "velocity": 87,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b007_t000_p76": {
+            "velocity": 84,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b007_t036_p73": {
+            "velocity": 79,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b007_t072_p69": {
+            "velocity": 75,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b007_t108_p68": {
+            "velocity": 72,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b007_t156_p73": {
+            "velocity": 78,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b008_t012_p75": {
+            "velocity": 79,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b008_t048_p71": {
+            "velocity": 74,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b008_t084_p69": {
+            "velocity": 69,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b008_t120_p66": {
+            "velocity": 66,
+            "gate": 0.88,
+            "timing_ms": 5
+          },
+          "alto_lead_b008_t144_p63": {
+            "velocity": 63,
+            "gate": 0.88,
+            "timing_ms": 5
+          }
+        },
+        "cc": []
+      },
+      "mix": {
+        "level_dbfs": -22,
+        "reverb_db": -19,
+        "pan": -0.08,
+        "highpass": 150,
+        "lowpass": 10500
+      },
+      "program": 65,
+      "bank": 0
+    },
+    {
+      "id": "rhodes",
+      "role": "harmony",
+      "engine": "soundfont",
+      "notes": [
+        {
+          "id": "rhodes_b001_t000_p56",
+          "on": 0.0,
+          "duration": 1.8,
+          "pitch": 56
+        },
+        {
+          "id": "rhodes_b001_t000_p59",
+          "on": 0.0,
+          "duration": 1.8,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b001_t000_p63",
+          "on": 0.0,
+          "duration": 1.8,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b001_t000_p66",
+          "on": 0.0,
+          "duration": 1.8,
+          "pitch": 66
+        },
+        {
+          "id": "rhodes_b001_t096_p56",
+          "on": 2.0,
+          "duration": 0.38,
+          "pitch": 56
+        },
+        {
+          "id": "rhodes_b001_t096_p59",
+          "on": 2.0,
+          "duration": 0.38,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b001_t096_p63",
+          "on": 2.0,
+          "duration": 0.38,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b001_t096_p66",
+          "on": 2.0,
+          "duration": 0.38,
+          "pitch": 66
+        },
+        {
+          "id": "rhodes_b002_t000_p56",
+          "on": 4.0,
+          "duration": 0.65,
+          "pitch": 56
+        },
+        {
+          "id": "rhodes_b002_t000_p59",
+          "on": 4.0,
+          "duration": 0.65,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b002_t000_p61",
+          "on": 4.0,
+          "duration": 0.65,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b002_t000_p64",
+          "on": 4.0,
+          "duration": 0.65,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b002_t084_p56",
+          "on": 5.75,
+          "duration": 0.38,
+          "pitch": 56
+        },
+        {
+          "id": "rhodes_b002_t084_p59",
+          "on": 5.75,
+          "duration": 0.38,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b002_t084_p61",
+          "on": 5.75,
+          "duration": 0.38,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b002_t084_p64",
+          "on": 5.75,
+          "duration": 0.38,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b002_t132_p56",
+          "on": 6.75,
+          "duration": 0.4,
+          "pitch": 56
+        },
+        {
+          "id": "rhodes_b002_t132_p59",
+          "on": 6.75,
+          "duration": 0.4,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b002_t132_p61",
+          "on": 6.75,
+          "duration": 0.4,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b002_t132_p64",
+          "on": 6.75,
+          "duration": 0.4,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b002_t168_p56",
+          "on": 7.5,
+          "duration": 0.28,
+          "pitch": 56
+        },
+        {
+          "id": "rhodes_b002_t168_p59",
+          "on": 7.5,
+          "duration": 0.28,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b002_t168_p61",
+          "on": 7.5,
+          "duration": 0.28,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b002_t168_p64",
+          "on": 7.5,
+          "duration": 0.28,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b003_t000_p57",
+          "on": 8.0,
+          "duration": 0.65,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b003_t000_p61",
+          "on": 8.0,
+          "duration": 0.65,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b003_t000_p64",
+          "on": 8.0,
+          "duration": 0.65,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b003_t000_p68",
+          "on": 8.0,
+          "duration": 0.65,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b003_t084_p57",
+          "on": 9.75,
+          "duration": 0.38,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b003_t084_p61",
+          "on": 9.75,
+          "duration": 0.38,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b003_t084_p64",
+          "on": 9.75,
+          "duration": 0.38,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b003_t084_p68",
+          "on": 9.75,
+          "duration": 0.38,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b003_t132_p57",
+          "on": 10.75,
+          "duration": 0.4,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b003_t132_p61",
+          "on": 10.75,
+          "duration": 0.4,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b003_t132_p64",
+          "on": 10.75,
+          "duration": 0.4,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b003_t132_p68",
+          "on": 10.75,
+          "duration": 0.4,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b003_t168_p57",
+          "on": 11.5,
+          "duration": 0.28,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b003_t168_p61",
+          "on": 11.5,
+          "duration": 0.28,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b003_t168_p64",
+          "on": 11.5,
+          "duration": 0.28,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b003_t168_p68",
+          "on": 11.5,
+          "duration": 0.28,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b004_t000_p57",
+          "on": 12.0,
+          "duration": 0.65,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b004_t000_p63",
+          "on": 12.0,
+          "duration": 0.65,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b004_t000_p66",
+          "on": 12.0,
+          "duration": 0.65,
+          "pitch": 66
+        },
+        {
+          "id": "rhodes_b004_t000_p68",
+          "on": 12.0,
+          "duration": 0.65,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b004_t084_p57",
+          "on": 13.75,
+          "duration": 0.38,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b004_t084_p63",
+          "on": 13.75,
+          "duration": 0.38,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b004_t084_p66",
+          "on": 13.75,
+          "duration": 0.38,
+          "pitch": 66
+        },
+        {
+          "id": "rhodes_b004_t084_p68",
+          "on": 13.75,
+          "duration": 0.38,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b004_t132_p57",
+          "on": 14.75,
+          "duration": 0.4,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b004_t132_p63",
+          "on": 14.75,
+          "duration": 0.4,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b004_t132_p66",
+          "on": 14.75,
+          "duration": 0.4,
+          "pitch": 66
+        },
+        {
+          "id": "rhodes_b004_t132_p68",
+          "on": 14.75,
+          "duration": 0.4,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b004_t168_p57",
+          "on": 15.5,
+          "duration": 0.28,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b004_t168_p63",
+          "on": 15.5,
+          "duration": 0.28,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b004_t168_p66",
+          "on": 15.5,
+          "duration": 0.28,
+          "pitch": 66
+        },
+        {
+          "id": "rhodes_b004_t168_p68",
+          "on": 15.5,
+          "duration": 0.28,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b005_t000_p56",
+          "on": 16.0,
+          "duration": 0.65,
+          "pitch": 56
+        },
+        {
+          "id": "rhodes_b005_t000_p59",
+          "on": 16.0,
+          "duration": 0.65,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b005_t000_p61",
+          "on": 16.0,
+          "duration": 0.65,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b005_t000_p64",
+          "on": 16.0,
+          "duration": 0.65,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b005_t084_p56",
+          "on": 17.75,
+          "duration": 0.38,
+          "pitch": 56
+        },
+        {
+          "id": "rhodes_b005_t084_p59",
+          "on": 17.75,
+          "duration": 0.38,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b005_t084_p61",
+          "on": 17.75,
+          "duration": 0.38,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b005_t084_p64",
+          "on": 17.75,
+          "duration": 0.38,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b005_t132_p56",
+          "on": 18.75,
+          "duration": 0.4,
+          "pitch": 56
+        },
+        {
+          "id": "rhodes_b005_t132_p59",
+          "on": 18.75,
+          "duration": 0.4,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b005_t132_p61",
+          "on": 18.75,
+          "duration": 0.4,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b005_t132_p64",
+          "on": 18.75,
+          "duration": 0.4,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b005_t168_p56",
+          "on": 19.5,
+          "duration": 0.28,
+          "pitch": 56
+        },
+        {
+          "id": "rhodes_b005_t168_p59",
+          "on": 19.5,
+          "duration": 0.28,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b005_t168_p61",
+          "on": 19.5,
+          "duration": 0.28,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b005_t168_p64",
+          "on": 19.5,
+          "duration": 0.28,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b006_t000_p54",
+          "on": 20.0,
+          "duration": 0.65,
+          "pitch": 54
+        },
+        {
+          "id": "rhodes_b006_t000_p59",
+          "on": 20.0,
+          "duration": 0.65,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b006_t000_p63",
+          "on": 20.0,
+          "duration": 0.65,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b006_t000_p68",
+          "on": 20.0,
+          "duration": 0.65,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b006_t084_p54",
+          "on": 21.75,
+          "duration": 0.38,
+          "pitch": 54
+        },
+        {
+          "id": "rhodes_b006_t084_p59",
+          "on": 21.75,
+          "duration": 0.38,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b006_t084_p63",
+          "on": 21.75,
+          "duration": 0.38,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b006_t084_p68",
+          "on": 21.75,
+          "duration": 0.38,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b006_t132_p54",
+          "on": 22.75,
+          "duration": 0.4,
+          "pitch": 54
+        },
+        {
+          "id": "rhodes_b006_t132_p59",
+          "on": 22.75,
+          "duration": 0.4,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b006_t132_p63",
+          "on": 22.75,
+          "duration": 0.4,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b006_t132_p68",
+          "on": 22.75,
+          "duration": 0.4,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b006_t168_p54",
+          "on": 23.5,
+          "duration": 0.28,
+          "pitch": 54
+        },
+        {
+          "id": "rhodes_b006_t168_p59",
+          "on": 23.5,
+          "duration": 0.28,
+          "pitch": 59
+        },
+        {
+          "id": "rhodes_b006_t168_p63",
+          "on": 23.5,
+          "duration": 0.28,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b006_t168_p68",
+          "on": 23.5,
+          "duration": 0.28,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b007_t000_p57",
+          "on": 24.0,
+          "duration": 0.65,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b007_t000_p61",
+          "on": 24.0,
+          "duration": 0.65,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b007_t000_p64",
+          "on": 24.0,
+          "duration": 0.65,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b007_t000_p68",
+          "on": 24.0,
+          "duration": 0.65,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b007_t084_p57",
+          "on": 25.75,
+          "duration": 0.38,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b007_t084_p61",
+          "on": 25.75,
+          "duration": 0.38,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b007_t084_p64",
+          "on": 25.75,
+          "duration": 0.38,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b007_t084_p68",
+          "on": 25.75,
+          "duration": 0.38,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b007_t132_p57",
+          "on": 26.75,
+          "duration": 0.4,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b007_t132_p61",
+          "on": 26.75,
+          "duration": 0.4,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b007_t132_p64",
+          "on": 26.75,
+          "duration": 0.4,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b007_t132_p68",
+          "on": 26.75,
+          "duration": 0.4,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b007_t168_p57",
+          "on": 27.5,
+          "duration": 0.28,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b007_t168_p61",
+          "on": 27.5,
+          "duration": 0.28,
+          "pitch": 61
+        },
+        {
+          "id": "rhodes_b007_t168_p64",
+          "on": 27.5,
+          "duration": 0.28,
+          "pitch": 64
+        },
+        {
+          "id": "rhodes_b007_t168_p68",
+          "on": 27.5,
+          "duration": 0.28,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b008_t000_p57",
+          "on": 28.0,
+          "duration": 0.65,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b008_t000_p63",
+          "on": 28.0,
+          "duration": 0.65,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b008_t000_p66",
+          "on": 28.0,
+          "duration": 0.65,
+          "pitch": 66
+        },
+        {
+          "id": "rhodes_b008_t000_p68",
+          "on": 28.0,
+          "duration": 0.65,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b008_t084_p57",
+          "on": 29.75,
+          "duration": 0.38,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b008_t084_p63",
+          "on": 29.75,
+          "duration": 0.38,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b008_t084_p66",
+          "on": 29.75,
+          "duration": 0.38,
+          "pitch": 66
+        },
+        {
+          "id": "rhodes_b008_t084_p68",
+          "on": 29.75,
+          "duration": 0.38,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b008_t132_p57",
+          "on": 30.75,
+          "duration": 0.4,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b008_t132_p63",
+          "on": 30.75,
+          "duration": 0.4,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b008_t132_p66",
+          "on": 30.75,
+          "duration": 0.4,
+          "pitch": 66
+        },
+        {
+          "id": "rhodes_b008_t132_p68",
+          "on": 30.75,
+          "duration": 0.4,
+          "pitch": 68
+        },
+        {
+          "id": "rhodes_b008_t168_p57",
+          "on": 31.5,
+          "duration": 0.28,
+          "pitch": 57
+        },
+        {
+          "id": "rhodes_b008_t168_p63",
+          "on": 31.5,
+          "duration": 0.28,
+          "pitch": 63
+        },
+        {
+          "id": "rhodes_b008_t168_p66",
+          "on": 31.5,
+          "duration": 0.28,
+          "pitch": 66
+        },
+        {
+          "id": "rhodes_b008_t168_p68",
+          "on": 31.5,
+          "duration": 0.28,
+          "pitch": 68
+        }
+      ],
+      "performance": {
+        "notes": {
+          "rhodes_b001_t000_p56": {
+            "velocity": 54,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b001_t000_p59": {
+            "velocity": 53,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b001_t000_p63": {
+            "velocity": 52,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b001_t000_p66": {
+            "velocity": 51,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b001_t096_p56": {
+            "velocity": 61,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b001_t096_p59": {
+            "velocity": 60,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b001_t096_p63": {
+            "velocity": 59,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b001_t096_p66": {
+            "velocity": 58,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b002_t000_p56": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b002_t000_p59": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b002_t000_p61": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b002_t000_p64": {
+            "velocity": 66,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b002_t084_p56": {
+            "velocity": 63,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b002_t084_p59": {
+            "velocity": 62,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b002_t084_p61": {
+            "velocity": 61,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b002_t084_p64": {
+            "velocity": 60,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b002_t132_p56": {
+            "velocity": 70,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b002_t132_p59": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b002_t132_p61": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b002_t132_p64": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b002_t168_p56": {
+            "velocity": 57,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b002_t168_p59": {
+            "velocity": 56,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b002_t168_p61": {
+            "velocity": 55,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b002_t168_p64": {
+            "velocity": 54,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b003_t000_p57": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b003_t000_p61": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b003_t000_p64": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b003_t000_p68": {
+            "velocity": 66,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b003_t084_p57": {
+            "velocity": 63,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b003_t084_p61": {
+            "velocity": 62,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b003_t084_p64": {
+            "velocity": 61,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b003_t084_p68": {
+            "velocity": 60,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b003_t132_p57": {
+            "velocity": 70,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b003_t132_p61": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b003_t132_p64": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b003_t132_p68": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b003_t168_p57": {
+            "velocity": 57,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b003_t168_p61": {
+            "velocity": 56,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b003_t168_p64": {
+            "velocity": 55,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b003_t168_p68": {
+            "velocity": 54,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b004_t000_p57": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b004_t000_p63": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b004_t000_p66": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b004_t000_p68": {
+            "velocity": 66,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b004_t084_p57": {
+            "velocity": 63,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b004_t084_p63": {
+            "velocity": 62,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b004_t084_p66": {
+            "velocity": 61,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b004_t084_p68": {
+            "velocity": 60,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b004_t132_p57": {
+            "velocity": 70,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b004_t132_p63": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b004_t132_p66": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b004_t132_p68": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b004_t168_p57": {
+            "velocity": 57,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b004_t168_p63": {
+            "velocity": 56,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b004_t168_p66": {
+            "velocity": 55,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b004_t168_p68": {
+            "velocity": 54,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b005_t000_p56": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b005_t000_p59": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b005_t000_p61": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b005_t000_p64": {
+            "velocity": 66,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b005_t084_p56": {
+            "velocity": 63,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b005_t084_p59": {
+            "velocity": 62,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b005_t084_p61": {
+            "velocity": 61,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b005_t084_p64": {
+            "velocity": 60,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b005_t132_p56": {
+            "velocity": 70,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b005_t132_p59": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b005_t132_p61": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b005_t132_p64": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b005_t168_p56": {
+            "velocity": 57,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b005_t168_p59": {
+            "velocity": 56,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b005_t168_p61": {
+            "velocity": 55,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b005_t168_p64": {
+            "velocity": 54,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b006_t000_p54": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b006_t000_p59": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b006_t000_p63": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b006_t000_p68": {
+            "velocity": 66,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b006_t084_p54": {
+            "velocity": 63,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b006_t084_p59": {
+            "velocity": 62,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b006_t084_p63": {
+            "velocity": 61,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b006_t084_p68": {
+            "velocity": 60,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b006_t132_p54": {
+            "velocity": 70,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b006_t132_p59": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b006_t132_p63": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b006_t132_p68": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b006_t168_p54": {
+            "velocity": 57,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b006_t168_p59": {
+            "velocity": 56,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b006_t168_p63": {
+            "velocity": 55,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b006_t168_p68": {
+            "velocity": 54,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b007_t000_p57": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b007_t000_p61": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b007_t000_p64": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b007_t000_p68": {
+            "velocity": 66,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b007_t084_p57": {
+            "velocity": 63,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b007_t084_p61": {
+            "velocity": 62,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b007_t084_p64": {
+            "velocity": 61,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b007_t084_p68": {
+            "velocity": 60,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b007_t132_p57": {
+            "velocity": 70,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b007_t132_p61": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b007_t132_p64": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b007_t132_p68": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b007_t168_p57": {
+            "velocity": 57,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b007_t168_p61": {
+            "velocity": 56,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b007_t168_p64": {
+            "velocity": 55,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b007_t168_p68": {
+            "velocity": 54,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b008_t000_p57": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b008_t000_p63": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b008_t000_p66": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b008_t000_p68": {
+            "velocity": 66,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b008_t084_p57": {
+            "velocity": 63,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b008_t084_p63": {
+            "velocity": 62,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b008_t084_p66": {
+            "velocity": 61,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b008_t084_p68": {
+            "velocity": 60,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b008_t132_p57": {
+            "velocity": 70,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b008_t132_p63": {
+            "velocity": 69,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b008_t132_p66": {
+            "velocity": 68,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b008_t132_p68": {
+            "velocity": 67,
+            "gate": 0.91,
+            "timing_ms": 9
+          },
+          "rhodes_b008_t168_p57": {
+            "velocity": 57,
+            "gate": 0.91,
+            "timing_ms": 0
+          },
+          "rhodes_b008_t168_p63": {
+            "velocity": 56,
+            "gate": 0.91,
+            "timing_ms": 3
+          },
+          "rhodes_b008_t168_p66": {
+            "velocity": 55,
+            "gate": 0.91,
+            "timing_ms": 6
+          },
+          "rhodes_b008_t168_p68": {
+            "velocity": 54,
+            "gate": 0.91,
+            "timing_ms": 9
+          }
+        },
+        "cc": []
+      },
+      "mix": {
+        "level_dbfs": -24,
+        "reverb_db": -22,
+        "pan": -0.28,
+        "highpass": 105
+      },
+      "program": 4,
+      "bank": 0
+    },
+    {
+      "id": "clean_guitar",
+      "role": "rhythm",
+      "engine": "soundfont",
+      "notes": [
+        {
+          "id": "clean_guitar_b002_t036_p59",
+          "on": 4.75,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b002_t036_p61",
+          "on": 4.75,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b002_t036_p64",
+          "on": 4.75,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b002_t072_p59",
+          "on": 5.5,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b002_t072_p61",
+          "on": 5.5,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b002_t072_p64",
+          "on": 5.5,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b002_t108_p59",
+          "on": 6.25,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b002_t108_p61",
+          "on": 6.25,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b002_t108_p64",
+          "on": 6.25,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b002_t168_p59",
+          "on": 7.5,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b002_t168_p61",
+          "on": 7.5,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b002_t168_p64",
+          "on": 7.5,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b003_t036_p61",
+          "on": 8.75,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b003_t036_p64",
+          "on": 8.75,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b003_t036_p68",
+          "on": 8.75,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b003_t072_p61",
+          "on": 9.5,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b003_t072_p64",
+          "on": 9.5,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b003_t072_p68",
+          "on": 9.5,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b003_t108_p61",
+          "on": 10.25,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b003_t108_p64",
+          "on": 10.25,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b003_t108_p68",
+          "on": 10.25,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b003_t168_p61",
+          "on": 11.5,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b003_t168_p64",
+          "on": 11.5,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b003_t168_p68",
+          "on": 11.5,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b004_t036_p63",
+          "on": 12.75,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b004_t036_p66",
+          "on": 12.75,
+          "duration": 0.16,
+          "pitch": 66
+        },
+        {
+          "id": "clean_guitar_b004_t036_p68",
+          "on": 12.75,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b004_t072_p63",
+          "on": 13.5,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b004_t072_p66",
+          "on": 13.5,
+          "duration": 0.16,
+          "pitch": 66
+        },
+        {
+          "id": "clean_guitar_b004_t072_p68",
+          "on": 13.5,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b004_t108_p63",
+          "on": 14.25,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b004_t108_p66",
+          "on": 14.25,
+          "duration": 0.16,
+          "pitch": 66
+        },
+        {
+          "id": "clean_guitar_b004_t108_p68",
+          "on": 14.25,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b004_t168_p63",
+          "on": 15.5,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b004_t168_p66",
+          "on": 15.5,
+          "duration": 0.16,
+          "pitch": 66
+        },
+        {
+          "id": "clean_guitar_b004_t168_p68",
+          "on": 15.5,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b005_t036_p59",
+          "on": 16.75,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b005_t036_p61",
+          "on": 16.75,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b005_t036_p64",
+          "on": 16.75,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b005_t072_p59",
+          "on": 17.5,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b005_t072_p61",
+          "on": 17.5,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b005_t072_p64",
+          "on": 17.5,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b005_t108_p59",
+          "on": 18.25,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b005_t108_p61",
+          "on": 18.25,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b005_t108_p64",
+          "on": 18.25,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b005_t168_p59",
+          "on": 19.5,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b005_t168_p61",
+          "on": 19.5,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b005_t168_p64",
+          "on": 19.5,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b006_t036_p59",
+          "on": 20.75,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b006_t036_p63",
+          "on": 20.75,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b006_t036_p68",
+          "on": 20.75,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b006_t072_p59",
+          "on": 21.5,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b006_t072_p63",
+          "on": 21.5,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b006_t072_p68",
+          "on": 21.5,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b006_t108_p59",
+          "on": 22.25,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b006_t108_p63",
+          "on": 22.25,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b006_t108_p68",
+          "on": 22.25,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b006_t168_p59",
+          "on": 23.5,
+          "duration": 0.16,
+          "pitch": 59
+        },
+        {
+          "id": "clean_guitar_b006_t168_p63",
+          "on": 23.5,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b006_t168_p68",
+          "on": 23.5,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b007_t036_p61",
+          "on": 24.75,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b007_t036_p64",
+          "on": 24.75,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b007_t036_p68",
+          "on": 24.75,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b007_t072_p61",
+          "on": 25.5,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b007_t072_p64",
+          "on": 25.5,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b007_t072_p68",
+          "on": 25.5,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b007_t108_p61",
+          "on": 26.25,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b007_t108_p64",
+          "on": 26.25,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b007_t108_p68",
+          "on": 26.25,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b007_t168_p61",
+          "on": 27.5,
+          "duration": 0.16,
+          "pitch": 61
+        },
+        {
+          "id": "clean_guitar_b007_t168_p64",
+          "on": 27.5,
+          "duration": 0.16,
+          "pitch": 64
+        },
+        {
+          "id": "clean_guitar_b007_t168_p68",
+          "on": 27.5,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b008_t036_p63",
+          "on": 28.75,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b008_t036_p66",
+          "on": 28.75,
+          "duration": 0.16,
+          "pitch": 66
+        },
+        {
+          "id": "clean_guitar_b008_t036_p68",
+          "on": 28.75,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b008_t072_p63",
+          "on": 29.5,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b008_t072_p66",
+          "on": 29.5,
+          "duration": 0.16,
+          "pitch": 66
+        },
+        {
+          "id": "clean_guitar_b008_t072_p68",
+          "on": 29.5,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b008_t108_p63",
+          "on": 30.25,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b008_t108_p66",
+          "on": 30.25,
+          "duration": 0.16,
+          "pitch": 66
+        },
+        {
+          "id": "clean_guitar_b008_t108_p68",
+          "on": 30.25,
+          "duration": 0.16,
+          "pitch": 68
+        },
+        {
+          "id": "clean_guitar_b008_t168_p63",
+          "on": 31.5,
+          "duration": 0.16,
+          "pitch": 63
+        },
+        {
+          "id": "clean_guitar_b008_t168_p66",
+          "on": 31.5,
+          "duration": 0.16,
+          "pitch": 66
+        },
+        {
+          "id": "clean_guitar_b008_t168_p68",
+          "on": 31.5,
+          "duration": 0.16,
+          "pitch": 68
+        }
+      ],
+      "performance": {
+        "notes": {
+          "clean_guitar_b002_t036_p59": {
+            "velocity": 57,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b002_t036_p61": {
+            "velocity": 55,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b002_t036_p64": {
+            "velocity": 53,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b002_t072_p59": {
+            "velocity": 67,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b002_t072_p61": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b002_t072_p64": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b002_t108_p59": {
+            "velocity": 60,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b002_t108_p61": {
+            "velocity": 58,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b002_t108_p64": {
+            "velocity": 56,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b002_t168_p59": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b002_t168_p61": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b002_t168_p64": {
+            "velocity": 61,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b003_t036_p61": {
+            "velocity": 57,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b003_t036_p64": {
+            "velocity": 55,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b003_t036_p68": {
+            "velocity": 53,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b003_t072_p61": {
+            "velocity": 67,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b003_t072_p64": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b003_t072_p68": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b003_t108_p61": {
+            "velocity": 60,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b003_t108_p64": {
+            "velocity": 58,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b003_t108_p68": {
+            "velocity": 56,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b003_t168_p61": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b003_t168_p64": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b003_t168_p68": {
+            "velocity": 61,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b004_t036_p63": {
+            "velocity": 57,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b004_t036_p66": {
+            "velocity": 55,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b004_t036_p68": {
+            "velocity": 53,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b004_t072_p63": {
+            "velocity": 67,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b004_t072_p66": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b004_t072_p68": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b004_t108_p63": {
+            "velocity": 60,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b004_t108_p66": {
+            "velocity": 58,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b004_t108_p68": {
+            "velocity": 56,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b004_t168_p63": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b004_t168_p66": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b004_t168_p68": {
+            "velocity": 61,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b005_t036_p59": {
+            "velocity": 57,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b005_t036_p61": {
+            "velocity": 55,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b005_t036_p64": {
+            "velocity": 53,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b005_t072_p59": {
+            "velocity": 67,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b005_t072_p61": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b005_t072_p64": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b005_t108_p59": {
+            "velocity": 60,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b005_t108_p61": {
+            "velocity": 58,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b005_t108_p64": {
+            "velocity": 56,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b005_t168_p59": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b005_t168_p61": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b005_t168_p64": {
+            "velocity": 61,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b006_t036_p59": {
+            "velocity": 57,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b006_t036_p63": {
+            "velocity": 55,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b006_t036_p68": {
+            "velocity": 53,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b006_t072_p59": {
+            "velocity": 67,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b006_t072_p63": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b006_t072_p68": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b006_t108_p59": {
+            "velocity": 60,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b006_t108_p63": {
+            "velocity": 58,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b006_t108_p68": {
+            "velocity": 56,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b006_t168_p59": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b006_t168_p63": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b006_t168_p68": {
+            "velocity": 61,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b007_t036_p61": {
+            "velocity": 57,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b007_t036_p64": {
+            "velocity": 55,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b007_t036_p68": {
+            "velocity": 53,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b007_t072_p61": {
+            "velocity": 67,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b007_t072_p64": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b007_t072_p68": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b007_t108_p61": {
+            "velocity": 60,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b007_t108_p64": {
+            "velocity": 58,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b007_t108_p68": {
+            "velocity": 56,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b007_t168_p61": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b007_t168_p64": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b007_t168_p68": {
+            "velocity": 61,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b008_t036_p63": {
+            "velocity": 57,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b008_t036_p66": {
+            "velocity": 55,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b008_t036_p68": {
+            "velocity": 53,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b008_t072_p63": {
+            "velocity": 67,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b008_t072_p66": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b008_t072_p68": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b008_t108_p63": {
+            "velocity": 60,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b008_t108_p66": {
+            "velocity": 58,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b008_t108_p68": {
+            "velocity": 56,
+            "gate": 0.75,
+            "timing_ms": 6
+          },
+          "clean_guitar_b008_t168_p63": {
+            "velocity": 65,
+            "gate": 0.75,
+            "timing_ms": 0
+          },
+          "clean_guitar_b008_t168_p66": {
+            "velocity": 63,
+            "gate": 0.75,
+            "timing_ms": 3
+          },
+          "clean_guitar_b008_t168_p68": {
+            "velocity": 61,
+            "gate": 0.75,
+            "timing_ms": 6
+          }
+        },
+        "cc": []
+      },
+      "mix": {
+        "level_dbfs": -27,
+        "reverb_db": -23,
+        "pan": 0.35,
+        "highpass": 140
+      },
+      "program": 27,
+      "bank": 0
+    },
+    {
+      "id": "electric_bass",
+      "role": "bass",
+      "engine": "soundfont",
+      "notes": [
+        {
+          "id": "electric_bass_b001_t096_p40",
+          "on": 2.0,
+          "duration": 0.55,
+          "pitch": 40
+        },
+        {
+          "id": "electric_bass_b001_t168_p47",
+          "on": 3.5,
+          "duration": 0.28,
+          "pitch": 47
+        },
+        {
+          "id": "electric_bass_b002_t000_p37",
+          "on": 4.0,
+          "duration": 0.55,
+          "pitch": 37
+        },
+        {
+          "id": "electric_bass_b002_t036_p49",
+          "on": 4.75,
+          "duration": 0.22,
+          "pitch": 49
+        },
+        {
+          "id": "electric_bass_b002_t072_p44",
+          "on": 5.5,
+          "duration": 0.35,
+          "pitch": 44
+        },
+        {
+          "id": "electric_bass_b002_t096_p37",
+          "on": 6.0,
+          "duration": 0.45,
+          "pitch": 37
+        },
+        {
+          "id": "electric_bass_b002_t132_p49",
+          "on": 6.75,
+          "duration": 0.22,
+          "pitch": 49
+        },
+        {
+          "id": "electric_bass_b002_t168_p44",
+          "on": 7.5,
+          "duration": 0.28,
+          "pitch": 44
+        },
+        {
+          "id": "electric_bass_b003_t000_p42",
+          "on": 8.0,
+          "duration": 0.55,
+          "pitch": 42
+        },
+        {
+          "id": "electric_bass_b003_t036_p54",
+          "on": 8.75,
+          "duration": 0.22,
+          "pitch": 54
+        },
+        {
+          "id": "electric_bass_b003_t072_p49",
+          "on": 9.5,
+          "duration": 0.35,
+          "pitch": 49
+        },
+        {
+          "id": "electric_bass_b003_t096_p42",
+          "on": 10.0,
+          "duration": 0.45,
+          "pitch": 42
+        },
+        {
+          "id": "electric_bass_b003_t132_p54",
+          "on": 10.75,
+          "duration": 0.22,
+          "pitch": 54
+        },
+        {
+          "id": "electric_bass_b003_t168_p49",
+          "on": 11.5,
+          "duration": 0.28,
+          "pitch": 49
+        },
+        {
+          "id": "electric_bass_b004_t000_p47",
+          "on": 12.0,
+          "duration": 0.55,
+          "pitch": 47
+        },
+        {
+          "id": "electric_bass_b004_t036_p59",
+          "on": 12.75,
+          "duration": 0.22,
+          "pitch": 59
+        },
+        {
+          "id": "electric_bass_b004_t072_p42",
+          "on": 13.5,
+          "duration": 0.35,
+          "pitch": 42
+        },
+        {
+          "id": "electric_bass_b004_t096_p47",
+          "on": 14.0,
+          "duration": 0.45,
+          "pitch": 47
+        },
+        {
+          "id": "electric_bass_b004_t132_p59",
+          "on": 14.75,
+          "duration": 0.22,
+          "pitch": 59
+        },
+        {
+          "id": "electric_bass_b004_t168_p42",
+          "on": 15.5,
+          "duration": 0.28,
+          "pitch": 42
+        },
+        {
+          "id": "electric_bass_b005_t000_p45",
+          "on": 16.0,
+          "duration": 0.55,
+          "pitch": 45
+        },
+        {
+          "id": "electric_bass_b005_t036_p57",
+          "on": 16.75,
+          "duration": 0.22,
+          "pitch": 57
+        },
+        {
+          "id": "electric_bass_b005_t072_p40",
+          "on": 17.5,
+          "duration": 0.35,
+          "pitch": 40
+        },
+        {
+          "id": "electric_bass_b005_t096_p45",
+          "on": 18.0,
+          "duration": 0.45,
+          "pitch": 45
+        },
+        {
+          "id": "electric_bass_b005_t132_p57",
+          "on": 18.75,
+          "duration": 0.22,
+          "pitch": 57
+        },
+        {
+          "id": "electric_bass_b005_t168_p40",
+          "on": 19.5,
+          "duration": 0.28,
+          "pitch": 40
+        },
+        {
+          "id": "electric_bass_b006_t000_p44",
+          "on": 20.0,
+          "duration": 0.55,
+          "pitch": 44
+        },
+        {
+          "id": "electric_bass_b006_t036_p56",
+          "on": 20.75,
+          "duration": 0.22,
+          "pitch": 56
+        },
+        {
+          "id": "electric_bass_b006_t072_p51",
+          "on": 21.5,
+          "duration": 0.35,
+          "pitch": 51
+        },
+        {
+          "id": "electric_bass_b006_t096_p44",
+          "on": 22.0,
+          "duration": 0.45,
+          "pitch": 44
+        },
+        {
+          "id": "electric_bass_b006_t132_p56",
+          "on": 22.75,
+          "duration": 0.22,
+          "pitch": 56
+        },
+        {
+          "id": "electric_bass_b006_t168_p51",
+          "on": 23.5,
+          "duration": 0.28,
+          "pitch": 51
+        },
+        {
+          "id": "electric_bass_b007_t000_p42",
+          "on": 24.0,
+          "duration": 0.55,
+          "pitch": 42
+        },
+        {
+          "id": "electric_bass_b007_t036_p54",
+          "on": 24.75,
+          "duration": 0.22,
+          "pitch": 54
+        },
+        {
+          "id": "electric_bass_b007_t072_p49",
+          "on": 25.5,
+          "duration": 0.35,
+          "pitch": 49
+        },
+        {
+          "id": "electric_bass_b007_t096_p42",
+          "on": 26.0,
+          "duration": 0.45,
+          "pitch": 42
+        },
+        {
+          "id": "electric_bass_b007_t132_p54",
+          "on": 26.75,
+          "duration": 0.22,
+          "pitch": 54
+        },
+        {
+          "id": "electric_bass_b007_t168_p49",
+          "on": 27.5,
+          "duration": 0.28,
+          "pitch": 49
+        },
+        {
+          "id": "electric_bass_b008_t000_p47",
+          "on": 28.0,
+          "duration": 0.55,
+          "pitch": 47
+        },
+        {
+          "id": "electric_bass_b008_t036_p59",
+          "on": 28.75,
+          "duration": 0.22,
+          "pitch": 59
+        },
+        {
+          "id": "electric_bass_b008_t072_p42",
+          "on": 29.5,
+          "duration": 0.35,
+          "pitch": 42
+        },
+        {
+          "id": "electric_bass_b008_t096_p47",
+          "on": 30.0,
+          "duration": 0.45,
+          "pitch": 47
+        },
+        {
+          "id": "electric_bass_b008_t132_p59",
+          "on": 30.75,
+          "duration": 0.22,
+          "pitch": 59
+        },
+        {
+          "id": "electric_bass_b008_t168_p42",
+          "on": 31.5,
+          "duration": 0.28,
+          "pitch": 42
+        }
+      ],
+      "performance": {
+        "notes": {
+          "electric_bass_b001_t096_p40": {
+            "velocity": 56,
+            "gate": 0.88
+          },
+          "electric_bass_b001_t168_p47": {
+            "velocity": 53,
+            "gate": 0.88
+          },
+          "electric_bass_b002_t000_p37": {
+            "velocity": 82,
+            "gate": 0.88
+          },
+          "electric_bass_b002_t036_p49": {
+            "velocity": 67,
+            "gate": 0.88
+          },
+          "electric_bass_b002_t072_p44": {
+            "velocity": 75,
+            "gate": 0.88
+          },
+          "electric_bass_b002_t096_p37": {
+            "velocity": 79,
+            "gate": 0.88
+          },
+          "electric_bass_b002_t132_p49": {
+            "velocity": 70,
+            "gate": 0.88
+          },
+          "electric_bass_b002_t168_p44": {
+            "velocity": 64,
+            "gate": 0.88
+          },
+          "electric_bass_b003_t000_p42": {
+            "velocity": 82,
+            "gate": 0.88
+          },
+          "electric_bass_b003_t036_p54": {
+            "velocity": 67,
+            "gate": 0.88
+          },
+          "electric_bass_b003_t072_p49": {
+            "velocity": 75,
+            "gate": 0.88
+          },
+          "electric_bass_b003_t096_p42": {
+            "velocity": 79,
+            "gate": 0.88
+          },
+          "electric_bass_b003_t132_p54": {
+            "velocity": 70,
+            "gate": 0.88
+          },
+          "electric_bass_b003_t168_p49": {
+            "velocity": 64,
+            "gate": 0.88
+          },
+          "electric_bass_b004_t000_p47": {
+            "velocity": 82,
+            "gate": 0.88
+          },
+          "electric_bass_b004_t036_p59": {
+            "velocity": 67,
+            "gate": 0.88
+          },
+          "electric_bass_b004_t072_p42": {
+            "velocity": 75,
+            "gate": 0.88
+          },
+          "electric_bass_b004_t096_p47": {
+            "velocity": 79,
+            "gate": 0.88
+          },
+          "electric_bass_b004_t132_p59": {
+            "velocity": 70,
+            "gate": 0.88
+          },
+          "electric_bass_b004_t168_p42": {
+            "velocity": 64,
+            "gate": 0.88
+          },
+          "electric_bass_b005_t000_p45": {
+            "velocity": 82,
+            "gate": 0.88
+          },
+          "electric_bass_b005_t036_p57": {
+            "velocity": 67,
+            "gate": 0.88
+          },
+          "electric_bass_b005_t072_p40": {
+            "velocity": 75,
+            "gate": 0.88
+          },
+          "electric_bass_b005_t096_p45": {
+            "velocity": 79,
+            "gate": 0.88
+          },
+          "electric_bass_b005_t132_p57": {
+            "velocity": 70,
+            "gate": 0.88
+          },
+          "electric_bass_b005_t168_p40": {
+            "velocity": 64,
+            "gate": 0.88
+          },
+          "electric_bass_b006_t000_p44": {
+            "velocity": 82,
+            "gate": 0.88
+          },
+          "electric_bass_b006_t036_p56": {
+            "velocity": 67,
+            "gate": 0.88
+          },
+          "electric_bass_b006_t072_p51": {
+            "velocity": 75,
+            "gate": 0.88
+          },
+          "electric_bass_b006_t096_p44": {
+            "velocity": 79,
+            "gate": 0.88
+          },
+          "electric_bass_b006_t132_p56": {
+            "velocity": 70,
+            "gate": 0.88
+          },
+          "electric_bass_b006_t168_p51": {
+            "velocity": 64,
+            "gate": 0.88
+          },
+          "electric_bass_b007_t000_p42": {
+            "velocity": 82,
+            "gate": 0.88
+          },
+          "electric_bass_b007_t036_p54": {
+            "velocity": 67,
+            "gate": 0.88
+          },
+          "electric_bass_b007_t072_p49": {
+            "velocity": 75,
+            "gate": 0.88
+          },
+          "electric_bass_b007_t096_p42": {
+            "velocity": 79,
+            "gate": 0.88
+          },
+          "electric_bass_b007_t132_p54": {
+            "velocity": 70,
+            "gate": 0.88
+          },
+          "electric_bass_b007_t168_p49": {
+            "velocity": 64,
+            "gate": 0.88
+          },
+          "electric_bass_b008_t000_p47": {
+            "velocity": 82,
+            "gate": 0.88
+          },
+          "electric_bass_b008_t036_p59": {
+            "velocity": 67,
+            "gate": 0.88
+          },
+          "electric_bass_b008_t072_p42": {
+            "velocity": 75,
+            "gate": 0.88
+          },
+          "electric_bass_b008_t096_p47": {
+            "velocity": 79,
+            "gate": 0.88
+          },
+          "electric_bass_b008_t132_p59": {
+            "velocity": 70,
+            "gate": 0.88
+          },
+          "electric_bass_b008_t168_p42": {
+            "velocity": 64,
+            "gate": 0.88
+          }
+        },
+        "cc": []
+      },
+      "mix": {
+        "level_dbfs": -21,
+        "reverb_db": null,
+        "pan": 0,
+        "highpass": 32
+      },
+      "program": 33,
+      "bank": 0
+    },
+    {
+      "id": "drum_kit",
+      "role": "drums",
+      "engine": "soundfont",
+      "notes": [
+        {
+          "id": "drum_kit_b001_t096_p42",
+          "on": 2.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b001_t120_p42",
+          "on": 2.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b001_t144_p42",
+          "on": 3.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b001_t168_p42",
+          "on": 3.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t000_p36",
+          "on": 4.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b002_t084_p36",
+          "on": 5.75,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b002_t096_p36",
+          "on": 6.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b002_t168_p36",
+          "on": 7.5,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b002_t048_p38",
+          "on": 5.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b002_t132_p38",
+          "on": 6.75,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b002_t144_p38",
+          "on": 7.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b002_t000_p42",
+          "on": 4.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t012_p42",
+          "on": 4.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t024_p42",
+          "on": 4.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t036_p42",
+          "on": 4.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t048_p42",
+          "on": 5.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t072_p42",
+          "on": 5.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t084_p42",
+          "on": 5.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t096_p42",
+          "on": 6.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t108_p42",
+          "on": 6.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t120_p42",
+          "on": 6.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t132_p42",
+          "on": 6.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t144_p42",
+          "on": 7.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t168_p42",
+          "on": 7.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b002_t180_p42",
+          "on": 7.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t000_p36",
+          "on": 8.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b003_t084_p36",
+          "on": 9.75,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b003_t096_p36",
+          "on": 10.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b003_t168_p36",
+          "on": 11.5,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b003_t048_p38",
+          "on": 9.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b003_t132_p38",
+          "on": 10.75,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b003_t144_p38",
+          "on": 11.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b003_t000_p42",
+          "on": 8.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t012_p42",
+          "on": 8.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t024_p42",
+          "on": 8.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t036_p42",
+          "on": 8.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t048_p42",
+          "on": 9.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t072_p42",
+          "on": 9.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t084_p42",
+          "on": 9.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t096_p42",
+          "on": 10.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t108_p42",
+          "on": 10.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t120_p42",
+          "on": 10.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t132_p42",
+          "on": 10.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t144_p42",
+          "on": 11.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t168_p42",
+          "on": 11.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b003_t180_p42",
+          "on": 11.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t000_p36",
+          "on": 12.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b004_t084_p36",
+          "on": 13.75,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b004_t096_p36",
+          "on": 14.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b004_t168_p36",
+          "on": 15.5,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b004_t048_p38",
+          "on": 13.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b004_t132_p38",
+          "on": 14.75,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b004_t144_p38",
+          "on": 15.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b004_t000_p42",
+          "on": 12.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t012_p42",
+          "on": 12.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t024_p42",
+          "on": 12.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t036_p42",
+          "on": 12.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t048_p42",
+          "on": 13.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t072_p42",
+          "on": 13.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t084_p42",
+          "on": 13.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t096_p42",
+          "on": 14.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t108_p42",
+          "on": 14.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t120_p42",
+          "on": 14.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t132_p42",
+          "on": 14.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t144_p42",
+          "on": 15.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t168_p42",
+          "on": 15.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t180_p42",
+          "on": 15.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b004_t156_p45",
+          "on": 15.25,
+          "duration": 0.11,
+          "pitch": 45
+        },
+        {
+          "id": "drum_kit_b004_t180_p47",
+          "on": 15.75,
+          "duration": 0.11,
+          "pitch": 47
+        },
+        {
+          "id": "drum_kit_b005_t000_p36",
+          "on": 16.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b005_t084_p36",
+          "on": 17.75,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b005_t096_p36",
+          "on": 18.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b005_t168_p36",
+          "on": 19.5,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b005_t048_p38",
+          "on": 17.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b005_t132_p38",
+          "on": 18.75,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b005_t144_p38",
+          "on": 19.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b005_t000_p42",
+          "on": 16.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t012_p42",
+          "on": 16.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t024_p42",
+          "on": 16.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t036_p42",
+          "on": 16.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t048_p42",
+          "on": 17.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t072_p42",
+          "on": 17.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t084_p42",
+          "on": 17.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t096_p42",
+          "on": 18.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t108_p42",
+          "on": 18.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t120_p42",
+          "on": 18.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t132_p42",
+          "on": 18.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t144_p42",
+          "on": 19.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t168_p42",
+          "on": 19.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b005_t180_p42",
+          "on": 19.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t000_p36",
+          "on": 20.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b006_t084_p36",
+          "on": 21.75,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b006_t096_p36",
+          "on": 22.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b006_t168_p36",
+          "on": 23.5,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b006_t048_p38",
+          "on": 21.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b006_t132_p38",
+          "on": 22.75,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b006_t144_p38",
+          "on": 23.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b006_t000_p42",
+          "on": 20.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t012_p42",
+          "on": 20.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t024_p42",
+          "on": 20.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t036_p42",
+          "on": 20.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t048_p42",
+          "on": 21.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t072_p42",
+          "on": 21.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t084_p42",
+          "on": 21.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t096_p42",
+          "on": 22.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t108_p42",
+          "on": 22.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t120_p42",
+          "on": 22.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t132_p42",
+          "on": 22.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t144_p42",
+          "on": 23.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t168_p42",
+          "on": 23.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b006_t180_p42",
+          "on": 23.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t000_p36",
+          "on": 24.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b007_t084_p36",
+          "on": 25.75,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b007_t096_p36",
+          "on": 26.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b007_t168_p36",
+          "on": 27.5,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b007_t048_p38",
+          "on": 25.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b007_t132_p38",
+          "on": 26.75,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b007_t144_p38",
+          "on": 27.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b007_t000_p42",
+          "on": 24.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t012_p42",
+          "on": 24.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t024_p42",
+          "on": 24.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t036_p42",
+          "on": 24.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t048_p42",
+          "on": 25.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t072_p42",
+          "on": 25.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t084_p42",
+          "on": 25.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t096_p42",
+          "on": 26.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t108_p42",
+          "on": 26.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t120_p42",
+          "on": 26.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t132_p42",
+          "on": 26.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t144_p42",
+          "on": 27.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t168_p42",
+          "on": 27.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b007_t180_p42",
+          "on": 27.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t000_p36",
+          "on": 28.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b008_t084_p36",
+          "on": 29.75,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b008_t096_p36",
+          "on": 30.0,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b008_t168_p36",
+          "on": 31.5,
+          "duration": 0.13,
+          "pitch": 36
+        },
+        {
+          "id": "drum_kit_b008_t048_p38",
+          "on": 29.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b008_t132_p38",
+          "on": 30.75,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b008_t144_p38",
+          "on": 31.0,
+          "duration": 0.12,
+          "pitch": 38
+        },
+        {
+          "id": "drum_kit_b008_t000_p42",
+          "on": 28.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t012_p42",
+          "on": 28.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t024_p42",
+          "on": 28.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t036_p42",
+          "on": 28.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t048_p42",
+          "on": 29.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t072_p42",
+          "on": 29.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t084_p42",
+          "on": 29.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t096_p42",
+          "on": 30.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t108_p42",
+          "on": 30.25,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t120_p42",
+          "on": 30.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t132_p42",
+          "on": 30.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t144_p42",
+          "on": 31.0,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t168_p42",
+          "on": 31.5,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t180_p42",
+          "on": 31.75,
+          "duration": 0.09,
+          "pitch": 42
+        },
+        {
+          "id": "drum_kit_b008_t156_p45",
+          "on": 31.25,
+          "duration": 0.11,
+          "pitch": 45
+        },
+        {
+          "id": "drum_kit_b008_t180_p47",
+          "on": 31.75,
+          "duration": 0.11,
+          "pitch": 47
+        }
+      ],
+      "performance": {
+        "notes": {
+          "drum_kit_b001_t096_p42": {
+            "velocity": 41,
+            "timing_ms": 0
+          },
+          "drum_kit_b001_t120_p42": {
+            "velocity": 31,
+            "timing_ms": 3
+          },
+          "drum_kit_b001_t144_p42": {
+            "velocity": 31,
+            "timing_ms": 6
+          },
+          "drum_kit_b001_t168_p42": {
+            "velocity": 31,
+            "timing_ms": 0
+          },
+          "drum_kit_b002_t000_p36": {
+            "velocity": 77
+          },
+          "drum_kit_b002_t084_p36": {
+            "velocity": 59
+          },
+          "drum_kit_b002_t096_p36": {
+            "velocity": 73
+          },
+          "drum_kit_b002_t168_p36": {
+            "velocity": 55
+          },
+          "drum_kit_b002_t048_p38": {
+            "velocity": 69,
+            "timing_ms": 7
+          },
+          "drum_kit_b002_t132_p38": {
+            "velocity": 34,
+            "timing_ms": 7
+          },
+          "drum_kit_b002_t144_p38": {
+            "velocity": 73,
+            "timing_ms": 7
+          },
+          "drum_kit_b002_t000_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b002_t012_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b002_t024_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b002_t036_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b002_t048_p42": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "drum_kit_b002_t072_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b002_t084_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b002_t096_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b002_t108_p42": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "drum_kit_b002_t120_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b002_t132_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b002_t144_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b002_t168_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b002_t180_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b003_t000_p36": {
+            "velocity": 77
+          },
+          "drum_kit_b003_t084_p36": {
+            "velocity": 59
+          },
+          "drum_kit_b003_t096_p36": {
+            "velocity": 73
+          },
+          "drum_kit_b003_t168_p36": {
+            "velocity": 55
+          },
+          "drum_kit_b003_t048_p38": {
+            "velocity": 69,
+            "timing_ms": 7
+          },
+          "drum_kit_b003_t132_p38": {
+            "velocity": 34,
+            "timing_ms": 7
+          },
+          "drum_kit_b003_t144_p38": {
+            "velocity": 73,
+            "timing_ms": 7
+          },
+          "drum_kit_b003_t000_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b003_t012_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b003_t024_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b003_t036_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b003_t048_p42": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "drum_kit_b003_t072_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b003_t084_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b003_t096_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b003_t108_p42": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "drum_kit_b003_t120_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b003_t132_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b003_t144_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b003_t168_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b003_t180_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b004_t000_p36": {
+            "velocity": 77
+          },
+          "drum_kit_b004_t084_p36": {
+            "velocity": 59
+          },
+          "drum_kit_b004_t096_p36": {
+            "velocity": 73
+          },
+          "drum_kit_b004_t168_p36": {
+            "velocity": 55
+          },
+          "drum_kit_b004_t048_p38": {
+            "velocity": 69,
+            "timing_ms": 7
+          },
+          "drum_kit_b004_t132_p38": {
+            "velocity": 34,
+            "timing_ms": 7
+          },
+          "drum_kit_b004_t144_p38": {
+            "velocity": 73,
+            "timing_ms": 7
+          },
+          "drum_kit_b004_t000_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b004_t012_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b004_t024_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b004_t036_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b004_t048_p42": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "drum_kit_b004_t072_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b004_t084_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b004_t096_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b004_t108_p42": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "drum_kit_b004_t120_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b004_t132_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b004_t144_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b004_t168_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b004_t180_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b004_t156_p45": {
+            "velocity": 58
+          },
+          "drum_kit_b004_t180_p47": {
+            "velocity": 61
+          },
+          "drum_kit_b005_t000_p36": {
+            "velocity": 77
+          },
+          "drum_kit_b005_t084_p36": {
+            "velocity": 59
+          },
+          "drum_kit_b005_t096_p36": {
+            "velocity": 73
+          },
+          "drum_kit_b005_t168_p36": {
+            "velocity": 55
+          },
+          "drum_kit_b005_t048_p38": {
+            "velocity": 69,
+            "timing_ms": 7
+          },
+          "drum_kit_b005_t132_p38": {
+            "velocity": 34,
+            "timing_ms": 7
+          },
+          "drum_kit_b005_t144_p38": {
+            "velocity": 73,
+            "timing_ms": 7
+          },
+          "drum_kit_b005_t000_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b005_t012_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b005_t024_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b005_t036_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b005_t048_p42": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "drum_kit_b005_t072_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b005_t084_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b005_t096_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b005_t108_p42": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "drum_kit_b005_t120_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b005_t132_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b005_t144_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b005_t168_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b005_t180_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b006_t000_p36": {
+            "velocity": 77
+          },
+          "drum_kit_b006_t084_p36": {
+            "velocity": 59
+          },
+          "drum_kit_b006_t096_p36": {
+            "velocity": 73
+          },
+          "drum_kit_b006_t168_p36": {
+            "velocity": 55
+          },
+          "drum_kit_b006_t048_p38": {
+            "velocity": 69,
+            "timing_ms": 7
+          },
+          "drum_kit_b006_t132_p38": {
+            "velocity": 34,
+            "timing_ms": 7
+          },
+          "drum_kit_b006_t144_p38": {
+            "velocity": 73,
+            "timing_ms": 7
+          },
+          "drum_kit_b006_t000_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b006_t012_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b006_t024_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b006_t036_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b006_t048_p42": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "drum_kit_b006_t072_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b006_t084_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b006_t096_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b006_t108_p42": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "drum_kit_b006_t120_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b006_t132_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b006_t144_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b006_t168_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b006_t180_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b007_t000_p36": {
+            "velocity": 77
+          },
+          "drum_kit_b007_t084_p36": {
+            "velocity": 59
+          },
+          "drum_kit_b007_t096_p36": {
+            "velocity": 73
+          },
+          "drum_kit_b007_t168_p36": {
+            "velocity": 55
+          },
+          "drum_kit_b007_t048_p38": {
+            "velocity": 69,
+            "timing_ms": 7
+          },
+          "drum_kit_b007_t132_p38": {
+            "velocity": 34,
+            "timing_ms": 7
+          },
+          "drum_kit_b007_t144_p38": {
+            "velocity": 73,
+            "timing_ms": 7
+          },
+          "drum_kit_b007_t000_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b007_t012_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b007_t024_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b007_t036_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b007_t048_p42": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "drum_kit_b007_t072_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b007_t084_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b007_t096_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b007_t108_p42": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "drum_kit_b007_t120_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b007_t132_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b007_t144_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b007_t168_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b007_t180_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b008_t000_p36": {
+            "velocity": 77
+          },
+          "drum_kit_b008_t084_p36": {
+            "velocity": 59
+          },
+          "drum_kit_b008_t096_p36": {
+            "velocity": 73
+          },
+          "drum_kit_b008_t168_p36": {
+            "velocity": 55
+          },
+          "drum_kit_b008_t048_p38": {
+            "velocity": 69,
+            "timing_ms": 7
+          },
+          "drum_kit_b008_t132_p38": {
+            "velocity": 34,
+            "timing_ms": 7
+          },
+          "drum_kit_b008_t144_p38": {
+            "velocity": 73,
+            "timing_ms": 7
+          },
+          "drum_kit_b008_t000_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b008_t012_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b008_t024_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b008_t036_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b008_t048_p42": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "drum_kit_b008_t072_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b008_t084_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b008_t096_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b008_t108_p42": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "drum_kit_b008_t120_p42": {
+            "velocity": 46,
+            "timing_ms": 0
+          },
+          "drum_kit_b008_t132_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b008_t144_p42": {
+            "velocity": 46,
+            "timing_ms": 6
+          },
+          "drum_kit_b008_t168_p42": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "drum_kit_b008_t180_p42": {
+            "velocity": 46,
+            "timing_ms": 3
+          },
+          "drum_kit_b008_t156_p45": {
+            "velocity": 58
+          },
+          "drum_kit_b008_t180_p47": {
+            "velocity": 61
+          }
+        },
+        "cc": []
+      },
+      "mix": {
+        "level_dbfs": -24,
+        "reverb_db": -25,
+        "pan": 0,
+        "highpass": 40
+      },
+      "program": 0,
+      "bank": 0,
+      "drums": true
+    }
+  ],
+  "mix": {
+    "chain": "bus",
+    "rules": 2,
+    "target_lufs": -17
+  },
+  "brief": "Soft Rhodes first second into a bright pop-funk instrumental: syncopated alto motif, clean electric guitar stabs, electric bass and a restrained live-kit groove.",
+  "loop": {
+    "start_bar": 0
+  },
+  "harmony": [
+    {
+      "bar": 1,
+      "symbol": "Emaj9"
+    },
+    {
+      "bar": 2,
+      "symbol": "C#m7"
+    },
+    {
+      "bar": 3,
+      "symbol": "F#m9"
+    },
+    {
+      "bar": 4,
+      "symbol": "B13"
+    },
+    {
+      "bar": 5,
+      "symbol": "Amaj9"
+    },
+    {
+      "bar": 6,
+      "symbol": "G#m7"
+    },
+    {
+      "bar": 7,
+      "symbol": "F#m9"
+    },
+    {
+      "bar": 8,
+      "symbol": "B13"
+    }
+  ]
+}

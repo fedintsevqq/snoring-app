@@ -329,3 +329,10 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
+
+/* Give the native range control a generous hit area without replacing its
+   track, thumb, keyboard handling or system accessibility semantics. */
+.alarm-volume input[type="range"] {
+  min-height: 44px;
+  margin: 0;
+}

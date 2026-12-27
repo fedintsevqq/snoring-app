@@ -1,5 +1,10 @@
 import { z } from "zod";
 
+// This browser module constructs schemas at import time. Zod's standard
+// CSP-safe interpreter avoids the optional Function() JIT probe entirely;
+// do not relax script-src or suppress genuine security-policy violations.
+z.config({ jitless: true });
+
 // Offline, authenticated envelope. There is deliberately no fetch/upload API.
 const MAGIC = new TextEncoder().encode("XRAPAC01");
 const IV_BYTES = 12;

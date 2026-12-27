@@ -1105,10 +1105,9 @@ test("settings and local-storage actions show a visible success result", async (
     fireEvent.change(screen.getByLabelText("Время подъёма"), {
       target: { value: "08:25" },
     });
-    await user.selectOptions(
-      screen.getByLabelText("Звук будильника"),
-      "wood-bird",
-    );
+    await user.click(screen.getByRole("button", { name: "Звук будильника" }));
+    await user.click(screen.getByRole("radio", { name: "Лесные переливы" }));
+    await user.click(screen.getByRole("button", { name: "Готово" }));
     await user.click(screen.getByRole("button", { name: "Вт" }));
     await user.click(screen.getByRole("button", { name: /Добавить/ }));
     assert.ok(screen.getByLabelText("Время подъёма Будильник 2"));

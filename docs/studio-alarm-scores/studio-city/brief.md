@@ -1,0 +1,1 @@
+Original instrumental wake cue. No artist reference or borrowed melody. Gentle start, groove grows, 8-bar turnaround supports repeat; MIDI project editable, public-safe sampled timbres from the locally authorized skill runtime. Do not count automated measurement as listening. No speaker playback.

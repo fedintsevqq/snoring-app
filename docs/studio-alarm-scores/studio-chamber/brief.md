@@ -1,0 +1,1 @@
+Original sampled orchestral-chamber wake-up cue: clarinet, nylon guitar, cello, plucked strings, harp. Lilting 6/8, 8 bars ~20.6 s plus 3.3 s tail. Warm opening then melodic rise. No copied music. Listening by user pending.

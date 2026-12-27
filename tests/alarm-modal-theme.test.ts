@@ -133,3 +133,38 @@ test("repeated days, digital and analog choices use Aurora selection; status/err
     /--alarm-panel-disabled-opacity/,
   );
 });
+
+test("alarm volume range retains a native slider with a 44px touch target", () => {
+  const volume = block('.alarm-volume input[type="range"]');
+  assert.match(volume, /min-height:\s*44px/);
+  assert.doesNotMatch(volume, /appearance:\s*none/);
+  assert.match(block(".alarm-volume input"), /accent-color:\s*var\(--green\)/);
+});
+
+test("Aurora radio cards provide touch targets, wrapping, visible checked and forced-color focus states", () => {
+  const choices = readFileSync(
+    new URL("../src/app/alarm-choice-controls.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    choices,
+    /\.alarm-choice-option,\s*\.alarm-melody-option\s*\{[^}]*min-height:\s*44px/,
+  );
+  assert.match(
+    choices,
+    /\.alarm-choice-radio\s*\{[^}]*inset:\s*0;[^}]*width:\s*100%;[^}]*height:\s*100%/,
+  );
+  assert.match(
+    choices,
+    /\.alarm-choice-radio:checked[^{]+\.alarm-choice-check\s*\{[^}]*visibility:\s*visible/,
+  );
+  assert.match(
+    choices,
+    /\.alarm-choice-radio:focus-visible[^{]*\{[^}]*outline:\s*3px solid/,
+  );
+  assert.match(choices, /@media\s*\(forced-colors:\s*active\)/);
+  assert.ok(contrast(token("muted"), token("selected")) >= 4.5);
+  assert.ok(contrast(token("accent"), token("selected")) >= 3);
+  assert.match(choices, /minmax\(min\(100%,\s*5\.3rem\),\s*1fr\)/);
+  assert.match(choices, /overflow-wrap:\s*anywhere/);
+});

@@ -2189,3 +2189,104 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* Android WebView: persistent backdrop sampling over the native scroll layer
+   produced duplicated/clipped tiles on API 34 QA (two emulator renderers).
+   Keep the Aurora shape, accents, targets, sticky header and fixed navigation;
+   avoid the extra backdrop texture/transform only on native Android. This is
+   a conservative workaround, not a proven GPU-driver diagnosis. */
+.native-android .topbar,
+.native-android .mobile-glass-tabs,
+.native-android .modal-backdrop,
+.native-android .alarm-modal-backdrop {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.native-android .topbar {
+  background: #0c111d;
+}
+.native-android .mobile-glass-tabs {
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  transform: none;
+  isolation: auto;
+  background: linear-gradient(165deg, #2a3450, #11182c);
+}
+.native-android .modal-backdrop,
+.native-android .alarm-modal-backdrop {
+  background: rgba(4, 7, 14, 0.9);
+}
+
+/* Narrow settings intrinsic-size reflow: Firefox's 200% text zoom expanded
+   implicit grid tracks to min-content, from 294px available to 372px cards.
+   Permit genuine reflow; preserve native option menus, text size and targets. */
+@media (max-width: 760px) {
+  .settings-layout,
+  .settings-main,
+  .settings-layout .settings-control,
+  .settings-layout .profile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-aside {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .settings-layout > *,
+  .settings-main > *,
+  .settings-aside > *,
+  .settings-layout .settings-card,
+  .settings-layout .settings-heading,
+  .settings-layout .settings-heading > div:last-child,
+  .settings-layout .settings-control,
+  .settings-layout .settings-control > *,
+  .settings-layout .profile-grid > *,
+  .settings-layout .select-wrap,
+  .settings-layout .toggle-row > div,
+  .settings-layout .storage-meter > div > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .settings-layout .settings-icon {
+    flex: none;
+  }
+  .settings-layout input:not([type="checkbox"]):not([type="radio"]),
+  .settings-layout select,
+  .settings-layout textarea {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .settings-layout .select-wrap,
+  .settings-layout .select-wrap select {
+    height: auto;
+    min-height: 46px;
+  }
+  .settings-layout .select-wrap select {
+    padding-block: 8px;
+  }
+  .settings-layout .storage-meter > div {
+    flex-wrap: wrap;
+  }
+  .settings-layout .button-primary,
+  .settings-layout .outline-button,
+  .settings-layout .data-actions button {
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+    min-height: 44px;
+    padding-block: 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+  }
+  .settings-layout .button-primary svg,
+  .settings-layout .outline-button svg,
+  .settings-layout .data-actions button svg {
+    flex: none;
+  }
+}
+@media (max-width: 480px) {
+  .settings-aside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

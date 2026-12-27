@@ -252,3 +252,70 @@ test("night palette keeps semantic notices, profile fields and journal text read
   for (const selector of [".journal-flag", ".journal-flag.checked"])
     assertPair(theme, selector, declaration(theme, selector, "background"));
 });
+
+test("shared dark button interactions retain readable contrast including sticky touch hover", async () => {
+  // The earlier light skin still participates in the cascade. Read it before
+  // Aurora, just as layout.tsx imports globals.css then theme.css.
+  const globals = await readFile("src/app/globals.css", "utf8");
+  const theme = await readFile("src/app/theme.css", "utf8");
+  const css = `${globals}\n${theme}`;
+  for (const selector of [
+    ".outline-button",
+    ".button-pause",
+    ".danger-button",
+  ]) {
+    for (const state of [":hover", ":focus-visible"]) {
+      const foreground = declaration(css, selector + state, "color");
+      const background = declaration(css, selector + state, "background");
+      const ratio = contrast(foreground, background);
+      assert.ok(
+        ratio >= 4.5,
+        `${selector}${state}: ${foreground} on ${background} = ${ratio.toFixed(2)}:1; WCAG AA requires 4.5:1`,
+      );
+    }
+  }
+});
+
+test("Android zoom state stays distinct and readable; secondary actions and source filters use Aurora", async () => {
+  const theme = await readFile("src/app/theme.css", "utf8");
+  const sleep = await readFile("src/app/sleep-tools.css", "utf8");
+  const selected =
+    '.peak-timeline-toolbar .outline-button[aria-pressed="true"]';
+  const assertReadable = (selector: string, css = theme) => {
+    const foreground = declaration(css, selector, "color");
+    const background = declaration(css, selector, "background");
+    const ratio = contrast(foreground, background);
+    assert.ok(
+      ratio >= 4.5,
+      `${selector}: ${foreground} on ${background} = ${ratio.toFixed(2)}:1`,
+    );
+    return background;
+  };
+  assert.notEqual(
+    assertReadable(selected),
+    declaration(theme, ".outline-button", "background"),
+  );
+  for (const state of [":hover", ":focus-visible", ":active"]) {
+    assertReadable(selected + state);
+  }
+  assertReadable('.mobile-history-segment button[aria-current="page"]', sleep);
+  // These controls previously fell back to square system-grey WebView widgets.
+  for (const selector of [
+    ".button-secondary",
+    ".button-secondary:hover:not(:disabled)",
+    ".button-secondary:focus-visible",
+    ".button-secondary:active:not(:disabled)",
+    ".button-secondary:disabled",
+    "#speaker-filter",
+    "#speaker-filter:hover",
+    "#speaker-filter:focus-visible",
+  ]) {
+    assertReadable(selector);
+  }
+  assert.equal(
+    declaration(theme, ".button-secondary:disabled", "cursor"),
+    "not-allowed",
+  );
+  assert.equal(declaration(theme, "#speaker-filter", "min-height"), "44px");
+  assert.equal(declaration(theme, "#speaker-filter", "width"), "100%");
+});

@@ -1,0 +1,3539 @@
+{
+  "schema": "music-production/v1",
+  "title": "Sunlit Courtyard",
+  "version": "1.0",
+  "clock": {
+    "bars": 8,
+    "meter": [
+      4,
+      4
+    ],
+    "tail_seconds": 2,
+    "tempo": [
+      [
+        0,
+        88
+      ]
+    ]
+  },
+  "sections": [
+    {
+      "id": "awakening",
+      "start_bar": 0,
+      "bars": 2,
+      "intent": "Nylon melody enters softly; sparse comp and bass, percussion gradually joins"
+    },
+    {
+      "id": "sunlight",
+      "start_bar": 2,
+      "bars": 4,
+      "intent": "Syncopated motif answers and rises; fully interlocking rhythm section"
+    },
+    {
+      "id": "turnaround",
+      "start_bar": 6,
+      "bars": 2,
+      "intent": "Reach bright peak then return via A13 toward tonic"
+    }
+  ],
+  "tracks": [
+    {
+      "id": "nylon_melody",
+      "role": "melody",
+      "engine": "soundfont",
+      "notes": [
+        {
+          "id": "nylon_melody_b001_t024_p66",
+          "on": 0.5,
+          "duration": 0.5,
+          "pitch": 66
+        },
+        {
+          "id": "nylon_melody_b001_t048_p69",
+          "on": 1.0,
+          "duration": 0.75,
+          "pitch": 69
+        },
+        {
+          "id": "nylon_melody_b001_t108_p73",
+          "on": 2.25,
+          "duration": 0.5,
+          "pitch": 73
+        },
+        {
+          "id": "nylon_melody_b001_t132_p71",
+          "on": 2.75,
+          "duration": 0.25,
+          "pitch": 71
+        },
+        {
+          "id": "nylon_melody_b001_t144_p69",
+          "on": 3.0,
+          "duration": 0.65,
+          "pitch": 69
+        },
+        {
+          "id": "nylon_melody_b002_t000_p66",
+          "on": 4.0,
+          "duration": 0.9,
+          "pitch": 66
+        },
+        {
+          "id": "nylon_melody_b002_t060_p74",
+          "on": 5.25,
+          "duration": 0.5,
+          "pitch": 74
+        },
+        {
+          "id": "nylon_melody_b002_t084_p73",
+          "on": 5.75,
+          "duration": 0.5,
+          "pitch": 73
+        },
+        {
+          "id": "nylon_melody_b002_t132_p69",
+          "on": 6.75,
+          "duration": 0.8,
+          "pitch": 69
+        },
+        {
+          "id": "nylon_melody_b003_t012_p67",
+          "on": 8.25,
+          "duration": 0.5,
+          "pitch": 67
+        },
+        {
+          "id": "nylon_melody_b003_t036_p71",
+          "on": 8.75,
+          "duration": 0.75,
+          "pitch": 71
+        },
+        {
+          "id": "nylon_melody_b003_t096_p78",
+          "on": 10.0,
+          "duration": 0.75,
+          "pitch": 78
+        },
+        {
+          "id": "nylon_melody_b003_t144_p76",
+          "on": 11.0,
+          "duration": 0.5,
+          "pitch": 76
+        },
+        {
+          "id": "nylon_melody_b004_t000_p73",
+          "on": 12.0,
+          "duration": 0.75,
+          "pitch": 73
+        },
+        {
+          "id": "nylon_melody_b004_t060_p71",
+          "on": 13.25,
+          "duration": 0.5,
+          "pitch": 71
+        },
+        {
+          "id": "nylon_melody_b004_t084_p69",
+          "on": 13.75,
+          "duration": 0.5,
+          "pitch": 69
+        },
+        {
+          "id": "nylon_melody_b004_t132_p67",
+          "on": 14.75,
+          "duration": 0.75,
+          "pitch": 67
+        },
+        {
+          "id": "nylon_melody_b005_t000_p66",
+          "on": 16.0,
+          "duration": 0.5,
+          "pitch": 66
+        },
+        {
+          "id": "nylon_melody_b005_t024_p69",
+          "on": 16.5,
+          "duration": 0.75,
+          "pitch": 69
+        },
+        {
+          "id": "nylon_melody_b005_t084_p73",
+          "on": 17.75,
+          "duration": 0.5,
+          "pitch": 73
+        },
+        {
+          "id": "nylon_melody_b005_t108_p74",
+          "on": 18.25,
+          "duration": 0.5,
+          "pitch": 74
+        },
+        {
+          "id": "nylon_melody_b005_t144_p69",
+          "on": 19.0,
+          "duration": 0.5,
+          "pitch": 69
+        },
+        {
+          "id": "nylon_melody_b006_t012_p69",
+          "on": 20.25,
+          "duration": 0.5,
+          "pitch": 69
+        },
+        {
+          "id": "nylon_melody_b006_t036_p73",
+          "on": 20.75,
+          "duration": 0.5,
+          "pitch": 73
+        },
+        {
+          "id": "nylon_melody_b006_t072_p76",
+          "on": 21.5,
+          "duration": 0.75,
+          "pitch": 76
+        },
+        {
+          "id": "nylon_melody_b006_t132_p78",
+          "on": 22.75,
+          "duration": 0.5,
+          "pitch": 78
+        },
+        {
+          "id": "nylon_melody_b006_t156_p76",
+          "on": 23.25,
+          "duration": 0.5,
+          "pitch": 76
+        },
+        {
+          "id": "nylon_melody_b007_t000_p71",
+          "on": 24.0,
+          "duration": 0.5,
+          "pitch": 71
+        },
+        {
+          "id": "nylon_melody_b007_t024_p74",
+          "on": 24.5,
+          "duration": 0.5,
+          "pitch": 74
+        },
+        {
+          "id": "nylon_melody_b007_t060_p78",
+          "on": 25.25,
+          "duration": 0.75,
+          "pitch": 78
+        },
+        {
+          "id": "nylon_melody_b007_t108_p79",
+          "on": 26.25,
+          "duration": 0.5,
+          "pitch": 79
+        },
+        {
+          "id": "nylon_melody_b007_t144_p76",
+          "on": 27.0,
+          "duration": 0.65,
+          "pitch": 76
+        },
+        {
+          "id": "nylon_melody_b008_t000_p73",
+          "on": 28.0,
+          "duration": 0.75,
+          "pitch": 73
+        },
+        {
+          "id": "nylon_melody_b008_t060_p71",
+          "on": 29.25,
+          "duration": 0.5,
+          "pitch": 71
+        },
+        {
+          "id": "nylon_melody_b008_t084_p67",
+          "on": 29.75,
+          "duration": 0.5,
+          "pitch": 67
+        },
+        {
+          "id": "nylon_melody_b008_t120_p64",
+          "on": 30.5,
+          "duration": 0.45,
+          "pitch": 64
+        },
+        {
+          "id": "nylon_melody_b008_t144_p61",
+          "on": 31.0,
+          "duration": 0.6,
+          "pitch": 61
+        }
+      ],
+      "performance": {
+        "notes": {
+          "nylon_melody_b001_t024_p66": {
+            "velocity": 50,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b001_t048_p69": {
+            "velocity": 58,
+            "gate": 0.93,
+            "timing_ms": 0
+          },
+          "nylon_melody_b001_t108_p73": {
+            "velocity": 63,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b001_t132_p71": {
+            "velocity": 52,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b001_t144_p69": {
+            "velocity": 60,
+            "gate": 0.93,
+            "timing_ms": 0
+          },
+          "nylon_melody_b002_t000_p66": {
+            "velocity": 64,
+            "gate": 0.93,
+            "timing_ms": 0
+          },
+          "nylon_melody_b002_t060_p74": {
+            "velocity": 66,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b002_t084_p73": {
+            "velocity": 60,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b002_t132_p69": {
+            "velocity": 66,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b003_t012_p67": {
+            "velocity": 68,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b003_t036_p71": {
+            "velocity": 72,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b003_t096_p78": {
+            "velocity": 74,
+            "gate": 0.93,
+            "timing_ms": 0
+          },
+          "nylon_melody_b003_t144_p76": {
+            "velocity": 67,
+            "gate": 0.93,
+            "timing_ms": 0
+          },
+          "nylon_melody_b004_t000_p73": {
+            "velocity": 69,
+            "gate": 0.93,
+            "timing_ms": 0
+          },
+          "nylon_melody_b004_t060_p71": {
+            "velocity": 65,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b004_t084_p69": {
+            "velocity": 63,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b004_t132_p67": {
+            "velocity": 67,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b005_t000_p66": {
+            "velocity": 74,
+            "gate": 0.93,
+            "timing_ms": 0
+          },
+          "nylon_melody_b005_t024_p69": {
+            "velocity": 78,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b005_t084_p73": {
+            "velocity": 79,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b005_t108_p74": {
+            "velocity": 76,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b005_t144_p69": {
+            "velocity": 68,
+            "gate": 0.93,
+            "timing_ms": 0
+          },
+          "nylon_melody_b006_t012_p69": {
+            "velocity": 77,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b006_t036_p73": {
+            "velocity": 80,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b006_t072_p76": {
+            "velocity": 78,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b006_t132_p78": {
+            "velocity": 82,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b006_t156_p76": {
+            "velocity": 70,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b007_t000_p71": {
+            "velocity": 77,
+            "gate": 0.93,
+            "timing_ms": 0
+          },
+          "nylon_melody_b007_t024_p74": {
+            "velocity": 79,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b007_t060_p78": {
+            "velocity": 82,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b007_t108_p79": {
+            "velocity": 84,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b007_t144_p76": {
+            "velocity": 74,
+            "gate": 0.93,
+            "timing_ms": 0
+          },
+          "nylon_melody_b008_t000_p73": {
+            "velocity": 73,
+            "gate": 0.93,
+            "timing_ms": 0
+          },
+          "nylon_melody_b008_t060_p71": {
+            "velocity": 67,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b008_t084_p67": {
+            "velocity": 66,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b008_t120_p64": {
+            "velocity": 62,
+            "gate": 0.93,
+            "timing_ms": 4
+          },
+          "nylon_melody_b008_t144_p61": {
+            "velocity": 56,
+            "gate": 0.93,
+            "timing_ms": 0
+          }
+        },
+        "cc": []
+      },
+      "mix": {
+        "level_dbfs": -21,
+        "reverb_db": -17,
+        "pan": -0.09,
+        "highpass": 110,
+        "lowpass": 11500
+      },
+      "program": 24,
+      "bank": 0
+    },
+    {
+      "id": "guitar_comp",
+      "role": "harmony",
+      "engine": "soundfont",
+      "notes": [
+        {
+          "id": "guitar_comp_b001_t084_p54",
+          "on": 1.75,
+          "duration": 0.43,
+          "pitch": 54
+        },
+        {
+          "id": "guitar_comp_b001_t084_p57",
+          "on": 1.75,
+          "duration": 0.43,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b001_t084_p61",
+          "on": 1.75,
+          "duration": 0.43,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b001_t084_p64",
+          "on": 1.75,
+          "duration": 0.43,
+          "pitch": 64
+        },
+        {
+          "id": "guitar_comp_b001_t156_p54",
+          "on": 3.25,
+          "duration": 0.42,
+          "pitch": 54
+        },
+        {
+          "id": "guitar_comp_b001_t156_p57",
+          "on": 3.25,
+          "duration": 0.42,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b001_t156_p61",
+          "on": 3.25,
+          "duration": 0.42,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b001_t156_p64",
+          "on": 3.25,
+          "duration": 0.42,
+          "pitch": 64
+        },
+        {
+          "id": "guitar_comp_b002_t000_p54",
+          "on": 4.0,
+          "duration": 0.4,
+          "pitch": 54
+        },
+        {
+          "id": "guitar_comp_b002_t000_p57",
+          "on": 4.0,
+          "duration": 0.4,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b002_t000_p61",
+          "on": 4.0,
+          "duration": 0.4,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b002_t000_p62",
+          "on": 4.0,
+          "duration": 0.4,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b002_t072_p54",
+          "on": 5.5,
+          "duration": 0.32,
+          "pitch": 54
+        },
+        {
+          "id": "guitar_comp_b002_t072_p57",
+          "on": 5.5,
+          "duration": 0.32,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b002_t072_p61",
+          "on": 5.5,
+          "duration": 0.32,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b002_t072_p62",
+          "on": 5.5,
+          "duration": 0.32,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b002_t120_p54",
+          "on": 6.5,
+          "duration": 0.42,
+          "pitch": 54
+        },
+        {
+          "id": "guitar_comp_b002_t120_p57",
+          "on": 6.5,
+          "duration": 0.42,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b002_t120_p61",
+          "on": 6.5,
+          "duration": 0.42,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b002_t120_p62",
+          "on": 6.5,
+          "duration": 0.42,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b002_t168_p54",
+          "on": 7.5,
+          "duration": 0.28,
+          "pitch": 54
+        },
+        {
+          "id": "guitar_comp_b002_t168_p57",
+          "on": 7.5,
+          "duration": 0.28,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b002_t168_p61",
+          "on": 7.5,
+          "duration": 0.28,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b002_t168_p62",
+          "on": 7.5,
+          "duration": 0.28,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b003_t000_p55",
+          "on": 8.0,
+          "duration": 0.4,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b003_t000_p59",
+          "on": 8.0,
+          "duration": 0.4,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b003_t000_p62",
+          "on": 8.0,
+          "duration": 0.4,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b003_t000_p66",
+          "on": 8.0,
+          "duration": 0.4,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b003_t072_p55",
+          "on": 9.5,
+          "duration": 0.32,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b003_t072_p59",
+          "on": 9.5,
+          "duration": 0.32,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b003_t072_p62",
+          "on": 9.5,
+          "duration": 0.32,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b003_t072_p66",
+          "on": 9.5,
+          "duration": 0.32,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b003_t120_p55",
+          "on": 10.5,
+          "duration": 0.42,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b003_t120_p59",
+          "on": 10.5,
+          "duration": 0.42,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b003_t120_p62",
+          "on": 10.5,
+          "duration": 0.42,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b003_t120_p66",
+          "on": 10.5,
+          "duration": 0.42,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b003_t168_p55",
+          "on": 11.5,
+          "duration": 0.28,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b003_t168_p59",
+          "on": 11.5,
+          "duration": 0.28,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b003_t168_p62",
+          "on": 11.5,
+          "duration": 0.28,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b003_t168_p66",
+          "on": 11.5,
+          "duration": 0.28,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b004_t000_p55",
+          "on": 12.0,
+          "duration": 0.4,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b004_t000_p59",
+          "on": 12.0,
+          "duration": 0.4,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b004_t000_p61",
+          "on": 12.0,
+          "duration": 0.4,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b004_t000_p66",
+          "on": 12.0,
+          "duration": 0.4,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b004_t072_p55",
+          "on": 13.5,
+          "duration": 0.32,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b004_t072_p59",
+          "on": 13.5,
+          "duration": 0.32,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b004_t072_p61",
+          "on": 13.5,
+          "duration": 0.32,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b004_t072_p66",
+          "on": 13.5,
+          "duration": 0.32,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b004_t120_p55",
+          "on": 14.5,
+          "duration": 0.42,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b004_t120_p59",
+          "on": 14.5,
+          "duration": 0.42,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b004_t120_p61",
+          "on": 14.5,
+          "duration": 0.42,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b004_t120_p66",
+          "on": 14.5,
+          "duration": 0.42,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b004_t168_p55",
+          "on": 15.5,
+          "duration": 0.28,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b004_t168_p59",
+          "on": 15.5,
+          "duration": 0.28,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b004_t168_p61",
+          "on": 15.5,
+          "duration": 0.28,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b004_t168_p66",
+          "on": 15.5,
+          "duration": 0.28,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b005_t000_p54",
+          "on": 16.0,
+          "duration": 0.4,
+          "pitch": 54
+        },
+        {
+          "id": "guitar_comp_b005_t000_p57",
+          "on": 16.0,
+          "duration": 0.4,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b005_t000_p61",
+          "on": 16.0,
+          "duration": 0.4,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b005_t000_p64",
+          "on": 16.0,
+          "duration": 0.4,
+          "pitch": 64
+        },
+        {
+          "id": "guitar_comp_b005_t072_p54",
+          "on": 17.5,
+          "duration": 0.32,
+          "pitch": 54
+        },
+        {
+          "id": "guitar_comp_b005_t072_p57",
+          "on": 17.5,
+          "duration": 0.32,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b005_t072_p61",
+          "on": 17.5,
+          "duration": 0.32,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b005_t072_p64",
+          "on": 17.5,
+          "duration": 0.32,
+          "pitch": 64
+        },
+        {
+          "id": "guitar_comp_b005_t120_p54",
+          "on": 18.5,
+          "duration": 0.42,
+          "pitch": 54
+        },
+        {
+          "id": "guitar_comp_b005_t120_p57",
+          "on": 18.5,
+          "duration": 0.42,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b005_t120_p61",
+          "on": 18.5,
+          "duration": 0.42,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b005_t120_p64",
+          "on": 18.5,
+          "duration": 0.42,
+          "pitch": 64
+        },
+        {
+          "id": "guitar_comp_b005_t168_p54",
+          "on": 19.5,
+          "duration": 0.28,
+          "pitch": 54
+        },
+        {
+          "id": "guitar_comp_b005_t168_p57",
+          "on": 19.5,
+          "duration": 0.28,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b005_t168_p61",
+          "on": 19.5,
+          "duration": 0.28,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b005_t168_p64",
+          "on": 19.5,
+          "duration": 0.28,
+          "pitch": 64
+        },
+        {
+          "id": "guitar_comp_b006_t000_p52",
+          "on": 20.0,
+          "duration": 0.4,
+          "pitch": 52
+        },
+        {
+          "id": "guitar_comp_b006_t000_p57",
+          "on": 20.0,
+          "duration": 0.4,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b006_t000_p61",
+          "on": 20.0,
+          "duration": 0.4,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b006_t000_p66",
+          "on": 20.0,
+          "duration": 0.4,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b006_t072_p52",
+          "on": 21.5,
+          "duration": 0.32,
+          "pitch": 52
+        },
+        {
+          "id": "guitar_comp_b006_t072_p57",
+          "on": 21.5,
+          "duration": 0.32,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b006_t072_p61",
+          "on": 21.5,
+          "duration": 0.32,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b006_t072_p66",
+          "on": 21.5,
+          "duration": 0.32,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b006_t120_p52",
+          "on": 22.5,
+          "duration": 0.42,
+          "pitch": 52
+        },
+        {
+          "id": "guitar_comp_b006_t120_p57",
+          "on": 22.5,
+          "duration": 0.42,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b006_t120_p61",
+          "on": 22.5,
+          "duration": 0.42,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b006_t120_p66",
+          "on": 22.5,
+          "duration": 0.42,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b006_t168_p52",
+          "on": 23.5,
+          "duration": 0.28,
+          "pitch": 52
+        },
+        {
+          "id": "guitar_comp_b006_t168_p57",
+          "on": 23.5,
+          "duration": 0.28,
+          "pitch": 57
+        },
+        {
+          "id": "guitar_comp_b006_t168_p61",
+          "on": 23.5,
+          "duration": 0.28,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b006_t168_p66",
+          "on": 23.5,
+          "duration": 0.28,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b007_t000_p55",
+          "on": 24.0,
+          "duration": 0.4,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b007_t000_p59",
+          "on": 24.0,
+          "duration": 0.4,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b007_t000_p62",
+          "on": 24.0,
+          "duration": 0.4,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b007_t000_p66",
+          "on": 24.0,
+          "duration": 0.4,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b007_t072_p55",
+          "on": 25.5,
+          "duration": 0.32,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b007_t072_p59",
+          "on": 25.5,
+          "duration": 0.32,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b007_t072_p62",
+          "on": 25.5,
+          "duration": 0.32,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b007_t072_p66",
+          "on": 25.5,
+          "duration": 0.32,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b007_t120_p55",
+          "on": 26.5,
+          "duration": 0.42,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b007_t120_p59",
+          "on": 26.5,
+          "duration": 0.42,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b007_t120_p62",
+          "on": 26.5,
+          "duration": 0.42,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b007_t120_p66",
+          "on": 26.5,
+          "duration": 0.42,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b007_t168_p55",
+          "on": 27.5,
+          "duration": 0.28,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b007_t168_p59",
+          "on": 27.5,
+          "duration": 0.28,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b007_t168_p62",
+          "on": 27.5,
+          "duration": 0.28,
+          "pitch": 62
+        },
+        {
+          "id": "guitar_comp_b007_t168_p66",
+          "on": 27.5,
+          "duration": 0.28,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b008_t000_p55",
+          "on": 28.0,
+          "duration": 0.4,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b008_t000_p59",
+          "on": 28.0,
+          "duration": 0.4,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b008_t000_p61",
+          "on": 28.0,
+          "duration": 0.4,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b008_t000_p66",
+          "on": 28.0,
+          "duration": 0.4,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b008_t072_p55",
+          "on": 29.5,
+          "duration": 0.32,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b008_t072_p59",
+          "on": 29.5,
+          "duration": 0.32,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b008_t072_p61",
+          "on": 29.5,
+          "duration": 0.32,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b008_t072_p66",
+          "on": 29.5,
+          "duration": 0.32,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b008_t120_p55",
+          "on": 30.5,
+          "duration": 0.42,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b008_t120_p59",
+          "on": 30.5,
+          "duration": 0.42,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b008_t120_p61",
+          "on": 30.5,
+          "duration": 0.42,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b008_t120_p66",
+          "on": 30.5,
+          "duration": 0.42,
+          "pitch": 66
+        },
+        {
+          "id": "guitar_comp_b008_t168_p55",
+          "on": 31.5,
+          "duration": 0.28,
+          "pitch": 55
+        },
+        {
+          "id": "guitar_comp_b008_t168_p59",
+          "on": 31.5,
+          "duration": 0.28,
+          "pitch": 59
+        },
+        {
+          "id": "guitar_comp_b008_t168_p61",
+          "on": 31.5,
+          "duration": 0.28,
+          "pitch": 61
+        },
+        {
+          "id": "guitar_comp_b008_t168_p66",
+          "on": 31.5,
+          "duration": 0.28,
+          "pitch": 66
+        }
+      ],
+      "performance": {
+        "notes": {
+          "guitar_comp_b001_t084_p54": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b001_t084_p57": {
+            "velocity": 51,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b001_t084_p61": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b001_t084_p64": {
+            "velocity": 51,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b001_t156_p54": {
+            "velocity": 58,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b001_t156_p57": {
+            "velocity": 55,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b001_t156_p61": {
+            "velocity": 58,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b001_t156_p64": {
+            "velocity": 55,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b002_t000_p54": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b002_t000_p57": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b002_t000_p61": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b002_t000_p62": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b002_t072_p54": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b002_t072_p57": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b002_t072_p61": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b002_t072_p62": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b002_t120_p54": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b002_t120_p57": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b002_t120_p61": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b002_t120_p62": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b002_t168_p54": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b002_t168_p57": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b002_t168_p61": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b002_t168_p62": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b003_t000_p55": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b003_t000_p59": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b003_t000_p62": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b003_t000_p66": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b003_t072_p55": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b003_t072_p59": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b003_t072_p62": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b003_t072_p66": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b003_t120_p55": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b003_t120_p59": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b003_t120_p62": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b003_t120_p66": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b003_t168_p55": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b003_t168_p59": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b003_t168_p62": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b003_t168_p66": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b004_t000_p55": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b004_t000_p59": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b004_t000_p61": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b004_t000_p66": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b004_t072_p55": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b004_t072_p59": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b004_t072_p61": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b004_t072_p66": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b004_t120_p55": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b004_t120_p59": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b004_t120_p61": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b004_t120_p66": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b004_t168_p55": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b004_t168_p59": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b004_t168_p61": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b004_t168_p66": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b005_t000_p54": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b005_t000_p57": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b005_t000_p61": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b005_t000_p64": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b005_t072_p54": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b005_t072_p57": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b005_t072_p61": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b005_t072_p64": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b005_t120_p54": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b005_t120_p57": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b005_t120_p61": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b005_t120_p64": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b005_t168_p54": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b005_t168_p57": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b005_t168_p61": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b005_t168_p64": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b006_t000_p52": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b006_t000_p57": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b006_t000_p61": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b006_t000_p66": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b006_t072_p52": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b006_t072_p57": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b006_t072_p61": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b006_t072_p66": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b006_t120_p52": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b006_t120_p57": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b006_t120_p61": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b006_t120_p66": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b006_t168_p52": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b006_t168_p57": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b006_t168_p61": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b006_t168_p66": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b007_t000_p55": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b007_t000_p59": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b007_t000_p62": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b007_t000_p66": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b007_t072_p55": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b007_t072_p59": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b007_t072_p62": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b007_t072_p66": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b007_t120_p55": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b007_t120_p59": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b007_t120_p62": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b007_t120_p66": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b007_t168_p55": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b007_t168_p59": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b007_t168_p62": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b007_t168_p66": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b008_t000_p55": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b008_t000_p59": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b008_t000_p61": {
+            "velocity": 65,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b008_t000_p66": {
+            "velocity": 62,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b008_t072_p55": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b008_t072_p59": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b008_t072_p61": {
+            "velocity": 59,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b008_t072_p66": {
+            "velocity": 56,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b008_t120_p55": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b008_t120_p59": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b008_t120_p61": {
+            "velocity": 66,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b008_t120_p66": {
+            "velocity": 63,
+            "gate": 0.83,
+            "timing_ms": 12
+          },
+          "guitar_comp_b008_t168_p55": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 0
+          },
+          "guitar_comp_b008_t168_p59": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 4
+          },
+          "guitar_comp_b008_t168_p61": {
+            "velocity": 57,
+            "gate": 0.83,
+            "timing_ms": 8
+          },
+          "guitar_comp_b008_t168_p66": {
+            "velocity": 54,
+            "gate": 0.83,
+            "timing_ms": 12
+          }
+        },
+        "cc": []
+      },
+      "mix": {
+        "level_dbfs": -25,
+        "reverb_db": -20,
+        "pan": 0.31,
+        "highpass": 130
+      },
+      "program": 24,
+      "bank": 0
+    },
+    {
+      "id": "electric_keys",
+      "role": "countermelody",
+      "engine": "soundfont",
+      "notes": [
+        {
+          "id": "electric_keys_b001_t000_p61",
+          "on": 0.0,
+          "duration": 0.75,
+          "pitch": 61
+        },
+        {
+          "id": "electric_keys_b001_t000_p64",
+          "on": 0.0,
+          "duration": 0.75,
+          "pitch": 64
+        },
+        {
+          "id": "electric_keys_b002_t060_p54",
+          "on": 5.25,
+          "duration": 0.55,
+          "pitch": 54
+        },
+        {
+          "id": "electric_keys_b002_t060_p57",
+          "on": 5.25,
+          "duration": 0.55,
+          "pitch": 57
+        },
+        {
+          "id": "electric_keys_b002_t132_p61",
+          "on": 6.75,
+          "duration": 0.52,
+          "pitch": 61
+        },
+        {
+          "id": "electric_keys_b002_t132_p62",
+          "on": 6.75,
+          "duration": 0.52,
+          "pitch": 62
+        },
+        {
+          "id": "electric_keys_b003_t060_p55",
+          "on": 9.25,
+          "duration": 0.55,
+          "pitch": 55
+        },
+        {
+          "id": "electric_keys_b003_t060_p59",
+          "on": 9.25,
+          "duration": 0.55,
+          "pitch": 59
+        },
+        {
+          "id": "electric_keys_b003_t132_p62",
+          "on": 10.75,
+          "duration": 0.52,
+          "pitch": 62
+        },
+        {
+          "id": "electric_keys_b003_t132_p66",
+          "on": 10.75,
+          "duration": 0.52,
+          "pitch": 66
+        },
+        {
+          "id": "electric_keys_b004_t060_p55",
+          "on": 13.25,
+          "duration": 0.55,
+          "pitch": 55
+        },
+        {
+          "id": "electric_keys_b004_t060_p59",
+          "on": 13.25,
+          "duration": 0.55,
+          "pitch": 59
+        },
+        {
+          "id": "electric_keys_b004_t132_p61",
+          "on": 14.75,
+          "duration": 0.52,
+          "pitch": 61
+        },
+        {
+          "id": "electric_keys_b004_t132_p66",
+          "on": 14.75,
+          "duration": 0.52,
+          "pitch": 66
+        },
+        {
+          "id": "electric_keys_b005_t060_p54",
+          "on": 17.25,
+          "duration": 0.55,
+          "pitch": 54
+        },
+        {
+          "id": "electric_keys_b005_t060_p57",
+          "on": 17.25,
+          "duration": 0.55,
+          "pitch": 57
+        },
+        {
+          "id": "electric_keys_b005_t132_p61",
+          "on": 18.75,
+          "duration": 0.52,
+          "pitch": 61
+        },
+        {
+          "id": "electric_keys_b005_t132_p64",
+          "on": 18.75,
+          "duration": 0.52,
+          "pitch": 64
+        },
+        {
+          "id": "electric_keys_b006_t060_p52",
+          "on": 21.25,
+          "duration": 0.55,
+          "pitch": 52
+        },
+        {
+          "id": "electric_keys_b006_t060_p57",
+          "on": 21.25,
+          "duration": 0.55,
+          "pitch": 57
+        },
+        {
+          "id": "electric_keys_b006_t132_p61",
+          "on": 22.75,
+          "duration": 0.52,
+          "pitch": 61
+        },
+        {
+          "id": "electric_keys_b006_t132_p66",
+          "on": 22.75,
+          "duration": 0.52,
+          "pitch": 66
+        },
+        {
+          "id": "electric_keys_b007_t060_p55",
+          "on": 25.25,
+          "duration": 0.55,
+          "pitch": 55
+        },
+        {
+          "id": "electric_keys_b007_t060_p59",
+          "on": 25.25,
+          "duration": 0.55,
+          "pitch": 59
+        },
+        {
+          "id": "electric_keys_b007_t132_p62",
+          "on": 26.75,
+          "duration": 0.52,
+          "pitch": 62
+        },
+        {
+          "id": "electric_keys_b007_t132_p66",
+          "on": 26.75,
+          "duration": 0.52,
+          "pitch": 66
+        },
+        {
+          "id": "electric_keys_b008_t060_p55",
+          "on": 29.25,
+          "duration": 0.55,
+          "pitch": 55
+        },
+        {
+          "id": "electric_keys_b008_t060_p59",
+          "on": 29.25,
+          "duration": 0.55,
+          "pitch": 59
+        },
+        {
+          "id": "electric_keys_b008_t132_p61",
+          "on": 30.75,
+          "duration": 0.52,
+          "pitch": 61
+        },
+        {
+          "id": "electric_keys_b008_t132_p66",
+          "on": 30.75,
+          "duration": 0.52,
+          "pitch": 66
+        }
+      ],
+      "performance": {
+        "notes": {
+          "electric_keys_b001_t000_p61": {
+            "velocity": 46,
+            "gate": 0.95
+          },
+          "electric_keys_b001_t000_p64": {
+            "velocity": 46,
+            "gate": 0.95
+          },
+          "electric_keys_b002_t060_p54": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b002_t060_p57": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b002_t132_p61": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b002_t132_p62": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b003_t060_p55": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b003_t060_p59": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b003_t132_p62": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b003_t132_p66": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b004_t060_p55": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b004_t060_p59": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b004_t132_p61": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b004_t132_p66": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b005_t060_p54": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b005_t060_p57": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b005_t132_p61": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b005_t132_p64": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b006_t060_p52": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b006_t060_p57": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b006_t132_p61": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b006_t132_p66": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b007_t060_p55": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b007_t060_p59": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b007_t132_p62": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b007_t132_p66": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b008_t060_p55": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b008_t060_p59": {
+            "velocity": 51,
+            "gate": 0.95
+          },
+          "electric_keys_b008_t132_p61": {
+            "velocity": 55,
+            "gate": 0.95
+          },
+          "electric_keys_b008_t132_p66": {
+            "velocity": 55,
+            "gate": 0.95
+          }
+        },
+        "cc": []
+      },
+      "mix": {
+        "level_dbfs": -26,
+        "reverb_db": -19,
+        "pan": -0.34,
+        "highpass": 100
+      },
+      "program": 4,
+      "bank": 0
+    },
+    {
+      "id": "upright_bass",
+      "role": "bass",
+      "engine": "soundfont",
+      "notes": [
+        {
+          "id": "upright_bass_b001_t036_p38",
+          "on": 0.75,
+          "duration": 1.15,
+          "pitch": 38
+        },
+        {
+          "id": "upright_bass_b001_t072_p45",
+          "on": 1.5,
+          "duration": 0.45,
+          "pitch": 45
+        },
+        {
+          "id": "upright_bass_b001_t096_p38",
+          "on": 2.0,
+          "duration": 1.0,
+          "pitch": 38
+        },
+        {
+          "id": "upright_bass_b001_t168_p49",
+          "on": 3.5,
+          "duration": 0.37,
+          "pitch": 49
+        },
+        {
+          "id": "upright_bass_b002_t000_p47",
+          "on": 4.0,
+          "duration": 1.15,
+          "pitch": 47
+        },
+        {
+          "id": "upright_bass_b002_t072_p42",
+          "on": 5.5,
+          "duration": 0.45,
+          "pitch": 42
+        },
+        {
+          "id": "upright_bass_b002_t096_p47",
+          "on": 6.0,
+          "duration": 1.0,
+          "pitch": 47
+        },
+        {
+          "id": "upright_bass_b002_t168_p50",
+          "on": 7.5,
+          "duration": 0.37,
+          "pitch": 50
+        },
+        {
+          "id": "upright_bass_b003_t000_p40",
+          "on": 8.0,
+          "duration": 1.15,
+          "pitch": 40
+        },
+        {
+          "id": "upright_bass_b003_t072_p47",
+          "on": 9.5,
+          "duration": 0.45,
+          "pitch": 47
+        },
+        {
+          "id": "upright_bass_b003_t096_p40",
+          "on": 10.0,
+          "duration": 1.0,
+          "pitch": 40
+        },
+        {
+          "id": "upright_bass_b003_t168_p50",
+          "on": 11.5,
+          "duration": 0.37,
+          "pitch": 50
+        },
+        {
+          "id": "upright_bass_b004_t000_p45",
+          "on": 12.0,
+          "duration": 1.15,
+          "pitch": 45
+        },
+        {
+          "id": "upright_bass_b004_t072_p40",
+          "on": 13.5,
+          "duration": 0.45,
+          "pitch": 40
+        },
+        {
+          "id": "upright_bass_b004_t096_p45",
+          "on": 14.0,
+          "duration": 1.0,
+          "pitch": 45
+        },
+        {
+          "id": "upright_bass_b004_t168_p49",
+          "on": 15.5,
+          "duration": 0.37,
+          "pitch": 49
+        },
+        {
+          "id": "upright_bass_b005_t000_p38",
+          "on": 16.0,
+          "duration": 1.15,
+          "pitch": 38
+        },
+        {
+          "id": "upright_bass_b005_t072_p45",
+          "on": 17.5,
+          "duration": 0.45,
+          "pitch": 45
+        },
+        {
+          "id": "upright_bass_b005_t096_p38",
+          "on": 18.0,
+          "duration": 1.0,
+          "pitch": 38
+        },
+        {
+          "id": "upright_bass_b005_t168_p49",
+          "on": 19.5,
+          "duration": 0.37,
+          "pitch": 49
+        },
+        {
+          "id": "upright_bass_b006_t000_p42",
+          "on": 20.0,
+          "duration": 1.15,
+          "pitch": 42
+        },
+        {
+          "id": "upright_bass_b006_t072_p49",
+          "on": 21.5,
+          "duration": 0.45,
+          "pitch": 49
+        },
+        {
+          "id": "upright_bass_b006_t096_p42",
+          "on": 22.0,
+          "duration": 1.0,
+          "pitch": 42
+        },
+        {
+          "id": "upright_bass_b006_t168_p45",
+          "on": 23.5,
+          "duration": 0.37,
+          "pitch": 45
+        },
+        {
+          "id": "upright_bass_b007_t000_p40",
+          "on": 24.0,
+          "duration": 1.15,
+          "pitch": 40
+        },
+        {
+          "id": "upright_bass_b007_t072_p47",
+          "on": 25.5,
+          "duration": 0.45,
+          "pitch": 47
+        },
+        {
+          "id": "upright_bass_b007_t096_p40",
+          "on": 26.0,
+          "duration": 1.0,
+          "pitch": 40
+        },
+        {
+          "id": "upright_bass_b007_t168_p50",
+          "on": 27.5,
+          "duration": 0.37,
+          "pitch": 50
+        },
+        {
+          "id": "upright_bass_b008_t000_p45",
+          "on": 28.0,
+          "duration": 1.15,
+          "pitch": 45
+        },
+        {
+          "id": "upright_bass_b008_t072_p40",
+          "on": 29.5,
+          "duration": 0.45,
+          "pitch": 40
+        },
+        {
+          "id": "upright_bass_b008_t096_p45",
+          "on": 30.0,
+          "duration": 1.0,
+          "pitch": 45
+        },
+        {
+          "id": "upright_bass_b008_t168_p49",
+          "on": 31.5,
+          "duration": 0.37,
+          "pitch": 49
+        }
+      ],
+      "performance": {
+        "notes": {
+          "upright_bass_b001_t036_p38": {
+            "velocity": 61,
+            "gate": 0.9
+          },
+          "upright_bass_b001_t072_p45": {
+            "velocity": 67,
+            "gate": 0.9
+          },
+          "upright_bass_b001_t096_p38": {
+            "velocity": 72,
+            "gate": 0.9
+          },
+          "upright_bass_b001_t168_p49": {
+            "velocity": 62,
+            "gate": 0.9
+          },
+          "upright_bass_b002_t000_p47": {
+            "velocity": 76,
+            "gate": 0.9
+          },
+          "upright_bass_b002_t072_p42": {
+            "velocity": 67,
+            "gate": 0.9
+          },
+          "upright_bass_b002_t096_p47": {
+            "velocity": 72,
+            "gate": 0.9
+          },
+          "upright_bass_b002_t168_p50": {
+            "velocity": 62,
+            "gate": 0.9
+          },
+          "upright_bass_b003_t000_p40": {
+            "velocity": 76,
+            "gate": 0.9
+          },
+          "upright_bass_b003_t072_p47": {
+            "velocity": 67,
+            "gate": 0.9
+          },
+          "upright_bass_b003_t096_p40": {
+            "velocity": 72,
+            "gate": 0.9
+          },
+          "upright_bass_b003_t168_p50": {
+            "velocity": 62,
+            "gate": 0.9
+          },
+          "upright_bass_b004_t000_p45": {
+            "velocity": 76,
+            "gate": 0.9
+          },
+          "upright_bass_b004_t072_p40": {
+            "velocity": 67,
+            "gate": 0.9
+          },
+          "upright_bass_b004_t096_p45": {
+            "velocity": 72,
+            "gate": 0.9
+          },
+          "upright_bass_b004_t168_p49": {
+            "velocity": 62,
+            "gate": 0.9
+          },
+          "upright_bass_b005_t000_p38": {
+            "velocity": 76,
+            "gate": 0.9
+          },
+          "upright_bass_b005_t072_p45": {
+            "velocity": 67,
+            "gate": 0.9
+          },
+          "upright_bass_b005_t096_p38": {
+            "velocity": 72,
+            "gate": 0.9
+          },
+          "upright_bass_b005_t168_p49": {
+            "velocity": 62,
+            "gate": 0.9
+          },
+          "upright_bass_b006_t000_p42": {
+            "velocity": 76,
+            "gate": 0.9
+          },
+          "upright_bass_b006_t072_p49": {
+            "velocity": 67,
+            "gate": 0.9
+          },
+          "upright_bass_b006_t096_p42": {
+            "velocity": 72,
+            "gate": 0.9
+          },
+          "upright_bass_b006_t168_p45": {
+            "velocity": 62,
+            "gate": 0.9
+          },
+          "upright_bass_b007_t000_p40": {
+            "velocity": 76,
+            "gate": 0.9
+          },
+          "upright_bass_b007_t072_p47": {
+            "velocity": 67,
+            "gate": 0.9
+          },
+          "upright_bass_b007_t096_p40": {
+            "velocity": 72,
+            "gate": 0.9
+          },
+          "upright_bass_b007_t168_p50": {
+            "velocity": 62,
+            "gate": 0.9
+          },
+          "upright_bass_b008_t000_p45": {
+            "velocity": 76,
+            "gate": 0.9
+          },
+          "upright_bass_b008_t072_p40": {
+            "velocity": 67,
+            "gate": 0.9
+          },
+          "upright_bass_b008_t096_p45": {
+            "velocity": 72,
+            "gate": 0.9
+          },
+          "upright_bass_b008_t168_p49": {
+            "velocity": 62,
+            "gate": 0.9
+          }
+        },
+        "cc": []
+      },
+      "mix": {
+        "level_dbfs": -23,
+        "reverb_db": null,
+        "pan": 0,
+        "highpass": 34
+      },
+      "program": 32,
+      "bank": 0
+    },
+    {
+      "id": "hand_percussion",
+      "role": "drums",
+      "engine": "soundfont",
+      "notes": [
+        {
+          "id": "hand_percussion_b001_t072_p70",
+          "on": 1.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b001_t096_p70",
+          "on": 2.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b001_t120_p70",
+          "on": 2.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b001_t144_p70",
+          "on": 3.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b001_t168_p70",
+          "on": 3.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b002_t000_p36",
+          "on": 4.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b002_t072_p36",
+          "on": 5.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b002_t096_p36",
+          "on": 6.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b002_t168_p36",
+          "on": 7.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b002_t072_p37",
+          "on": 5.5,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b002_t144_p37",
+          "on": 7.0,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b002_t000_p70",
+          "on": 4.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b002_t024_p70",
+          "on": 4.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b002_t048_p70",
+          "on": 5.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b002_t072_p70",
+          "on": 5.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b002_t096_p70",
+          "on": 6.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b002_t120_p70",
+          "on": 6.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b002_t144_p70",
+          "on": 7.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b002_t168_p70",
+          "on": 7.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b003_t000_p36",
+          "on": 8.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b003_t072_p36",
+          "on": 9.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b003_t096_p36",
+          "on": 10.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b003_t168_p36",
+          "on": 11.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b003_t048_p37",
+          "on": 9.0,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b003_t144_p37",
+          "on": 11.0,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b003_t000_p70",
+          "on": 8.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b003_t024_p70",
+          "on": 8.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b003_t048_p70",
+          "on": 9.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b003_t072_p70",
+          "on": 9.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b003_t096_p70",
+          "on": 10.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b003_t120_p70",
+          "on": 10.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b003_t144_p70",
+          "on": 11.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b003_t168_p70",
+          "on": 11.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b004_t000_p36",
+          "on": 12.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b004_t072_p36",
+          "on": 13.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b004_t096_p36",
+          "on": 14.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b004_t168_p36",
+          "on": 15.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b004_t072_p37",
+          "on": 13.5,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b004_t144_p37",
+          "on": 15.0,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b004_t000_p70",
+          "on": 12.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b004_t024_p70",
+          "on": 12.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b004_t048_p70",
+          "on": 13.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b004_t072_p70",
+          "on": 13.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b004_t096_p70",
+          "on": 14.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b004_t120_p70",
+          "on": 14.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b004_t144_p70",
+          "on": 15.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b004_t168_p70",
+          "on": 15.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b004_t156_p75",
+          "on": 15.25,
+          "duration": 0.1,
+          "pitch": 75
+        },
+        {
+          "id": "hand_percussion_b005_t000_p36",
+          "on": 16.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b005_t072_p36",
+          "on": 17.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b005_t096_p36",
+          "on": 18.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b005_t168_p36",
+          "on": 19.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b005_t048_p37",
+          "on": 17.0,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b005_t144_p37",
+          "on": 19.0,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b005_t000_p70",
+          "on": 16.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b005_t024_p70",
+          "on": 16.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b005_t048_p70",
+          "on": 17.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b005_t072_p70",
+          "on": 17.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b005_t096_p70",
+          "on": 18.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b005_t120_p70",
+          "on": 18.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b005_t144_p70",
+          "on": 19.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b005_t168_p70",
+          "on": 19.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b006_t000_p36",
+          "on": 20.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b006_t072_p36",
+          "on": 21.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b006_t096_p36",
+          "on": 22.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b006_t168_p36",
+          "on": 23.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b006_t072_p37",
+          "on": 21.5,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b006_t144_p37",
+          "on": 23.0,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b006_t000_p70",
+          "on": 20.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b006_t024_p70",
+          "on": 20.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b006_t048_p70",
+          "on": 21.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b006_t072_p70",
+          "on": 21.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b006_t096_p70",
+          "on": 22.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b006_t120_p70",
+          "on": 22.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b006_t144_p70",
+          "on": 23.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b006_t168_p70",
+          "on": 23.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b007_t000_p36",
+          "on": 24.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b007_t072_p36",
+          "on": 25.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b007_t096_p36",
+          "on": 26.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b007_t168_p36",
+          "on": 27.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b007_t048_p37",
+          "on": 25.0,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b007_t144_p37",
+          "on": 27.0,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b007_t000_p70",
+          "on": 24.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b007_t024_p70",
+          "on": 24.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b007_t048_p70",
+          "on": 25.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b007_t072_p70",
+          "on": 25.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b007_t096_p70",
+          "on": 26.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b007_t120_p70",
+          "on": 26.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b007_t144_p70",
+          "on": 27.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b007_t168_p70",
+          "on": 27.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b008_t000_p36",
+          "on": 28.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b008_t072_p36",
+          "on": 29.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b008_t096_p36",
+          "on": 30.0,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b008_t168_p36",
+          "on": 31.5,
+          "duration": 0.12,
+          "pitch": 36
+        },
+        {
+          "id": "hand_percussion_b008_t072_p37",
+          "on": 29.5,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b008_t144_p37",
+          "on": 31.0,
+          "duration": 0.11,
+          "pitch": 37
+        },
+        {
+          "id": "hand_percussion_b008_t000_p70",
+          "on": 28.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b008_t024_p70",
+          "on": 28.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b008_t048_p70",
+          "on": 29.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b008_t072_p70",
+          "on": 29.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b008_t096_p70",
+          "on": 30.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b008_t120_p70",
+          "on": 30.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b008_t144_p70",
+          "on": 31.0,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b008_t168_p70",
+          "on": 31.5,
+          "duration": 0.12,
+          "pitch": 70
+        },
+        {
+          "id": "hand_percussion_b008_t156_p75",
+          "on": 31.25,
+          "duration": 0.1,
+          "pitch": 75
+        }
+      ],
+      "performance": {
+        "notes": {
+          "hand_percussion_b001_t072_p70": {
+            "velocity": 36,
+            "timing_ms": 0
+          },
+          "hand_percussion_b001_t096_p70": {
+            "velocity": 43,
+            "timing_ms": 3
+          },
+          "hand_percussion_b001_t120_p70": {
+            "velocity": 36,
+            "timing_ms": 6
+          },
+          "hand_percussion_b001_t144_p70": {
+            "velocity": 43,
+            "timing_ms": 0
+          },
+          "hand_percussion_b001_t168_p70": {
+            "velocity": 36,
+            "timing_ms": 3
+          },
+          "hand_percussion_b002_t000_p36": {
+            "velocity": 48
+          },
+          "hand_percussion_b002_t072_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b002_t096_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b002_t168_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b002_t072_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b002_t144_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b002_t000_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b002_t024_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b002_t048_p70": {
+            "velocity": 49,
+            "timing_ms": 6
+          },
+          "hand_percussion_b002_t072_p70": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "hand_percussion_b002_t096_p70": {
+            "velocity": 49,
+            "timing_ms": 3
+          },
+          "hand_percussion_b002_t120_p70": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "hand_percussion_b002_t144_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b002_t168_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b003_t000_p36": {
+            "velocity": 48
+          },
+          "hand_percussion_b003_t072_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b003_t096_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b003_t168_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b003_t048_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b003_t144_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b003_t000_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b003_t024_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b003_t048_p70": {
+            "velocity": 49,
+            "timing_ms": 6
+          },
+          "hand_percussion_b003_t072_p70": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "hand_percussion_b003_t096_p70": {
+            "velocity": 49,
+            "timing_ms": 3
+          },
+          "hand_percussion_b003_t120_p70": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "hand_percussion_b003_t144_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b003_t168_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b004_t000_p36": {
+            "velocity": 48
+          },
+          "hand_percussion_b004_t072_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b004_t096_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b004_t168_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b004_t072_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b004_t144_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b004_t000_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b004_t024_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b004_t048_p70": {
+            "velocity": 49,
+            "timing_ms": 6
+          },
+          "hand_percussion_b004_t072_p70": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "hand_percussion_b004_t096_p70": {
+            "velocity": 49,
+            "timing_ms": 3
+          },
+          "hand_percussion_b004_t120_p70": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "hand_percussion_b004_t144_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b004_t168_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b004_t156_p75": {
+            "velocity": 60
+          },
+          "hand_percussion_b005_t000_p36": {
+            "velocity": 48
+          },
+          "hand_percussion_b005_t072_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b005_t096_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b005_t168_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b005_t048_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b005_t144_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b005_t000_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b005_t024_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b005_t048_p70": {
+            "velocity": 49,
+            "timing_ms": 6
+          },
+          "hand_percussion_b005_t072_p70": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "hand_percussion_b005_t096_p70": {
+            "velocity": 49,
+            "timing_ms": 3
+          },
+          "hand_percussion_b005_t120_p70": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "hand_percussion_b005_t144_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b005_t168_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b006_t000_p36": {
+            "velocity": 48
+          },
+          "hand_percussion_b006_t072_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b006_t096_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b006_t168_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b006_t072_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b006_t144_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b006_t000_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b006_t024_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b006_t048_p70": {
+            "velocity": 49,
+            "timing_ms": 6
+          },
+          "hand_percussion_b006_t072_p70": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "hand_percussion_b006_t096_p70": {
+            "velocity": 49,
+            "timing_ms": 3
+          },
+          "hand_percussion_b006_t120_p70": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "hand_percussion_b006_t144_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b006_t168_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b007_t000_p36": {
+            "velocity": 48
+          },
+          "hand_percussion_b007_t072_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b007_t096_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b007_t168_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b007_t048_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b007_t144_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b007_t000_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b007_t024_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b007_t048_p70": {
+            "velocity": 49,
+            "timing_ms": 6
+          },
+          "hand_percussion_b007_t072_p70": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "hand_percussion_b007_t096_p70": {
+            "velocity": 49,
+            "timing_ms": 3
+          },
+          "hand_percussion_b007_t120_p70": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "hand_percussion_b007_t144_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b007_t168_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b008_t000_p36": {
+            "velocity": 48
+          },
+          "hand_percussion_b008_t072_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b008_t096_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b008_t168_p36": {
+            "velocity": 35
+          },
+          "hand_percussion_b008_t072_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b008_t144_p37": {
+            "velocity": 56
+          },
+          "hand_percussion_b008_t000_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b008_t024_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b008_t048_p70": {
+            "velocity": 49,
+            "timing_ms": 6
+          },
+          "hand_percussion_b008_t072_p70": {
+            "velocity": 56,
+            "timing_ms": 0
+          },
+          "hand_percussion_b008_t096_p70": {
+            "velocity": 49,
+            "timing_ms": 3
+          },
+          "hand_percussion_b008_t120_p70": {
+            "velocity": 56,
+            "timing_ms": 6
+          },
+          "hand_percussion_b008_t144_p70": {
+            "velocity": 49,
+            "timing_ms": 0
+          },
+          "hand_percussion_b008_t168_p70": {
+            "velocity": 56,
+            "timing_ms": 3
+          },
+          "hand_percussion_b008_t156_p75": {
+            "velocity": 60
+          }
+        },
+        "cc": []
+      },
+      "mix": {
+        "level_dbfs": -25,
+        "reverb_db": -24,
+        "pan": 0,
+        "highpass": 45
+      },
+      "program": 0,
+      "bank": 0,
+      "drums": true
+    }
+  ],
+  "mix": {
+    "chain": "bus",
+    "rules": 2,
+    "target_lufs": -18
+  },
+  "brief": "Gentle first beat, then acoustic indie bossa with a nylon-string motif, soft electric keys, plucked upright and hand percussion. Original loop.",
+  "loop": {
+    "start_bar": 0
+  },
+  "harmony": [
+    {
+      "bar": 1,
+      "symbol": "Dmaj9"
+    },
+    {
+      "bar": 2,
+      "symbol": "Bm9"
+    },
+    {
+      "bar": 3,
+      "symbol": "Em9"
+    },
+    {
+      "bar": 4,
+      "symbol": "A13"
+    },
+    {
+      "bar": 5,
+      "symbol": "Dmaj9"
+    },
+    {
+      "bar": 6,
+      "symbol": "F#m7"
+    },
+    {
+      "bar": 7,
+      "symbol": "Em9"
+    },
+    {
+      "bar": 8,
+      "symbol": "A13"
+    }
+  ]
+}

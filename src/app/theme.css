@@ -2104,8 +2104,10 @@ button:disabled {
   background: #24263a;
   color: #e6eaff;
 }
-.button-pause:hover {
+.button-pause:hover,
+.button-pause:focus-visible {
   background: #32344c;
+  color: #e6eaff;
 }
 .button-stop {
   border-color: rgba(255, 113, 138, 0.32);
@@ -2120,14 +2122,72 @@ button:disabled {
   background: #171d2e;
   color: #d7e1f8;
 }
-.outline-button:hover {
+/* Keep Aurora text and icons readable in focus and in touch browsers
+   where :hover can persist after tapping. Do not inherit the light skin. */
+.outline-button:hover,
+.outline-button:focus-visible {
   border-color: #8272dc;
   background: #201e37;
+  color: #d7e1f8;
+}
+/* Selected timeline zoom remains distinct after touch release, including a
+   persistent hover on mobile browsers and keyboard focus on desktop. */
+.peak-timeline-toolbar .outline-button[aria-pressed="true"] {
+  border-color: #b6a4ff;
+  background: #343454;
+  color: #eef0ff;
+}
+.peak-timeline-toolbar .outline-button[aria-pressed="true"]:hover,
+.peak-timeline-toolbar .outline-button[aria-pressed="true"]:focus-visible,
+.peak-timeline-toolbar .outline-button[aria-pressed="true"]:active {
+  border-color: #c3adff;
+  background: #40385d;
+  color: #eef0ff;
+}
+/* Explicit secondary actions: avoid the default grey WebView buttons on
+   reports, local profile controls and clinical screening forms. */
+.button-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 10px 16px;
+  border: 1px solid #66738e;
+  border-radius: 12px;
+  background: #171d2e;
+  color: #d7e1f8;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.45;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.button-secondary:hover:not(:disabled),
+.button-secondary:focus-visible,
+.button-secondary:active:not(:disabled) {
+  border-color: #b6a4ff;
+  background: #24233e;
+  color: #eef0ff;
+}
+.button-secondary:disabled {
+  cursor: not-allowed;
+  border-color: #343d56;
+  background: #151a2a;
+  color: #9aa5c1;
 }
 .danger-button {
   border-color: rgba(255, 113, 138, 0.28);
   background: #201722;
   color: #ff91a4;
+}
+.danger-button:hover,
+.danger-button:focus-visible {
+  border-color: #a95f72;
+  background: #33202d;
+  color: #ffb2c1;
 }
 
 /* Bring secondary pages into the same visual system. */
@@ -3323,6 +3383,25 @@ button {
 .night-detail-modal .snore-review-form {
   min-width: 0;
   max-width: 100%;
+}
+/* The source filter is a real native select; style the closed field like the
+   other inputs and leave the platform option picker accessible. */
+#speaker-filter {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #66738e;
+  border-radius: 11px;
+  background: #0d1322;
+  color: #e8edff;
+  font-size: 14px;
+  color-scheme: dark;
+}
+#speaker-filter:hover,
+#speaker-filter:focus-visible {
+  border-color: #b6a4ff;
+  background: #11182b;
+  color: #e8edff;
 }
 .night-detail-modal .snore-review-form select,
 .night-detail-modal .snore-review-form textarea {

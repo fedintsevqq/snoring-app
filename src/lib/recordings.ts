@@ -1,3 +1,7 @@
+import {
+  isStudioAlarmSound,
+  type StudioAlarmSound,
+} from "./studio-alarm-audio";
 import { isBuiltInAlarmSound, type BuiltInAlarmSound } from "./alarm-melodies";
 import { resetPrivateBetaParticipantId } from "./private-beta-participant";
 import {
@@ -157,7 +161,7 @@ export type UserProfile = {
   knownConditions: string;
   setupComplete: boolean;
 };
-export type AlarmSound = BuiltInAlarmSound | "custom";
+export type AlarmSound = BuiltInAlarmSound | StudioAlarmSound | "custom";
 export type AlarmSchedule = {
   id: string;
   label: string;
@@ -1696,7 +1700,9 @@ function mergeAlarmSettings(
       ? alarm.customAudioData
       : undefined;
   const sound =
-    alarm.sound === "custom" || isBuiltInAlarmSound(alarm.sound)
+    alarm.sound === "custom" ||
+    isBuiltInAlarmSound(alarm.sound) ||
+    isStudioAlarmSound(alarm.sound)
       ? alarm.sound
       : DEFAULT_SETTINGS.alarm.sound;
   const normalizedAlarm = { ...alarm };

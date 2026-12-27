@@ -1,0 +1,289 @@
+/* Aurora selectors: semantic radios with a large hit area and a visible
+   checked mark, varied by the existing alarm theme rather than OS chrome. */
+.alarm-choice-stack {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.alarm-choice-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--alarm-panel-text, #dce5fa);
+}
+.alarm-choice-group legend {
+  max-width: 100%;
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.alarm-choice-segments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.3rem), 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.alarm-choice-option,
+.alarm-melody-option {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  cursor: pointer;
+}
+/* The actual input spans the whole card; it remains semantic, focusable and
+   clickable. Focus and selection are visibly drawn on its adjacent card. */
+.alarm-choice-radio {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.alarm-choice-content,
+.alarm-melody-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--alarm-panel-border, #7b8aa6);
+  border-radius: 12px;
+  background: var(--alarm-panel-input, #0d1322);
+  color: var(--alarm-panel-text, #dce5fa);
+  line-height: 1.4;
+  font-size: 13px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.alarm-choice-content {
+  justify-content: center;
+  text-align: center;
+  padding-inline: 8px;
+}
+.alarm-choice-content > span {
+  min-width: 0;
+}
+.alarm-choice-check {
+  flex: none;
+  visibility: hidden;
+  color: var(--alarm-panel-accent, #c3adff);
+}
+.alarm-choice-radio:checked + :is(.alarm-choice-content, .alarm-melody-card) {
+  border-color: var(--alarm-panel-accent, #c3adff);
+  background: var(--alarm-panel-selected, #343454);
+  color: var(--alarm-panel-selected-text, #eef0ff);
+  box-shadow: var(--alarm-panel-selected-shadow, inset 0 0 0 1px #b6a4ff);
+}
+.alarm-choice-radio:checked
+  + :is(.alarm-choice-content, .alarm-melody-card)
+  .alarm-choice-check {
+  visibility: visible;
+}
+.alarm-choice-radio:focus-visible
+  + :is(.alarm-choice-content, .alarm-melody-card),
+.alarm-melody-trigger:focus-visible,
+.alarm-melody-done:focus-visible {
+  outline: 3px solid var(--alarm-panel-focus, #a8ecff);
+  outline-offset: 3px;
+}
+.alarm-choice-radio:disabled + :is(.alarm-choice-content, .alarm-melody-card) {
+  opacity: var(--alarm-panel-disabled-opacity, 0.58);
+  cursor: not-allowed;
+}
+.alarm-choice-radio:disabled {
+  cursor: not-allowed;
+}
+@media (hover: hover) and (pointer: fine) {
+  .alarm-choice-radio:not(:checked):not(:disabled):hover
+    + :is(.alarm-choice-content, .alarm-melody-card) {
+    background: var(--alarm-panel-raised, #242e45);
+  }
+}
+.alarm-choice-hint {
+  margin: 8px 0 0;
+  color: var(--alarm-panel-muted, #aab7d2);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.alarm-melody-chooser {
+  min-width: 0;
+}
+.alarm-melody-trigger {
+  width: 100%;
+  min-width: 0;
+  min-height: 68px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--alarm-panel-border, #7b8aa6);
+  border-radius: 16px;
+  background: var(--alarm-panel-surface, #171e31);
+  color: var(--alarm-panel-title, #eef0ff);
+  text-align: left;
+  white-space: normal;
+  touch-action: manipulation;
+}
+.alarm-melody-trigger[aria-expanded="true"] {
+  border-color: var(--alarm-panel-accent, #c3adff);
+}
+.alarm-melody-symbol {
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--alarm-panel-raised, #242e45);
+  color: var(--alarm-panel-accent, #c3adff);
+}
+.alarm-melody-trigger-copy {
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.alarm-melody-kicker,
+.alarm-melody-meta {
+  color: var(--alarm-panel-muted, #aab7d2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.alarm-melody-trigger-copy strong {
+  font-size: 15px;
+  line-height: 1.4;
+}
+.alarm-melody-chevron {
+  flex: none;
+  color: var(--alarm-panel-muted, #aab7d2);
+}
+.alarm-melody-trigger[aria-expanded="true"] .alarm-melody-chevron {
+  transform: rotate(180deg);
+}
+.alarm-melody-list {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  min-width: 0;
+}
+.alarm-melody-list[hidden] {
+  display: none !important;
+}
+.alarm-melody-group {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 16px;
+}
+.alarm-melody-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 2px;
+  color: var(--alarm-panel-title, #eef0ff);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.alarm-melody-group h3 svg {
+  flex: none;
+  color: var(--alarm-panel-accent, #c3adff);
+}
+.alarm-melody-card {
+  justify-content: space-between;
+  min-height: 64px;
+}
+.alarm-melody-card-copy {
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.alarm-melody-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.alarm-melody-name strong {
+  min-width: 0;
+  font-size: 14px;
+}
+.alarm-melody-name small,
+.alarm-melody-detail {
+  color: var(--alarm-panel-muted, #aab7d2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.alarm-melody-done {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--alarm-panel-border, #7b8aa6);
+  border-radius: 12px;
+  background: var(--alarm-panel-raised, #242e45);
+  color: var(--alarm-panel-title, #eef0ff);
+  font-weight: 700;
+}
+.alarm-melody-trigger:disabled,
+.alarm-melody-done:disabled {
+  cursor: not-allowed;
+  opacity: var(--alarm-panel-disabled-opacity, 0.58);
+}
+.bedtime-controls .alarm-choice-group {
+  margin-block: 18px;
+}
+.bedtime-controls .alarm-choice-option {
+  margin: 0;
+  display: grid;
+}
+@media (max-width: 320px) {
+  .alarm-melody-trigger {
+    gap: 8px;
+    padding: 10px;
+  }
+  .alarm-melody-symbol {
+    flex-basis: 30px;
+    height: 30px;
+  }
+  .alarm-melody-chevron {
+    width: 14px;
+  }
+  .alarm-melody-card {
+    padding: 10px;
+  }
+}
+@media (forced-colors: active) {
+  .alarm-choice-radio:checked + :is(.alarm-choice-content, .alarm-melody-card) {
+    border: 2px solid Highlight;
+    box-shadow: none;
+  }
+  .alarm-choice-radio:checked
+    + :is(.alarm-choice-content, .alarm-melody-card)
+    .alarm-choice-check {
+    color: Highlight;
+  }
+  .alarm-choice-radio:focus-visible
+    + :is(.alarm-choice-content, .alarm-melody-card),
+  .alarm-melody-trigger:focus-visible,
+  .alarm-melody-done:focus-visible {
+    outline-color: Highlight;
+  }
+}

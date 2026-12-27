@@ -95,8 +95,8 @@ jobs:
             exit 0
           fi
           umask 077
-          mkdir -p "$HOME/.android"
-          key="$HOME/.android/debug.keystore"
+          # Keep the exact key outside Gradle's mutable default debug-key location.
+          key="$RUNNER_TEMP/xrapa-qa-debug.keystore"
           printf '%s' "$QA_KEYSTORE_B64" | base64 --decode > "$key"
           chmod 600 "$key"
           keytool -list -keystore "$key" -storetype JKS -storepass android -alias androiddebugkey >/dev/null 2>&1
@@ -126,32 +126,14 @@ jobs:
         id: qa-signature
         env:
           EXPECTED_QA_FINGERPRINT: ${{ steps.qa-keystore.outputs.fingerprint }}
-        run: |
-          set -euo pipefail
-          apksigner="$ANDROID_HOME/build-tools/37.0.0/apksigner"
-          count=0
-          while IFS= read -r -d '' apk; do
-            result=$("$apksigner" verify --print-certs "$apk")
-            if [[ -n "$EXPECTED_QA_FINGERPRINT" ]]; then
-              mapfile -t fingerprints < <(printf '%s\n' "$result" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')
-              if [[ "${#fingerprints[@]}" -ne 1 || "${fingerprints[0]:-}" != "$EXPECTED_QA_FINGERPRINT" ]]; then
-                echo "APK signing certificate does not match the persistent QA key." >&2
-                exit 1
-              fi
-            fi
-            count=$((count + 1))
-          done < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -print0)
-          test "$count" -gt 0
-          if [[ -n "$EXPECTED_QA_FINGERPRINT" ]]; then
-            echo "mode=stable-qa" >> "$GITHUB_OUTPUT"
-          else
-            echo "mode=ephemeral-qa" >> "$GITHUB_OUTPUT"
-            echo "Ephemeral debug signature: not guaranteed to update an installed QA app."
-          fi
+        run: node scripts/mobile-android-qa-sign.mjs
+      - name: Remove QA signing key from runner temp
+        if: always()
+        run: rm -f "$RUNNER_TEMP/xrapa-qa-debug.keystore"
       - uses: actions/upload-artifact@v7
         with:
           name: android-arm64-debug-apk-${{ steps.qa-signature.outputs.mode }}
-          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: ${{ runner.temp }}/xrapa-qa-apks/**/*.apk
           if-no-files-found: error
           retention-days: 7
 

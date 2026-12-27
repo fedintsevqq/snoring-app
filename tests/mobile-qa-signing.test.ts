@@ -1,6 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  signerDigests,
+  stageQaApks,
+} from "../scripts/mobile-android-qa-sign.mjs";
 
 const workflow = readFileSync(".github/workflows/mobile-ci.yml", "utf8");
 
@@ -20,7 +32,7 @@ test("trusted QA keystore is installed before the debug build without PR secret 
     1,
   );
   assert.match(step, /umask 077/);
-  assert.match(step, /debug\.keystore/);
+  assert.match(step, /xrapa-qa-debug\.keystore/);
   assert.match(step, /base64 --decode/);
   assert.match(step, /keytool -list[\s\S]*-alias androiddebugkey/);
   assert.match(step, /require_stable_qa_key/);
@@ -35,12 +47,10 @@ test("every Android candidate is verified before a stable or ephemeral QA artifa
       verify < upload,
   );
   const step = workflow.slice(verify, upload);
-  assert.match(step, /apksigner.*verify.*--print-certs/);
+  assert.match(step, /node scripts\/mobile-android-qa-sign\.mjs/);
   assert.match(workflow, /keytool -exportcert/);
   assert.match(workflow, /sha256sum/);
-  assert.match(step, /find .* -name "\*\.apk"/);
-  assert.match(step, /stable-qa/);
-  assert.match(step, /ephemeral-qa/);
+  assert.match(step, /EXPECTED_QA_FINGERPRINT/);
   assert.match(
     workflow.slice(upload),
     /android-arm64-debug-apk-\$\{\{ steps\.qa-signature\.outputs\.mode \}\}/,
@@ -69,4 +79,177 @@ test("mobile QA frontend, Android and iOS use the same Node 24 runtime as deskto
     ),
   );
   assert.doesNotMatch(workflow, /cancel-in-progress:\s*true/);
+});
+
+test("stable signing stages all generated debug APKs using the persistent key; upload never takes raw outputs", () => {
+  assert.match(workflow, /key="\$RUNNER_TEMP\/xrapa-qa-debug\.keystore"/);
+  assert.match(workflow, /node scripts\/mobile-android-qa-sign\.mjs/);
+  assert.match(
+    workflow,
+    /path: \$\{\{ runner\.temp \}\}\/xrapa-qa-apks\/\*\*\/\*\.apk/,
+  );
+  assert.doesNotMatch(
+    workflow,
+    /path: src-tauri\/gen\/android\/app\/build\/outputs\/apk\/\*\*\/\*\.apk/,
+  );
+});
+
+const expected = "ab".repeat(32);
+const other = "cd".repeat(32);
+const cert = (digest: string) =>
+  `Signer #1 certificate SHA-256 digest: ${digest}\n`;
+
+test("APK digest parser accepts SDK-range and numbered certs, not source stamp or malformed digests", () => {
+  assert.deepEqual(signerDigests(cert(expected.toUpperCase())), [expected]);
+  assert.deepEqual(
+    signerDigests(
+      `Signer (minSdkVersion=33 (dev release=true), maxSdkVersion=37) certificate SHA-256 digest: ${expected}\r\nSource Stamp Signer certificate SHA-256 digest: ${other}\n`,
+    ),
+    [expected],
+  );
+  assert.throws(
+    () =>
+      signerDigests(
+        "Source Stamp Signer certificate SHA-256 digest: " + expected,
+      ),
+    /missing/,
+  );
+  assert.throws(() => signerDigests(cert("a".repeat(63))), /Malformed/);
+});
+
+function signingFixture(
+  fn: (options: {
+    source: string;
+    destination: string;
+    key: string;
+    apksigner: string;
+  }) => void,
+) {
+  const root = mkdtempSync(join(tmpdir(), "xrapa-qa-sign-test-"));
+  try {
+    const source = join(root, "outputs");
+    const destination = join(root, "staged");
+    const key = join(root, "synthetic-not-a-real-key");
+    mkdirSync(join(source, "universal/debug"), { recursive: true });
+    mkdirSync(join(source, "arm64/debug"), { recursive: true });
+    writeFileSync(
+      join(source, "universal/debug/app-debug.apk"),
+      "original-one",
+    );
+    writeFileSync(join(source, "arm64/debug/app-debug.apk"), "original-two");
+    writeFileSync(key, "not a key");
+    fn({ source, destination, key, apksigner: "mock" });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("stable stage signs and verifies every APK with the exact key, irrespective of Gradle's signer", () => {
+  signingFixture((options) => {
+    let signs = 0,
+      checked = 0;
+    const mode = stageQaApks({
+      ...options,
+      fingerprint: expected,
+      run(args) {
+        if (args[0] === "sign") {
+          assert.equal(args[args.indexOf("--ks") + 1], options.key);
+          assert.equal(
+            args[args.indexOf("--ks-key-alias") + 1],
+            "androiddebugkey",
+          );
+          assert.equal(args[args.indexOf("--ks-type") + 1], "JKS");
+          writeFileSync(args[args.indexOf("--out") + 1], "stable-content");
+          signs++;
+          return "";
+        }
+        assert.equal(args[0], "verify");
+        if (args.at(-1)?.startsWith(options.destination)) {
+          checked++;
+          return cert(expected);
+        }
+        return cert(other);
+      },
+    });
+    assert.equal(mode, "stable-qa");
+    assert.equal(signs, 2);
+    assert.equal(checked, 2);
+    assert.equal(
+      readFileSync(
+        join(options.source, "universal/debug/app-debug.apk"),
+        "utf8",
+      ),
+      "original-one",
+    );
+  });
+});
+
+test("stable stage cannot pass if any staged signer differs, including multiple signers", () => {
+  signingFixture((options) => {
+    assert.throws(
+      () =>
+        stageQaApks({
+          ...options,
+          fingerprint: expected,
+          run(args) {
+            if (args[0] === "sign") {
+              writeFileSync(args[args.indexOf("--out") + 1], "signed");
+              return "";
+            }
+            return args.at(-1)?.startsWith(options.destination)
+              ? cert(expected) +
+                  `Signer #2 certificate SHA-256 digest: ${other}`
+              : cert(other);
+          },
+        }),
+      /does not match/,
+    );
+  });
+});
+
+test("ephemeral staging verifies all copies but never signs or needs a QA key", () => {
+  signingFixture((options) => {
+    let verified = 0;
+    assert.equal(
+      stageQaApks({
+        ...options,
+        key: join(options.source, "not-existing"),
+        run(args) {
+          assert.deepEqual(args.slice(0, 2), ["verify", "--print-certs"]);
+          verified++;
+          return cert(other);
+        },
+      }),
+      "ephemeral-qa",
+    );
+    assert.equal(verified, 2);
+    assert.equal(
+      readFileSync(
+        join(options.destination, "arm64/debug/app-debug.apk"),
+        "utf8",
+      ),
+      "original-two",
+    );
+  });
+});
+
+test("non-debug artifacts fail closed before using a QA key", () => {
+  signingFixture((options) => {
+    mkdirSync(join(options.source, "release"), { recursive: true });
+    writeFileSync(
+      join(options.source, "release/app-release.apk"),
+      "unexpected",
+    );
+    assert.throws(
+      () =>
+        stageQaApks({
+          ...options,
+          fingerprint: expected,
+          run() {
+            throw new Error("must not run");
+          },
+        }),
+      /non-debug/,
+    );
+  });
 });

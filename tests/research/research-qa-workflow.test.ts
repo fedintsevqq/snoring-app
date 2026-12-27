@@ -4,10 +4,10 @@ import { readFileSync } from "node:fs";
 
 const workflow = readFileSync(".github/workflows/research-qa.yml", "utf8");
 
-test("research CPU workflow is manual, read-only and has no publishing or data transfer", () => {
+test("research CPU workflow only pushes from the authorized feature branch or manual dispatch", () => {
   assert.match(
     workflow,
-    /^on:\n  workflow_dispatch:\s*\npermissions:\n  contents: read\s*$/m,
+    /^on:\n  workflow_dispatch:\n  push:\n    branches:\n      - feat\/mobile-local\n    paths:\n      - "\.github\/workflows\/research-qa\.yml"\n      - "scripts\/snore-training\/\*\*"\n      - "tests\/research\/\*\*"\n\npermissions:\n  contents: read\s*$/m,
   );
   assert.match(
     workflow,
@@ -19,7 +19,7 @@ test("research CPU workflow is manual, read-only and has no publishing or data t
   assert.match(workflow, /submodules: false/);
   assert.doesNotMatch(
     workflow,
-    /secrets\.|upload-artifact|download-artifact|gh release|model:fetch|--train-research|pull_request_target|permissions:\s*write-all/,
+    /secrets\.|upload-artifact|download-artifact|gh release|model:fetch|--train-research|pull_request(?:_target)?|schedule:|workflow_run:|permissions:\s*write-all/,
   );
 });
 

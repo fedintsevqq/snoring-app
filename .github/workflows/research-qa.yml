@@ -2,6 +2,13 @@ name: Synthetic research CPU QA
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/mobile-local
+    paths:
+      - ".github/workflows/research-qa.yml"
+      - "scripts/snore-training/**"
+      - "tests/research/**"
 
 permissions:
   contents: read

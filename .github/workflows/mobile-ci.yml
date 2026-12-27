@@ -36,7 +36,8 @@ jobs:
   android:
     name: Android ARM64 debug APK
     needs: quality
-    runs-on: ubuntu-latest
+    # ubuntu-latest moved to 26.04, which no longer ships Android SDK tools.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -50,9 +51,16 @@ jobs:
           java-version: "21"
       - name: Set up Android toolchain
         run: |
-          sdkmanager --install "platforms;android-37" "ndk;28.2.13676358" "platform-tools"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          sdk=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          test -d "$sdk/ndk/27.3.13750724"
+          "$sdkmanager" --sdk_root="$sdk" --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$sdk/ndk/27.3.13750724" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/27.3.13750724" >> "$GITHUB_ENV"
+          echo "$sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           rustup update stable
           rustup default stable
           rustup target add aarch64-linux-android
@@ -109,18 +117,12 @@ jobs:
         run: node scripts/mobile-apply-csp.mjs ios
       - name: Initialize iOS project
         run: npm run tauri -- ios init --ci --skip-targets-install
-      - name: Build unsigned simulator app
-        run: |
-          project=$(find src-tauri/gen/apple -maxdepth 1 -name '*.xcodeproj' -print -quit)
-          test -n "$project"
-          scheme=$(xcodebuild -project "$project" -list -json | python3 -c 'import json,sys; print(next(s for s in json.load(sys.stdin)["project"]["schemes"] if s.endswith("_iOS")))')
-          test -n "$scheme"
-          xcodebuild -project "$project" -scheme "$scheme" -configuration debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
-            -derivedDataPath "$RUNNER_TEMP/xrapanet-ios" build
+      - name: Build unsigned simulator app with Tauri CLI
+        # Tauri starts the options server needed by the generated Xcode Rust phase.
+        run: npm run tauri -- ios build --ci --debug --target aarch64-sim --config src-tauri/security.generated.conf.json
       - name: Verify physical bundle declarations and package simulator candidate
         run: |
-          app=$(find "$RUNNER_TEMP/xrapanet-ios/Build/Products" -maxdepth 2 -name '*.app' -type d -print -quit)
+          app=$(find src-tauri/gen/apple/build -name '*.app' -type d -print -quit)
           test -n "$app"
           /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Info.plist"
           /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$app/Info.plist" | grep -q audio

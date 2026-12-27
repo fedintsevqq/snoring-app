@@ -951,11 +951,15 @@
   display: flex;
   align-items: center;
   width: 100%;
+  min-height: 48px;
   gap: 13px;
-  border: 1px solid #dce5d9;
+  border: 1px solid var(--alarm-shortcut-border, #dce5d9);
   border-radius: 14px;
-  background: linear-gradient(110deg, #f5f8f1, #fff);
-  color: #264331;
+  background: var(
+    --alarm-shortcut-background,
+    linear-gradient(110deg, #f5f8f1, #fff)
+  );
+  color: var(--alarm-shortcut-title, #264331);
   text-align: left;
   transition:
     transform 0.2s,
@@ -968,24 +972,32 @@
 }
 .overview-alarm-card:hover,
 .record-alarm-shortcut:hover {
-  transform: translateY(-1px);
-  border-color: #98b298;
-  box-shadow: 0 9px 24px #243b2d12;
+  transform: translateY(var(--alarm-shortcut-hover-lift, -1px));
+  border-color: var(--alarm-shortcut-hover-border, #98b298);
+  box-shadow: var(--alarm-shortcut-hover-shadow, 0 9px 24px #243b2d12);
+}
+.overview-alarm-card:focus-visible,
+.record-alarm-shortcut:focus-visible {
+  outline: 3px solid var(--alarm-shortcut-focus, #94b99b);
+  outline-offset: 3px;
 }
 .overview-alarm-icon {
   width: 42px;
   height: 42px;
+  flex: 0 0 42px;
   display: grid;
   place-items: center;
   border-radius: 13px;
-  background: #e2eddf;
-  color: #416c4c;
+  background: var(--alarm-shortcut-icon-background, #e2eddf);
+  color: var(--alarm-shortcut-icon, #416c4c);
 }
 .overview-alarm-copy,
 .record-alarm-shortcut span {
   display: grid;
   gap: 4px;
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .overview-alarm-copy b,
 .record-alarm-shortcut b {
@@ -993,8 +1005,8 @@
 }
 .overview-alarm-copy small,
 .record-alarm-shortcut small {
-  color: #66776a;
-  font-size: 11px;
+  color: var(--alarm-shortcut-caption, #66776a);
+  font-size: var(--alarm-shortcut-caption-size, 11px);
 }
 .record-alarm-shortcut {
   margin: 14px auto 0;
@@ -1002,7 +1014,12 @@
   padding: 11px 13px;
 }
 .record-alarm-shortcut > svg:first-child {
-  color: #527a59;
+  color: var(--alarm-shortcut-icon, #527a59);
+}
+
+.overview-alarm-card > svg,
+.record-alarm-shortcut > svg {
+  flex: 0 0 auto;
 }
 
 @media (max-width: 700px) {

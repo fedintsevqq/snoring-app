@@ -562,3 +562,62 @@ test("explicit cancel prevents model start and leaves interrupted analysis avail
   assert.equal((await store.getRecording(row.id))?.status, "interrupted");
   assert.equal(button("Анализировать локально").disabled, false);
 });
+
+test("empty native prefix with durable staged audio offers recovery instead of discard", async () => {
+  let current = { ...interrupted, chunks: 3, durationMs: 3 };
+  reply = (command, args) => {
+    if (command === STATUS) return current;
+    assert.equal(command, READ);
+    if ((args.payload as { index: number }).index === 2)
+      throw new Error("synthetic retry");
+    return wav();
+  };
+  await assert.rejects(lib.importNativeNight(current), /synthetic retry/);
+  current = empty;
+  reply = async (command) => {
+    if (command === STATUS) return current;
+    assert.equal(command, DISCARD);
+    assert.ok(await store.getRecording("native-night-fixture"));
+    current = idle;
+    return {};
+  };
+  renderRecorder();
+  const recover = await screen.findByRole("button", {
+    name: "Восстановить и сохранить",
+  });
+  assert.equal(
+    screen.queryByRole("button", { name: "Очистить пустую сессию" }),
+    null,
+  );
+  fireEvent.click(recover);
+  await ready();
+  const row = await store.getRecording("native-night-fixture");
+  assert.equal(row?.status, "interrupted");
+  assert.equal(row?.duration, 0.002);
+});
+
+test("stale empty action rechecks newly staged data before any native deletion", async () => {
+  reply = (command) => {
+    assert.equal(command, STATUS);
+    return empty;
+  };
+  renderRecorder();
+  const action = await screen.findByRole("button", {
+    name: "Очистить пустую сессию",
+  });
+  await store.saveNativeImportPart(
+    "native-night-fixture",
+    1,
+    new Blob([new Uint8Array(32)]),
+  );
+  fireEvent.click(action);
+  await screen.findByText(
+    "Есть локальные фрагменты. Сначала восстановите и сохраните их.",
+  );
+  await screen.findByRole("button", { name: "Восстановить и сохранить" });
+  assert.deepEqual(nonStatus(), []);
+  assert.equal(
+    (await store.getNativeImportPart("native-night-fixture", 1))?.size,
+    32,
+  );
+});

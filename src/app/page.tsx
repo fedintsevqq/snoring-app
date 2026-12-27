@@ -5427,6 +5427,9 @@ function NightDetail({
     });
   };
   const seek = (value: number) => {
+    // A queued play/clip request still owns the position until metadata and
+    // playback settle. Prevent delayed metadata from overwriting a manual seek.
+    if (playbackLoading) return;
     setClipEnd(null);
     if (audioRef.current) audioRef.current.currentTime = value;
     setCurrent(value);
@@ -5668,6 +5671,7 @@ function NightDetail({
                   max={length || 1}
                   step="1"
                   value={Math.min(current, length)}
+                  disabled={playbackLoading}
                   onChange={(event) => seek(Number(event.target.value))}
                   style={
                     {

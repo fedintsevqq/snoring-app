@@ -188,6 +188,7 @@ type AudioPart = {
   key: string;
   recordingId: string;
   index: number;
+  nativeSha256?: string;
 } & (
   { data: Blob; mimeType?: never } | { data: ArrayBuffer; mimeType: string }
 );
@@ -2194,6 +2195,7 @@ export async function saveNativeImportPart(
   recordingId: string,
   index: number,
   data: Blob,
+  nativeSha256?: string,
 ) {
   const db = await openDb();
   return new Promise<void>((resolve, reject) => {
@@ -2208,6 +2210,7 @@ export async function saveNativeImportPart(
       recordingId,
       index,
       data,
+      nativeSha256,
     } satisfies AudioPart);
     tx.oncomplete = () => {
       db.close();
@@ -2219,13 +2222,26 @@ export async function saveNativeImportPart(
     };
   });
 }
-export async function getNativeImportPart(recordingId: string, index: number) {
+export async function getNativeImportPartInfo(
+  recordingId: string,
+  index: number,
+) {
   const part = await run<AudioPart | undefined>(
     "parts",
     (tx) => tx.objectStore("parts").get(`${recordingId}:${index}`),
     "readonly",
   );
-  return part ? audioPartBlob(part) : undefined;
+  if (
+    !part ||
+    part.recordingId !== recordingId ||
+    part.index !== index ||
+    part.key !== `${recordingId}:${index}`
+  )
+    return undefined;
+  return { data: audioPartBlob(part), nativeSha256: part.nativeSha256 };
+}
+export async function getNativeImportPart(recordingId: string, index: number) {
+  return (await getNativeImportPartInfo(recordingId, index))?.data;
 }
 export async function commitNativeImport(recording: Recording, header: Blob) {
   const db = await openDb();

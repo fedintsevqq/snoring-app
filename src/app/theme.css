@@ -1382,6 +1382,18 @@ body {
   --sage-2: #30264e;
   --gold: #ffd27c;
   --danger: #ff718a;
+  /* Secondary alarm actions in the Aurora skin; light fallback remains local. */
+  --alarm-shortcut-background: #171e31;
+  --alarm-shortcut-border: #697894;
+  --alarm-shortcut-title: #dce5fa;
+  --alarm-shortcut-caption: #aab7d2;
+  --alarm-shortcut-caption-size: 12px;
+  --alarm-shortcut-icon-background: #242e45;
+  --alarm-shortcut-icon: #c3adff;
+  --alarm-shortcut-hover-border: #9daac2;
+  --alarm-shortcut-hover-lift: 0px;
+  --alarm-shortcut-hover-shadow: none;
+  --alarm-shortcut-focus: #a8ecff;
   --shadow: 0 18px 52px rgba(0, 0, 0, 0.28);
   --display: var(--sans);
 }

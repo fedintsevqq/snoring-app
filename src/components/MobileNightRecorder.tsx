@@ -9,6 +9,7 @@ import {
   subscribeNativeNightBusy,
   describeMobileNightError,
   importNativeNight,
+  hasLocalNativeParts,
   nativeNightBridge,
   type NativeNightStatus,
 } from "@/lib/mobile-night-recorder";
@@ -21,6 +22,7 @@ export function MobileNightRecorder({
   threshold: number;
 }) {
   const [status, setStatus] = useState<NativeNightStatus | null>(null);
+  const [hasStagedParts, setHasStagedParts] = useState(false);
   const [lastImported, setLastImported] = useState<Recording | null>(null);
   const busy = useSyncExternalStore(
     subscribeNativeNightBusy,
@@ -38,7 +40,12 @@ export function MobileNightRecorder({
       fetching = true;
       try {
         const result = await nativeNightBridge.status();
+        const staged =
+          result.chunks === 0 &&
+          (result.state === "stopped" || result.state === "error") &&
+          (await hasLocalNativeParts(result.sessionId));
         if (active && !getNativeNightBusy()) {
+          setHasStagedParts(staged);
           setStatus(result);
           setMessage((previous) =>
             previous === "Мобильная служба записи недоступна." ? "" : previous,
@@ -88,6 +95,10 @@ export function MobileNightRecorder({
           !["error", "stopped"].includes(current.state)
         )
           throw new Error("Сессия не пустая или ещё записывается.");
+        if (await hasLocalNativeParts(current.sessionId))
+          throw new Error(
+            "Есть локальные фрагменты. Сначала восстановите и сохраните их.",
+          );
         await nativeNightBridge.discard(current.sessionId);
       } else {
         const stopped =
@@ -116,7 +127,14 @@ export function MobileNightRecorder({
     } finally {
       try {
         const current = await nativeNightBridge.status();
-        if (live.current) setStatus(current);
+        const staged =
+          current.chunks === 0 &&
+          (current.state === "stopped" || current.state === "error") &&
+          (await hasLocalNativeParts(current.sessionId));
+        if (live.current) {
+          setHasStagedParts(staged);
+          setStatus(current);
+        }
       } catch {
         if (live.current) setStatus(null);
       }
@@ -126,7 +144,7 @@ export function MobileNightRecorder({
   const recoverable =
     status &&
     (status.state === "stopped" || status.state === "error") &&
-    status.chunks > 0;
+    (status.chunks > 0 || hasStagedParts);
   const canStart =
     status?.state === "idle" ||
     (status?.state === "error" && !status.sessionId);
@@ -216,6 +234,7 @@ export function MobileNightRecorder({
           )}
           {status?.sessionId &&
             status.chunks === 0 &&
+            !hasStagedParts &&
             (status.state === "stopped" || status.state === "error") && (
               <button
                 type="button"

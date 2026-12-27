@@ -1629,10 +1629,40 @@ test("history shows model-marked events and plays only their nearby audio interv
     await waitFor(() =>
       assert.equal(eventButton.hasAttribute("disabled"), false),
     );
+    // The clip waits for metadata, so seeking must not race the queued clip start.
+    Object.defineProperty(audio, "readyState", {
+      configurable: true,
+      value: 0,
+    });
+    deferMetadata = true;
     await user.click(eventButton);
+    await screen.findByText("Подготавливаем аудио…");
+    const seekSlider = screen.getByRole("slider", {
+      name: "Позиция воспроизведения",
+    }) as HTMLInputElement;
+    assert.ok(
+      seekSlider.disabled,
+      "seek is locked while the clip waits for metadata",
+    );
+    const beforePendingSeek = audio.currentTime;
+    fireEvent.change(seekSlider, { target: { value: "70" } });
+    assert.equal(
+      audio.currentTime,
+      beforePendingSeek,
+      "pending seek cannot race the clip",
+    );
+    deferMetadata = false;
+    await act(async () => {
+      Object.defineProperty(audio, "readyState", {
+        configurable: true,
+        value: 1,
+      });
+      audio.dispatchEvent(new dom.window.Event("loadedmetadata"));
+    });
     await waitFor(() =>
       assert.equal(document.querySelector("audio")?.currentTime, 10.5),
     );
+    await waitFor(() => assert.equal(seekSlider.disabled, false));
     await waitFor(() => assert.equal(playCalls, 2));
     await user.click(screen.getByRole("button", { name: "Пауза" }));
     await user.click(screen.getByRole("button", { name: "Воспроизвести" }));

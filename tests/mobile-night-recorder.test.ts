@@ -16,7 +16,13 @@ import {
   type NightBridge,
 } from "../src/lib/mobile-night-recorder";
 import { recordingAudioFileName } from "../src/lib/export-names";
-import { getRecordingBlob, listRecordings } from "../src/lib/recordings";
+import {
+  getRecordingBlob,
+  listRecordings,
+  getNativeImportPart,
+  getNativeImportPartInfo,
+  saveNativeImportPart,
+} from "../src/lib/recordings";
 Object.defineProperty(globalThis, "indexedDB", {
   value: indexedDB,
   configurable: true,
@@ -287,4 +293,167 @@ test("original capture has an amplitude envelope before ML; partial seconds are 
   e.add(a);
   e.flush();
   assert.deepEqual(e.values, [{ second: 0, rms: 0.5, peak: 0.5 }]);
+});
+
+for (const remaining of [1, 0]) {
+  test(`native prefix shrinks to ${remaining}: verified staged tail survives`, async () => {
+    const initial = { ...status, chunks: 3, durationMs: 3 };
+    await assert.rejects(
+      importNativeNight(
+        initial,
+        bridge(async (_, i) => {
+          if (i === 2) throw new Error("synthetic native read failed");
+          return chunks[i];
+        }),
+      ),
+      /synthetic native read failed/,
+    );
+    let discarded = false;
+    const recovered = await importNativeNight(
+      { ...status, state: "error", chunks: remaining, durationMs: remaining },
+      bridge(
+        async (_, i) => {
+          assert.ok(i < remaining);
+          return chunks[i];
+        },
+        async () => {
+          assert.equal((await listRecordings()).length, 1);
+          discarded = true;
+        },
+      ),
+    );
+    assert.equal(recovered.status, "interrupted");
+    assert.equal(recovered.duration, 0.002);
+    assert.match(recovered.note ?? "", /ранее сохранённые/);
+    const audio = new Uint8Array(
+      await (await getRecordingBlob(recovered.id)).arrayBuffer(),
+    );
+    assert.deepEqual(
+      [...audio.slice(44)],
+      [...Array(32).fill(1), ...Array(32).fill(2)],
+    );
+    assert.equal(discarded, true);
+  });
+}
+
+test("native prefix shrink rejects unverified staged tail without discarding", async () => {
+  await saveNativeImportPart(
+    "native-night-session",
+    2,
+    new Blob([new Uint8Array(32).fill(2)]),
+  );
+  let discarded = false;
+  await assert.rejects(
+    importNativeNight(
+      { ...status, state: "error", chunks: 1, durationMs: 1 },
+      bridge(undefined, async () => {
+        discarded = true;
+      }),
+    ),
+    /Unexpected stored parts/,
+  );
+  assert.equal(discarded, false);
+  assert.equal((await listRecordings()).length, 0);
+  assert.equal(
+    (await getNativeImportPart("native-night-session", 2))?.size,
+    32,
+  );
+});
+
+test("native prefix shrink with conflicting verified common prefix preserves both copies", async () => {
+  await assert.rejects(
+    importNativeNight(
+      { ...status, chunks: 3, durationMs: 3 },
+      bridge(async (_, i) => {
+        if (i === 2) throw new Error("synthetic failure");
+        return chunks[i];
+      }),
+    ),
+    /synthetic failure/,
+  );
+  let discarded = false;
+  await assert.rejects(
+    importNativeNight(
+      { ...status, chunks: 1, durationMs: 1, state: "error" },
+      bridge(
+        async () => chunks[1],
+        async () => {
+          discarded = true;
+        },
+      ),
+    ),
+    /Previously imported part differs/,
+  );
+  assert.equal(discarded, false);
+  assert.equal((await listRecordings()).length, 0);
+  assert.deepEqual(
+    new Uint8Array(
+      await (await getNativeImportPart(
+        "native-night-session",
+        1,
+      ))!.arrayBuffer(),
+    ),
+    decodeNativeChunk(chunks[0]),
+  );
+});
+
+test("a staged tail with altered bytes and old SHA-256 must remain uncommitted", async () => {
+  await assert.rejects(
+    importNativeNight(
+      { ...status, chunks: 3, durationMs: 3 },
+      bridge(async (_, i) => {
+        if (i === 2) throw new Error("synthetic failure");
+        return chunks[i];
+      }),
+    ),
+    /synthetic failure/,
+  );
+  const id = "native-night-session";
+  const part = await getNativeImportPartInfo(id, 2);
+  assert.match(part?.nativeSha256 ?? "", /^[a-f0-9]{64}$/);
+  const damaged = new Uint8Array(32).fill(9);
+  await saveNativeImportPart(id, 2, new Blob([damaged]), part!.nativeSha256);
+  let discarded = false;
+  await assert.rejects(
+    importNativeNight(
+      { ...status, chunks: 1, durationMs: 1, state: "error" },
+      bridge(undefined, async () => {
+        discarded = true;
+      }),
+    ),
+    /Unexpected stored parts/,
+  );
+  assert.equal(discarded, false);
+  assert.equal((await listRecordings()).length, 0);
+  assert.deepEqual(
+    new Uint8Array(await (await getNativeImportPart(id, 2))!.arrayBuffer()),
+    damaged,
+  );
+});
+
+test("durable commit survives discard failure followed by native prefix shrink without replacing metadata", async () => {
+  const first = await assert.rejects(
+    importNativeNight(
+      status,
+      bridge(undefined, async () => {
+        throw new Error("synthetic discard failure");
+      }),
+    ),
+    /synthetic discard failure/,
+  );
+  assert.equal(first, undefined);
+  const original = (await listRecordings())[0];
+  let discarded = false;
+  const recovered = await importNativeNight(
+    { ...status, state: "error", chunks: 0, durationMs: 0 },
+    bridge(
+      async () => assert.fail("no native chunks are exposed"),
+      async () => {
+        discarded = true;
+      },
+    ),
+  );
+  assert.deepEqual(recovered, original);
+  assert.equal(recovered.status, "ready");
+  assert.equal(discarded, true);
 });

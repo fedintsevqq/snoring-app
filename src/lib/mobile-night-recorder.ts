@@ -5,6 +5,7 @@ import {
   commitNativeNightAnalysis,
   countNativeImportParts,
   getNativeImportPart,
+  getNativeImportPartInfo,
   getRecording,
   saveNativeImportPart,
   type Recording,
@@ -211,6 +212,18 @@ const equalPart = async (stored: Blob | undefined, bytes: Uint8Array) => {
   const persisted = new Uint8Array(await stored.arrayBuffer());
   return persisted.every((v, i) => v === bytes[i]);
 };
+const nativePartDigest = async (pcm: Uint8Array<ArrayBuffer>) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", pcm)), (v) =>
+    v.toString(16).padStart(2, "0"),
+  ).join("");
+
+export async function hasLocalNativeParts(sessionId: string | null) {
+  return (
+    !!sessionId &&
+    /^[\w.-]{1,128}$/.test(sessionId) &&
+    (await countNativeImportParts("native-night-" + sessionId)) > 0
+  );
+}
 const imports = new Map<string, Promise<Recording>>();
 export async function importNativeNight(
   status: NativeNightStatus,
@@ -222,10 +235,10 @@ export async function importNativeNight(
     !/^[\w.-]{1,128}$/.test(status.sessionId) ||
     !["stopped", "error"].includes(status.state) ||
     !Number.isSafeInteger(status.chunks) ||
-    status.chunks < 1 ||
+    status.chunks < 0 ||
     status.chunks > Math.ceil(MAX_WAV_DATA / (BYTE_RATE * 60)) ||
     !Number.isFinite(status.durationMs) ||
-    status.durationMs <= 0
+    (status.chunks === 0 ? status.durationMs !== 0 : status.durationMs <= 0)
   )
     throw new Error("No stopped native session with valid audio");
   const id = "native-night-" + status.sessionId;
@@ -234,38 +247,69 @@ export async function importNativeNight(
   const task = (async () => {
     const sessionId = status.sessionId!;
     const prior = await getRecording(id);
+    const initialCount = (await countNativeImportParts(id)) - (prior ? 1 : 0);
+    const parts = Math.max(status.chunks, initialCount);
+    if (parts < 1 || parts > Math.ceil(MAX_WAV_DATA / (BYTE_RATE * 60)))
+      throw new Error("No stopped native session with valid audio");
     let total = 0;
     const envelope = new PcmSoundEnvelope();
-    for (let i = 0; i < status.chunks; i++) {
-      const pcm = decodeNativeChunk(await bridge.read(sessionId, i));
-      total += pcm.byteLength;
-      envelope.add(pcm);
-      if (total > MAX_WAV_DATA)
-        throw new Error("Night is too large for RIFF WAV");
-      const stored = await getNativeImportPart(id, i + 1);
-      if (!(await equalPart(stored, pcm))) {
-        if (prior)
+    for (let i = 0; i < parts; i++) {
+      const stored = await getNativeImportPartInfo(id, i + 1);
+      let pcm: Uint8Array<ArrayBuffer>;
+      if (i < status.chunks) {
+        pcm = decodeNativeChunk(await bridge.read(sessionId, i));
+        const same = await equalPart(stored?.data, pcm);
+        const digest = await nativePartDigest(pcm);
+        if (
+          (!same && (prior || stored?.nativeSha256)) ||
+          (stored?.nativeSha256 && stored.nativeSha256 !== digest)
+        )
           throw new Error(
             "Previously imported part differs; native copy retained",
           );
-        await saveNativeImportPart(
-          id,
-          i + 1,
-          new Blob([pcm], { type: "application/octet-stream" }),
-        );
-        if (!(await equalPart(await getNativeImportPart(id, i + 1), pcm)))
-          throw new Error(
-            "Native part verification failed; native copy retained",
+        if (!prior && (!same || !stored?.nativeSha256)) {
+          await saveNativeImportPart(
+            id,
+            i + 1,
+            new Blob([pcm], { type: "application/octet-stream" }),
+            digest,
           );
+          const persisted = await getNativeImportPartInfo(id, i + 1);
+          if (
+            persisted?.nativeSha256 !== digest ||
+            !(await equalPart(persisted.data, pcm))
+          )
+            throw new Error(
+              "Native part verification failed; native copy retained",
+            );
+        }
+      } else {
+        // Native recovery may expose only a shorter valid prefix after a crash.
+        // Reuse a contiguous previously staged suffix only with its atomic SHA-256 metadata.
+        if (
+          !stored?.nativeSha256 ||
+          !stored.data.size ||
+          stored.data.size % 2 ||
+          stored.data.size > MAX_CHUNK_BYTES - 44
+        )
+          throw new Error("Unexpected stored parts; native copy retained");
+        pcm = new Uint8Array(await stored.data.arrayBuffer());
+        if ((await nativePartDigest(pcm)) !== stored.nativeSha256)
+          throw new Error("Unexpected stored parts; native copy retained");
       }
-      onProgress?.(i + 1, status.chunks);
+      total += pcm.byteLength;
+      if (total > MAX_WAV_DATA)
+        throw new Error("Night is too large for RIFF WAV");
+      envelope.add(pcm);
+      onProgress?.(i + 1, parts);
     }
-    if ((await countNativeImportParts(id)) !== status.chunks + (prior ? 1 : 0))
+    if ((await countNativeImportParts(id)) !== parts + (prior ? 1 : 0))
       throw new Error("Unexpected stored parts; native copy retained");
     envelope.flush();
     const duration = total / BYTE_RATE;
     const complete =
       status.state === "stopped" &&
+      parts === status.chunks &&
       Math.abs(status.durationMs - duration * 1000) <=
         Math.max(1, status.chunks);
     const header = makeNightWavHeader(total);
@@ -284,7 +328,11 @@ export async function importNativeNight(
           samples: envelope.values,
           audioClockDiscontinuous: true,
           snoreAnalysisStatus: "unavailable",
-          note: "Локальная мобильная запись (alpha). Время начала приблизительное; анализ запускается вручную.",
+          note:
+            "Локальная мобильная запись (alpha). Время начала приблизительное; анализ запускается вручную." +
+            (parts > status.chunks
+              ? " Восстановлены ранее сохранённые локальные фрагменты; полнота записи не гарантируется."
+              : ""),
         },
         new Blob([header], { type: "audio/wav" }),
       );

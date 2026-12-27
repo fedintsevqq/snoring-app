@@ -11,6 +11,7 @@ import { responsiveProfiles } from "./profiles.mjs";
 import { createHttpsLoopback } from "./https-loopback.mjs";
 import { PREVIEW_ERROR_PATTERN } from "./preview-status.mjs";
 import { applyDocumentTextStress } from "./text-stress.mjs";
+import { settledActionability } from "./actionability.mjs";
 import { runSilentAudioProbe } from "./audio-backend-probe.mjs";
 import {
   audioCapabilityDecision,
@@ -410,12 +411,15 @@ async function installPrivacyGuard(context, profile, origin, report) {
   );
 }
 
-async function applyTextStress(page, scale) {
+async function applyTextStress(page, scale, label) {
   if (!scale) return null;
   const result = await page.evaluate(applyDocumentTextStress, scale);
   if (!result.total || result.matched !== result.total)
     throw new Error(
-      "Text stress did not apply exactly once: " + JSON.stringify(result),
+      "Text stress did not apply exactly once (" +
+        label +
+        "): " +
+        JSON.stringify(result),
     );
   return result;
 }
@@ -742,7 +746,7 @@ async function runProfile(
     check(await locator.isVisible(), name);
   };
   const stressAndOverflow = async (name) => {
-    const count = await applyTextStress(page, profile.fontScale);
+    const count = await applyTextStress(page, profile.fontScale, name);
     if (profile.fontScale)
       check(
         !!count && count.total > 0 && count.matched === count.total,
@@ -828,7 +832,7 @@ async function runProfile(
     { initial = false, min = 44, fullyAfterScroll = false } = {},
   ) => {
     await visible(locator, name + " visible");
-    await applyTextStress(page, profile.fontScale);
+    await applyTextStress(page, profile.fontScale, name);
     const before = await locator.boundingBox();
     if (initial) {
       const navLocator = page.locator(".mobile-glass-tabs");
@@ -845,26 +849,12 @@ async function runProfile(
       if (!fullyVisible) await capture("initial-cta-clipped");
     }
     await locator.scrollIntoViewIfNeeded();
-    // Bounding boxes alone do not account for a sticky header. A user can
-    // scroll further; emulate a centered scroll only when center is covered,
-    // then require the normal hit test (never force a click).
-    const needsCenter = await locator.evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      const hit = document.elementFromPoint(
-        r.left + r.width / 2,
-        r.top + r.height / 2,
-      );
-      return !hit || (hit !== el && !el.contains(hit));
+    // Actual center hit and geometry must settle for two animation frames.
+    // The helper may center-scroll inside a real modal; never force a click.
+    const actionability = await locator.evaluate(settledActionability, {
+      timeoutMs: 500,
     });
-    if (needsCenter)
-      await locator.evaluate((el) =>
-        el.scrollIntoView({
-          block: "center",
-          inline: "nearest",
-          behavior: "instant",
-        }),
-      );
-    const rect = await locator.boundingBox();
+    const rect = actionability.rect;
     check(
       rect && rect.width >= min - 0.01 && rect.height >= min - 0.01,
       name + " touch target >= " + min,
@@ -882,14 +872,22 @@ async function runProfile(
         { rect, limit },
       );
     }
-    const hit = await locator.evaluate((el) => {
-      const r = el.getBoundingClientRect(),
-        x = r.left + r.width / 2,
-        y = r.top + r.height / 2;
-      const target = document.elementFromPoint(x, y);
-      return !!target && (target === el || el.contains(target));
-    });
-    check(hit, name + " unobscured center", rect);
+    check(
+      actionability.passed,
+      name + " unobscured center",
+      actionability.passed ? rect : actionability,
+    );
+    if (!actionability.passed)
+      await page
+        .screenshot({
+          path: join(
+            folder,
+            name.replace(/[^\w-]/g, "-") + "-actionability-failure.png",
+          ),
+          animations: "allow",
+          timeout: 5000,
+        })
+        .catch(() => undefined);
   };
   const primary = () =>
     page.getByRole("button", { name: "Начать запись", exact: true });
@@ -1247,7 +1245,11 @@ async function runProfile(
       if (await stop.isVisible()) {
         // The long active-preview label must never squeeze Save into a narrow
         // column of broken words, especially on 280/360px and enlarged text.
-        await applyTextStress(page, profile.fontScale);
+        await applyTextStress(
+          page,
+          profile.fontScale,
+          "active alarm preview " + id,
+        );
         const footer = await dialog.locator(".alarm-actions").evaluate((el) => {
           const box = el.getBoundingClientRect();
           const buttons = [...el.querySelectorAll(":scope > button")].map(
@@ -1860,33 +1862,41 @@ async function runProfile(
           exact: true,
         });
         await settingsEntry.focus();
-        const focusGeometry = await settingsEntry.evaluate((entry) => {
-          const box = entry.getBoundingClientRect();
-          const side = entry.closest(".sidebar").getBoundingClientRect();
-          const hit = document.elementFromPoint(
-            box.left + box.width / 2,
-            box.top + box.height / 2,
-          );
-          return {
-            focused: document.activeElement === entry,
-            height: box.height,
-            top: box.top,
-            bottom: box.bottom,
-            sideTop: side.top,
-            sideBottom: side.bottom,
-            hit: hit === entry || entry.contains(hit),
-          };
-        });
-        check(
+        // A keyboard focus test must not be rescued by test-induced scroll.
+        // Observe the natural focus scroll and drawer transition only.
+        const focusGeometry = await settingsEntry.evaluate(
+          settledActionability,
+          {
+            timeoutMs: 500,
+            allowCenterScroll: false,
+            requireFocus: true,
+            includeSuccessDiagnostics: true,
+          },
+        );
+        const rect = focusGeometry.rect;
+        const side = focusGeometry.sidebarRect;
+        const focusPass =
+          focusGeometry.passed &&
           focusGeometry.focused &&
-            focusGeometry.height >= 44 &&
-            focusGeometry.top >= Math.max(0, focusGeometry.sideTop) - 1 &&
-            focusGeometry.bottom <=
-              Math.min(profile.height, focusGeometry.sideBottom) + 1 &&
-            focusGeometry.hit,
+          rect.height >= 44 &&
+          !!side &&
+          rect.y >= Math.max(0, side.y) - 1 &&
+          rect.y + rect.height <=
+            Math.min(profile.height, side.y + side.height) + 1 &&
+          focusGeometry.hit;
+        check(
+          focusPass,
           "Sidebar Settings is fully visible and hittable on keyboard focus",
           focusGeometry,
         );
+        if (!focusPass)
+          await page
+            .screenshot({
+              path: join(folder, "sidebar-keyboard-focus-failure.png"),
+              animations: "allow",
+              timeout: 5000,
+            })
+            .catch(() => undefined);
         const footerGeometry = await sidebar.evaluate((side) => {
           side.scrollTop = side.scrollHeight;
           const bounds = side.getBoundingClientRect();
@@ -3513,6 +3523,40 @@ async function main() {
           profiles: profiles.length,
           requestedEngines: config.engines,
           results,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    // A compact independently downloadable artifact avoids fetching hundreds
+    // of megabytes of screenshots to inspect actual failure diagnostics.
+    await writeFile(
+      join(output, "failure-summary.json"),
+      JSON.stringify(
+        {
+          host: platform(),
+          build,
+          profiles: profiles.length,
+          requestedEngines: config.engines,
+          results: results.map(
+            ({
+              engine,
+              profile,
+              status,
+              failures,
+              blocked,
+              reason,
+              unsupported,
+            }) => ({
+              engine,
+              profile,
+              status,
+              failures,
+              blocked,
+              reason,
+              unsupported,
+            }),
+          ),
         },
         null,
         2,

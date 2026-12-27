@@ -8,6 +8,8 @@ export function applyDocumentTextStress(scale) {
   const marker = "data-xrapa-qa-font-stress";
   // A stylesheet is removable even when React has replaced its target nodes.
   // Remove copied markers too before computing any new baseline sizes.
+  const priorStyles = document.querySelectorAll("#" + styleId).length;
+  const priorMarkers = document.querySelectorAll("[" + marker + "]").length;
   document.getElementById(styleId)?.remove();
   for (const element of document.querySelectorAll("[" + marker + "]"))
     element.removeAttribute(marker);
@@ -36,6 +38,51 @@ export function applyDocumentTextStress(scale) {
   style.id = styleId;
   style.textContent = rules.join("\n");
   document.head.append(style);
+  // Failure-only, bounded diagnostics; never include rendered text or values.
+  const mismatchExamples = [];
+  const matchingFontRules = (element) => {
+    const matches = [];
+    let scanned = 0;
+    const walk = (rules, source) => {
+      for (const rule of rules) {
+        if (++scanned > 4000 || matches.length >= 8) break;
+        if (
+          rule.media &&
+          typeof matchMedia === "function" &&
+          !matchMedia(rule.media.mediaText).matches
+        )
+          continue;
+        if (rule.cssRules) walk(rule.cssRules, source);
+        if (!rule.selectorText || !rule.style) continue;
+        const font =
+          rule.style.getPropertyValue("font-size") ||
+          rule.style.getPropertyValue("font");
+        if (!font) continue;
+        try {
+          if (element.matches(rule.selectorText))
+            matches.push({
+              source,
+              selector: rule.selectorText.slice(0, 160),
+              font: font.slice(0, 100),
+              priority:
+                rule.style.getPropertyPriority("font-size") ||
+                rule.style.getPropertyPriority("font"),
+            });
+        } catch {
+          /* selector may use a browser-only pseudo */
+        }
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      if (scanned > 4000 || matches.length >= 8) break;
+      try {
+        walk(sheet.cssRules, sheet === style.sheet ? "qa" : "author");
+      } catch {
+        /* inaccessible sheet */
+      }
+    }
+    return { matches, scanned };
+  };
   let matched = 0;
   let oversized = 0;
   let undersized = 0;
@@ -45,7 +92,68 @@ export function applyDocumentTextStress(scale) {
     const tolerance = Math.max(0.1, target * 0.005);
     if (!Number.isFinite(actual) || actual < target - tolerance) undersized++;
     else if (actual > target + tolerance) oversized++;
-    else matched++;
+    else {
+      matched++;
+      continue;
+    }
+    if (mismatchExamples.length < 8) {
+      const markerValue = element.getAttribute(marker);
+      const computed = getComputedStyle(element);
+      let qaRule = null;
+      try {
+        qaRule =
+          style.sheet?.cssRules[Number(markerValue)]?.cssText?.slice(0, 200) ??
+          null;
+      } catch {
+        /* inaccessible stylesheet */
+      }
+      const parent = element.parentElement;
+      mismatchExamples.push({
+        tag: element.tagName,
+        classes:
+          typeof element.className === "string"
+            ? element.className.slice(0, 120)
+            : null,
+        baseline: size,
+        target,
+        actual: Number.isFinite(actual) ? actual : null,
+        marker: markerValue,
+        connected: element.isConnected,
+        qaRule,
+        display: computed.display,
+        visibility: computed.visibility,
+        textSizeAdjust:
+          computed.textSizeAdjust ?? computed.webkitTextSizeAdjust ?? null,
+        zoom: computed.zoom ?? null,
+        qaSelectorMatches: element.matches(
+          `html body :is(#xrapa-qa-font-stress-never, [${marker}="${markerValue}"])`,
+        ),
+        inlineFont: element.style.getPropertyValue("font-size"),
+        inlinePriority: element.style.getPropertyPriority("font-size"),
+        parentTag: parent?.tagName ?? null,
+        parentFont: parent ? getComputedStyle(parent).fontSize : null,
+        declarations: matchingFontRules(element),
+      });
+    }
   }
-  return { total: measured.length, matched, oversized, undersized };
+  const result = { total: measured.length, matched, oversized, undersized };
+  if (oversized || undersized || !measured.length) {
+    let sheetRules = null;
+    try {
+      sheetRules = style.sheet?.cssRules.length ?? null;
+    } catch {
+      /* inaccessible stylesheet */
+    }
+    result.diagnostics = {
+      priorStyles,
+      priorMarkers,
+      currentStyles: document.querySelectorAll("#" + styleId).length,
+      currentMarkers: document.querySelectorAll("[" + marker + "]").length,
+      sheetRules,
+      sheetDisabled: style.sheet?.disabled ?? null,
+      styleConnected: style.isConnected,
+      examples: mismatchExamples,
+    };
+  }
+  return result;
 }

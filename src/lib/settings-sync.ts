@@ -49,6 +49,13 @@ export function settingsPatchBetween(
   if (current.keepAwake !== next.keepAwake) patch.keepAwake = next.keepAwake;
   if (current.snoreThreshold !== next.snoreThreshold)
     patch.snoreThreshold = next.snoreThreshold;
+  if (
+    !structurallyEqual(
+      current.morningCheckInQuestions,
+      next.morningCheckInQuestions,
+    )
+  )
+    patch.morningCheckInQuestions = next.morningCheckInQuestions;
 
   const profile = Object.fromEntries(
     Object.entries(next.profile).filter(

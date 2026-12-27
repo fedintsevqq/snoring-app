@@ -5,9 +5,11 @@ import android.app.Activity
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Base64
+import android.util.Log
 import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -74,6 +76,35 @@ class WakeAlarmCancelArgs { var id: String? = null; var confirmed: Boolean? = nu
 class ExamplePlugin(private val activity: Activity) : Plugin(activity) {
     private val context = activity.applicationContext
     private val storage = NightStorage(File(context.noBackupFilesDir, "night-recorder"))
+
+    // Tauri 2.13 Plugin.load receives the app's initial WebView once; the report
+    // WebView is created independently below and must never use this diagnostic.
+    override fun load(webView: WebView) {
+        super.load(webView)
+        val debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debuggable) return
+        activity.runOnUiThread {
+            val requested = try {
+                activity.intent?.getBooleanExtra(QaWebViewLayerPolicy.EXTRA, false)
+            } catch (_: RuntimeException) {
+                false
+            }
+            if (!QaWebViewLayerPolicy.shouldApply(debuggable, Build.HARDWARE, requested)) {
+                Log.i("SnorvoxQaWebView", "software_layer_not_applied")
+                return@runOnUiThread
+            }
+            try {
+                webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                Log.i("SnorvoxQaWebView", if (webView.layerType == View.LAYER_TYPE_SOFTWARE) {
+                    "software_layer_applied"
+                } else {
+                    "software_layer_not_applied"
+                })
+            } catch (_: RuntimeException) {
+                Log.w("SnorvoxQaWebView", "software_layer_not_applied")
+            }
+        }
+    }
 
     // Explicit shared IPC contract. All ordinary Android builds remain disabled;
     // do not query permissions, create channels or schedule from these commands.

@@ -45,8 +45,22 @@ import {
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { saveMobileBlob } from "@/lib/mobile-file-export";
+import {
+  MorningCheckInPanel,
+  MorningCheckInQuestionSettings,
+  type MorningCheckInPatch,
+} from "@/components/MorningCheckInPanel";
+import { PeriodClinicalReportWithLocalHealth } from "@/components/PeriodClinicalReportWithLocalHealth";
+import {
+  applyCheckInPatch,
+  normalizeCheckInQuestions,
+  CHECK_IN_QUESTIONS,
+} from "@/lib/morning-check-in";
 import { VoxAssistantPanel } from "@/components/VoxAssistantPanel";
+import { PersonalTrendEvidencePanel } from "@/components/PersonalTrendEvidencePanel";
+import { confirmedDiaryFromObservationsV1 } from "@/lib/personal-trends";
 import { AudioPeakTimeline } from "@/components/AudioPeakTimeline";
+import { UnifiedVitalsTimeline } from "@/components/UnifiedVitalsTimeline";
 import { nightClockLabel, nightTimelineTime } from "@/lib/audio-timeline";
 import { recordingDurationMetric } from "@/lib/recording-duration-display";
 import { MobileTabBar } from "@/components/MobileTabBar";
@@ -93,7 +107,7 @@ import {
   confirmSpeakerProfile,
   resetSpeakerProfile,
   getJournal,
-  getHealthDeviceSummaries,
+  getHealthDeviceImports,
   getLocalBackupSnapshot,
   getPersistentStorageStatus,
   getRecording,
@@ -179,10 +193,21 @@ import { VitalsFields } from "@/components/VitalsFields";
 import { AbpmPanel } from "@/components/AbpmPanel";
 import { EventResponse } from "@/components/EventResponse";
 import { ClinicalScreeningPanel } from "@/components/ClinicalScreeningPanel";
+import { NightQualityPassportPanel } from "@/components/NightQualityPassportPanel";
 import { PrivateBetaContributionPanel } from "@/components/PrivateBetaContributionPanel";
 import { HealthDeviceSync } from "@/components/HealthDeviceSync";
+import { HealthMeasurementPassportPanel } from "@/components/HealthMeasurementPassportPanel";
+import {
+  normalizeImportedObservation,
+  type Observation,
+} from "@/lib/health-measurement-provenance";
 import { NightStorageBudgetPanel } from "@/components/NightStorageBudgetPanel";
-import type { HealthDeviceSummary } from "@/lib/health-device-sync";
+import { RetentionReviewPanel } from "@/components/RetentionReviewPanel";
+import {
+  summarizeHealthDeviceImport,
+  type HealthDeviceImport,
+  type HealthDeviceSummary,
+} from "@/lib/health-device-sync";
 import type { ClinicalScreeningAnswers } from "@/lib/clinical-screening";
 import { Disclosure } from "@/components/Disclosure";
 import type { AbpmSession } from "@/lib/abpm";
@@ -400,6 +425,9 @@ export default function Home() {
   const [selectedNight, setSelectedNight] = useState<Recording | null>(null);
   const [playerUrl, setPlayerUrl] = useState<string | null>(null);
   const [journalNight, setJournalNight] = useState<Recording | null>(null);
+  const [skippedCheckInNight, setSkippedCheckInNight] = useState<string | null>(
+    null,
+  );
   const now = useSyncExternalStore(subscribeClock, getClockSnapshot, () => 0);
   const firstEnabledExtraAlarm = settings.alarm.extraSchedules?.find(
     (schedule) => schedule.enabled,
@@ -2135,6 +2163,60 @@ export default function Home() {
     }
   };
 
+  const saveMorningCheckIn = async (patch: MorningCheckInPatch) => {
+    try {
+      if (mode !== "idle" || !settingsLoaded) return false;
+      const row = await getRecording(patch.recordingId);
+      if (!row || row.status !== "ready" || row.recoveryPending) return false;
+      const prior = (await getJournal(row.id)) ?? blankJournal(row.id);
+      const configured = normalizeCheckInQuestions(
+        settingsRef.current.morningCheckInQuestions,
+      );
+      const configuredKeys = patch.configuredKeys.filter((key) =>
+        configured.includes(key),
+      );
+      const updatedAt = Math.max(
+        Date.now(),
+        prior.updatedAt + 1,
+        (prior.observationsV1?.updatedAt ?? 0) + 1,
+      );
+      const observationsV1 = applyCheckInPatch({
+        recordingId: row.id,
+        prior: prior.observationsV1,
+        configuredKeys,
+        touched: patch.touched,
+        nowMs: updatedAt,
+      });
+      if (!observationsV1 || observationsV1.updatedAt !== updatedAt)
+        return false;
+      const compat: Partial<NightJournal> = {};
+      for (const { key } of CHECK_IN_QUESTIONS) {
+        if (!configuredKeys.includes(key) || !Object.hasOwn(patch.touched, key))
+          continue;
+        const answer = observationsV1.answers[key];
+        if (key === "rested") {
+          if (typeof answer === "number") compat.rested = answer;
+        } else if (typeof answer === "boolean" || answer === null)
+          compat[key] = answer === true;
+      }
+      await saveJournal(
+        { ...prior, ...compat, observationsV1, updatedAt },
+        prior.updatedAt,
+      );
+      await refresh();
+      return true;
+    } catch (error) {
+      setNotice({
+        text:
+          error instanceof Error
+            ? error.message
+            : "Не удалось сохранить ответы.",
+        tone: "error",
+      });
+      return false;
+    }
+  };
+
   const storagePercent =
     storage.quota !== null && storage.used !== null
       ? Math.min(100, (storage.used / storage.quota) * 100)
@@ -2411,6 +2493,24 @@ export default function Home() {
       </section>
     );
 
+  const personalTrendNights = useMemo(
+    () =>
+      recordings.map((recording) => ({
+        recording,
+        diary: confirmedDiaryFromObservationsV1(
+          recording.id,
+          journals[recording.id]?.observationsV1,
+        ),
+      })),
+    [recordings, journals],
+  );
+  const localTrendTimeZone =
+    Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const openEvidenceNight = (recordingId: string) => {
+    const night = recordings.find((item) => item.id === recordingId);
+    if (night) void openNight(night);
+  };
+
   const renderOverview = () => (
     <>
       <div className="welcome-row">
@@ -2441,11 +2541,37 @@ export default function Home() {
       <div className="overview-grid">
         <div className="overview-primary">
           {renderRecordCard()}
+          {settingsLoaded &&
+            mode === "idle" &&
+            latestReady &&
+            skippedCheckInNight !== latestReady.id &&
+            !latestReady.recoveryPending && (
+              <MorningCheckInPanel
+                recordingId={latestReady.id}
+                nightLabel={dateShort(latestReady.startedAt)}
+                configuredKeys={settings.morningCheckInQuestions}
+                initial={journals[latestReady.id]?.observationsV1}
+                onSave={saveMorningCheckIn}
+                onSkip={() => setSkippedCheckInNight(latestReady.id)}
+                onOpenDiary={() => setJournalNight(latestReady)}
+              />
+            )}
           <VoxAssistantPanel
             recordings={recordings}
             journals={journals}
             onOpenNight={(night) => void openNight(night)}
           />
+          {recordings.length > 0 && (
+            <Disclosure title="Что изменилось · личная динамика">
+              <PersonalTrendEvidencePanel
+                nights={personalTrendNights}
+                timeZone={localTrendTimeZone}
+                asOf={now}
+                onOpenNight={openEvidenceNight}
+                variant="today"
+              />
+            </Disclosure>
+          )}
           <button
             type="button"
             className="overview-alarm-card"
@@ -2965,6 +3091,23 @@ export default function Home() {
         title="Динамика"
         subtitle="Акустические наблюдения, не диагноз."
       />
+      <Disclosure title="Отчёт за период для врача">
+        <PeriodClinicalReportWithLocalHealth
+          recordings={recordings}
+          journals={journals}
+          nowMs={now || undefined}
+          timeZone={localTrendTimeZone}
+        />
+      </Disclosure>
+      <Disclosure title="Личная база и сравнение привычек">
+        <PersonalTrendEvidencePanel
+          nights={personalTrendNights}
+          timeZone={localTrendTimeZone}
+          asOf={now}
+          onOpenNight={openEvidenceNight}
+          variant="trends"
+        />
+      </Disclosure>
       {recordings.length ? (
         <>
           <div className="trend-stats">
@@ -3499,6 +3642,19 @@ export default function Home() {
                     : "Сохранить настройки"}
             </button>
           </section>
+          <section className="settings-card">
+            <Disclosure title="Настроить утренний чек-ин">
+              <MorningCheckInQuestionSettings
+                configuredKeys={settings.morningCheckInQuestions}
+                onSave={(keys) =>
+                  persistSettings({
+                    ...settingsRef.current,
+                    morningCheckInQuestions: [...keys],
+                  })
+                }
+              />
+            </Disclosure>
+          </section>
           {!nativeMobile && (
             <section className="settings-card">
               <div className="settings-heading">
@@ -3570,6 +3726,39 @@ export default function Home() {
             {nativeMobile && (
               <NightStorageBudgetPanel storageEstimate={storage} />
             )}
+            <RetentionReviewPanel
+              rows={recordings.map((row) => ({
+                id: row.id,
+                endedAt:
+                  typeof row.endedAt === "number" &&
+                  Number.isFinite(row.endedAt)
+                    ? row.endedAt
+                    : null,
+                status:
+                  row.status === "ready" ||
+                  row.status === "recording" ||
+                  row.status === "interrupted"
+                    ? row.status
+                    : null,
+                audioBytes:
+                  Number.isSafeInteger(row.size) && row.size >= 0
+                    ? row.size
+                    : null,
+                active: row.status === "recording" ? true : undefined,
+                recoveryPending:
+                  row.recoveryPending === true ? true : undefined,
+                mlDisposition: "unknown",
+              }))}
+              policy={{
+                now,
+                keepRecent: 2,
+                desiredBytes: null,
+                volumeFreeBytes: null,
+                originUsedBytes: storage.used,
+                originQuotaBytes: storage.quota,
+                days: 30,
+              }}
+            />
             <button
               className={`outline-button ${persistent === true ? "is-saved" : ""}`}
               disabled={persistentRequesting}
@@ -5292,19 +5481,50 @@ function NightDetail({
     [],
   );
   const [healthRevision, setHealthRevision] = useState(0);
+  const [healthViewOpenedAt] = useState(() => Date.now());
+  const healthReadKey = JSON.stringify([
+    night.id,
+    night.startedAt,
+    night.endedAt,
+    night.duration,
+    night.status,
+    healthRevision,
+  ]);
+  const [loadedHealth, setLoadedHealth] = useState<{
+    key: string;
+    imports: HealthDeviceImport[];
+    asOfMs: number;
+  } | null>(null);
+  const selectedHealth =
+    loadedHealth?.key === healthReadKey ? loadedHealth : null;
+  const measurementObservations = useMemo(
+    () =>
+      selectedHealth?.imports.flatMap((item) =>
+        item.samples
+          .map(normalizeImportedObservation)
+          .filter((value): value is Observation => value !== null),
+      ) ?? [],
+    [selectedHealth],
+  );
   useEffect(() => {
     let active = true;
-    void getHealthDeviceSummaries(night)
-      .then((summaries) => {
-        if (active) setHealthSummaries(summaries);
+    void getHealthDeviceImports(night)
+      .then((imports) => {
+        if (active) {
+          setHealthSummaries(imports.map(summarizeHealthDeviceImport));
+          setLoadedHealth({ key: healthReadKey, imports, asOfMs: Date.now() });
+        }
       })
       .catch(() => {
-        if (active) setHealthSummaries([]);
+        if (active) {
+          setHealthSummaries([]);
+          setLoadedHealth(null);
+        }
       });
     return () => {
       active = false;
     };
-  }, [night, healthRevision]);
+  }, [night, healthReadKey]);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [length, setLength] = useState(night.duration);
@@ -5747,6 +5967,12 @@ function NightDetail({
               </label>
             )}
           </AudioPeakTimeline>
+          <UnifiedVitalsTimeline
+            night={night}
+            healthImports={selectedHealth?.imports ?? null}
+            asOfMs={selectedHealth?.asOfMs ?? healthViewOpenedAt}
+            displayZone={Intl.DateTimeFormat().resolvedOptions().timeZone}
+          />
           {!url && (
             <div className="night-empty-audio">
               <p>
@@ -6124,6 +6350,7 @@ function NightDetail({
           </ul>
         )}
         <div className="night-cardio-groups">
+          <NightQualityPassportPanel night={night} />
           <ClinicalScreeningPanel
             night={night}
             journal={journal}
@@ -6163,6 +6390,11 @@ function NightDetail({
                 setHealthRevision((revision) => revision + 1);
               }}
             />
+            {selectedHealth && (
+              <HealthMeasurementPassportPanel
+                observations={measurementObservations}
+              />
+            )}
             <section
               className="wearable-correlation wearable-import"
               aria-labelledby="wearable-import-title"
@@ -6423,7 +6655,23 @@ export function JournalEditor({
       disabled={saving}
       aria-pressed={Boolean(journal[key])}
       onClick={() =>
-        setJournal((current) => ({ ...current, [key]: !current[key] }))
+        setJournal((current) => {
+          const next = !current[key];
+          return {
+            ...current,
+            [key]: next,
+            observationsV1: applyCheckInPatch({
+              recordingId: current.recordingId,
+              prior: current.observationsV1,
+              configuredKeys: [key],
+              touched: { [key]: next },
+              nowMs: Math.max(
+                Date.now(),
+                (current.observationsV1?.updatedAt ?? 0) + 1,
+              ),
+            }),
+          };
+        })
       }
     >
       <JournalFactorIcon factor={key} /> <span>{label}</span>
@@ -6621,10 +6869,23 @@ export function JournalEditor({
               step="1"
               value={journal.rested}
               onChange={(event) =>
-                setJournal((current) => ({
-                  ...current,
-                  rested: Number(event.target.value),
-                }))
+                setJournal((current) => {
+                  const rested = Number(event.target.value);
+                  return {
+                    ...current,
+                    rested,
+                    observationsV1: applyCheckInPatch({
+                      recordingId: current.recordingId,
+                      prior: current.observationsV1,
+                      configuredKeys: ["rested"],
+                      touched: { rested },
+                      nowMs: Math.max(
+                        Date.now(),
+                        (current.observationsV1?.updatedAt ?? 0) + 1,
+                      ),
+                    }),
+                  };
+                })
               }
             />
           </label>

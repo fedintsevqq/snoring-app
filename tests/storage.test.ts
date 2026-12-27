@@ -1847,3 +1847,66 @@ test("audio export prefers a stored audio chunk MIME and safely falls back to me
     assert.equal(await result.blob.text(), "01");
   }
 });
+
+test("journal keeps explicit check-in evidence across reload and an unrelated save", async () => {
+  const store = await import("../src/lib/recordings");
+  const id = "explicit-check-in-evidence";
+  await store.createRecording({
+    id,
+    startedAt: 1,
+    duration: 10,
+    size: 2,
+    mimeType: "audio/webm",
+    status: "ready",
+    samples: [],
+  });
+  const observed = {
+    version: 1 as const,
+    recordingId: id,
+    updatedAt: 100,
+    answers: { alcohol: false, rested: 3 as const, congestion: null },
+  };
+  const journal = {
+    recordingId: id,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    rested: 3,
+    position: "unknown" as const,
+    note: "",
+    updatedAt: 100,
+    observationsV1: observed,
+  };
+  await store.saveJournal(journal, 0);
+  const saved = await store.getJournal(id);
+  assert.deepEqual(
+    (saved as typeof journal | undefined)?.observationsV1,
+    observed,
+  );
+  assert.ok(saved);
+  const legacyDraft = { ...saved };
+  delete legacyDraft.observationsV1;
+  await store.saveJournal(
+    { ...legacyDraft, note: "unrelated edit", updatedAt: 101 },
+    saved.updatedAt,
+  );
+  assert.deepEqual(
+    ((await store.getJournal(id)) as typeof journal | undefined)
+      ?.observationsV1,
+    observed,
+  );
+});
+
+test("explicit empty check-in question list stays disabled after settings reload", async () => {
+  const store = await import("../src/lib/recordings");
+  const patch = { morningCheckInQuestions: [] };
+  await store.saveSettings(patch as Partial<typeof store.DEFAULT_SETTINGS>);
+  assert.deepEqual(
+    (
+      (await store.getSettings()) as typeof store.DEFAULT_SETTINGS &
+        typeof patch
+    ).morningCheckInQuestions,
+    [],
+  );
+});

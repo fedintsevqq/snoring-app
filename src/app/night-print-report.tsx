@@ -491,7 +491,8 @@ export function PrintNightReportButton({
   const [error, setError] = useState("");
   const [saveStatus, setSaveStatus] = useState("");
   const [showHtmlFallback, setShowHtmlFallback] = useState(false);
-  const selector = "body > .night-print-report:not(.doctor-report)";
+  const selector =
+    "body > .night-print-report:not(.doctor-report):not(.period-clinical-print-report)";
   const macNative = isNativeMacPrint();
   const saveHtml = async () => {
     if (printing) return;

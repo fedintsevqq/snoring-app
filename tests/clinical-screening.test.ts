@@ -304,3 +304,25 @@ test("directly measured ChronoSense response is described with coverage, not use
   assert.match(rows, /прямые измерения до\/после: 100% \/ 100%/);
   assert.equal(result.aasmAdultCriteriaMet, false);
 });
+
+test("explicit unknown check-in overrides an older positive and untouched false does not imply a negative", () => {
+  const result = buildClinicalSummary({
+    recording: night(),
+    journal: journal({
+      witnessedBreathingPause: true,
+      gaspingOrChoking: false,
+      morningHeadache: false,
+      observationsV1: {
+        version: 1,
+        recordingId: "private-fixture-id",
+        updatedAt: startedAt,
+        answers: { witnessedBreathingPause: null, morningHeadache: false },
+      },
+    }),
+  });
+  assert.equal(result.status, "insufficient-data");
+  const text = rowText(result, "somnologist");
+  assert.match(text, /Дневник: замеченные паузы дыхания: Нет данных/);
+  assert.match(text, /Дневник: пробуждение с удушьем: Нет данных/);
+  assert.match(text, /Дневник: утренняя головная боль: Нет/);
+});

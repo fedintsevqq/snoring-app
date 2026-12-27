@@ -1,0 +1,371 @@
+/* Aurora, shared by mobile, desktop and web. No fixed/sticky position, no
+   overlay of the primary record button or the mobile tab bar. */
+.clinician-panel {
+  min-width: 0;
+  max-width: 100%;
+  margin-block: 12px;
+  padding: clamp(12px, 3vw, 20px);
+  border: 1px solid #53627d;
+  border-radius: 18px;
+  background: #141a2a;
+  color: #e8edff;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.clinician-panel-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.clinician-panel-heading > div {
+  min-width: 0;
+}
+.clinician-panel-heading h2,
+.clinician-panel h3 {
+  margin: 0;
+  color: #eef0ff;
+  font-size: 1.05rem;
+  line-height: 1.4;
+}
+.clinician-panel-heading p,
+.clinician-panel > p {
+  margin: 6px 0 12px;
+  color: #c6d0e7;
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+.clinician-panel-icon {
+  display: grid;
+  flex: 0 0 42px;
+  height: 42px;
+  place-items: center;
+  background: #242e45;
+  color: #c3adff;
+  border-radius: 12px;
+}
+.clinician-actions,
+.clinician-period-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.clinician-actions button,
+.clinician-period-switch button {
+  min-height: 44px;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+.clinician-period-switch button {
+  flex: 1 1 75px;
+  border-color: #66738e;
+}
+.clinician-period-switch button[aria-pressed="true"] {
+  border-color: #b6a4ff;
+  background: #343454;
+  color: #eef0ff;
+  box-shadow: inset 0 0 0 1px #b6a4ff;
+}
+.clinician-text-button {
+  min-height: 44px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: transparent;
+  color: #c6d0e7;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  font-weight: 650;
+}
+.clinician-panel button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.clinician-panel button:focus-visible,
+.clinician-panel summary:focus-visible {
+  outline: 3px solid #a8ecff;
+  outline-offset: 3px;
+}
+.clinician-muted {
+  color: #aab7d2;
+  font-size: 0.78rem;
+  margin: 4px 0 8px;
+}
+.clinician-panel .clinician-error {
+  color: #ffb6ad;
+}
+.clinician-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.check-in-questions {
+  margin-top: 16px;
+}
+.check-in-questions[hidden] {
+  display: none;
+}
+.check-in-fields,
+.check-in-question {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.check-in-question {
+  margin-bottom: 16px;
+}
+.check-in-question legend {
+  max-width: 100%;
+  padding: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.5;
+  margin-bottom: 6px;
+}
+.check-in-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.5rem), 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.check-in-option {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 44px;
+  cursor: pointer;
+}
+.check-in-option input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.check-in-option-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 6px;
+  border: 1px solid #66738e;
+  border-radius: 12px;
+  background: #0d1322;
+  color: #dce5fa;
+  text-align: center;
+  font-size: 0.85rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.check-in-check {
+  flex: none;
+  visibility: hidden;
+  color: #c3adff;
+}
+.check-in-option input:checked + .check-in-option-face {
+  background: #343454;
+  color: #eef0ff;
+  border-color: #b6a4ff;
+  box-shadow: inset 0 0 0 1px #b6a4ff;
+}
+.check-in-option input:checked + .check-in-option-face .check-in-check {
+  visibility: visible;
+}
+.check-in-option input:focus-visible + .check-in-option-face {
+  outline: 3px solid #a8ecff;
+  outline-offset: 3px;
+}
+.check-in-option input:disabled {
+  cursor: not-allowed;
+  opacity: 0;
+}
+.check-in-option input:disabled + .check-in-option-face {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.check-in-setting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.check-in-setting input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: #b6a4ff;
+}
+.clinician-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+.clinician-summary-grid > div {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #343d56;
+  border-radius: 12px;
+  background: #0d1322;
+}
+.clinician-summary-grid strong {
+  font-size: 1.3rem;
+  line-height: 1.2;
+  color: #eef0ff;
+}
+.clinician-summary-grid span {
+  font-size: 0.77rem;
+  line-height: 1.45;
+  color: #aab7d2;
+}
+.clinician-preview {
+  border: 1px solid #53627d;
+  border-radius: 12px;
+  margin: 12px 0;
+  padding: 0 12px;
+  min-width: 0;
+}
+.clinician-preview > summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 8px 0;
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+.period-clinical-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+.period-clinical-body h1 {
+  font-size: 1.1rem;
+  line-height: 1.35;
+}
+.period-clinical-body h2 {
+  font-size: 0.95rem;
+  margin: 16px 0 6px;
+}
+.period-clinical-body table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 0.77rem;
+}
+.period-clinical-body th,
+.period-clinical-body td {
+  min-width: 0;
+  padding: 6px 4px;
+  vertical-align: top;
+  text-align: left;
+  border: 1px solid #53627d;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.period-clinical-body th {
+  font-weight: 650;
+}
+.period-clinical-body footer {
+  margin-top: 14px;
+}
+.period-clinical-print-report {
+  display: none;
+}
+@media (forced-colors: active) {
+  .clinician-period-switch button[aria-pressed="true"],
+  .check-in-option input:checked + .check-in-option-face {
+    border: 2px solid Highlight;
+    box-shadow: none;
+  }
+  .check-in-option input:checked + .check-in-option-face .check-in-check {
+    color: Highlight;
+  }
+}
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  body > .period-clinical-print-report {
+    font:
+      10pt/1.35 Arial,
+      sans-serif;
+    color: #111 !important;
+    background: white !important;
+    color-scheme: light;
+  }
+  .period-clinical-print-report .period-clinical-body {
+    font-size: 10pt;
+  }
+  .period-clinical-print-report h1 {
+    font-size: 16pt;
+  }
+  .period-clinical-print-report h2 {
+    font-size: 12pt;
+    break-after: avoid;
+  }
+  .period-clinical-print-report table {
+    table-layout: fixed;
+    font-size: 9pt;
+  }
+  .period-clinical-print-report th,
+  .period-clinical-print-report td {
+    border: 1px solid #666;
+    padding: 4pt;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .period-clinical-print-report thead {
+    display: table-header-group;
+  }
+  .period-clinical-print-report tr {
+    break-inside: avoid;
+  }
+}
+
+.clinician-local-health {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid #53627d;
+  border-radius: 12px;
+  background: #101525;
+}
+.clinician-local-health p {
+  margin: 0 0 8px;
+  color: #c6d0e7;
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+.clinician-local-health p:last-child {
+  margin: 8px 0 0;
+}

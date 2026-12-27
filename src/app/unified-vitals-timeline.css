@@ -1,0 +1,126 @@
+/* Optional local observations below existing acoustic player. No line joining
+   samples; each lane retains observed points/intervals and an accessible list. */
+.unified-vitals-timeline,
+.unified-vitals-timeline .cardio-disclosure,
+.unified-vitals-lane {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.unified-vitals-timeline .cardio-disclosure-panel {
+  font-size: 13px;
+  line-height: 1.65;
+}
+.unified-vitals-lane,
+.unified-vitals-audio-marker {
+  border: 1px solid #39465f;
+  border-radius: 12px;
+  padding: 12px;
+  margin-block: 10px;
+  background: #171e31;
+  color: #e8edff;
+}
+.unified-vitals-lane h4 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.unified-vitals-lane p,
+.unified-vitals-audio-marker p {
+  margin: 6px 0;
+}
+.unified-vitals-caption,
+.unified-vitals-utc {
+  color: #c6d0e7;
+}
+.unified-vitals-graph,
+.unified-vitals-marker-strip {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: 72px;
+}
+.unified-vitals-marker-strip {
+  height: 28px;
+}
+.unified-vitals-baseline {
+  stroke: #7383a3;
+}
+.unified-vitals-point,
+.unified-vitals-acoustic-snore {
+  fill: #94e5f7;
+}
+.unified-vitals-interval {
+  stroke: #94e5f7;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.unified-vitals-stage,
+.unified-vitals-diastolic,
+.unified-vitals-acoustic-other {
+  fill: #c1b2ff;
+}
+.unified-vitals-axis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.unified-vitals-axis > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.unified-vitals-utc {
+  display: block;
+  font-size: 0.9em;
+}
+.unified-vitals-data summary {
+  display: list-item;
+  min-height: 44px;
+  padding-block: 10px;
+  cursor: pointer;
+  font-weight: 650;
+}
+.unified-vitals-data summary:focus-visible,
+.unified-vitals-pagination button:focus-visible {
+  outline: 2px solid #bcaaff;
+  outline-offset: 3px;
+}
+.unified-vitals-data ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.unified-vitals-data li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid #39465f;
+  padding-block: 6px;
+}
+.unified-vitals-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.unified-vitals-pagination .outline-button {
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 8px;
+}
+@media (max-width: 480px) {
+  .unified-vitals-axis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .unified-vitals-lane,
+  .unified-vitals-audio-marker {
+    padding: 8px;
+  }
+}

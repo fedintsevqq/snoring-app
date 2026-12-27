@@ -1,3 +1,4 @@
+import { observedCheckIn, type CheckInKey } from "./morning-check-in";
 import { isAbpmSession, summarizeAbpm } from "./abpm";
 import { isValidVitals, meanPressure, type Vitals } from "./bp-correlation";
 import { analyzeEventResponse } from "./event-response";
@@ -241,14 +242,32 @@ export function buildClinicalSummary({
   // are not equivalent to explicit habitual loud snoring or excessive sleepiness.
   const reported =
     recording && journal?.recordingId === recording.id ? journal : undefined;
+  const reportedFlag = (key: CheckInKey) =>
+    reported
+      ? observedCheckIn(
+          reported.recordingId,
+          key,
+          reported,
+          reported.observationsV1,
+        ).value
+      : undefined;
   const journalFacts = [
     fact(
       "Дневник: замеченные паузы дыхания",
-      flag(reported?.witnessedBreathingPause),
+      flag(reportedFlag("witnessedBreathingPause")),
     ),
-    fact("Дневник: пробуждение с удушьем", flag(reported?.gaspingOrChoking)),
-    fact("Дневник: дневная сонливость", flag(reported?.daytimeSleepiness)),
-    fact("Дневник: утренняя головная боль", flag(reported?.morningHeadache)),
+    fact(
+      "Дневник: пробуждение с удушьем",
+      flag(reportedFlag("gaspingOrChoking")),
+    ),
+    fact(
+      "Дневник: дневная сонливость",
+      flag(reportedFlag("daytimeSleepiness")),
+    ),
+    fact(
+      "Дневник: утренняя головная боль",
+      flag(reportedFlag("morningHeadache")),
+    ),
   ];
   const usableRecord =
     recording &&
@@ -277,10 +296,10 @@ export function buildClinicalSummary({
   const signs =
     threeClinicalGroups.some(Boolean) ||
     answers.excessiveDaytimeSleepiness === true ||
-    reported?.witnessedBreathingPause === true ||
-    reported?.gaspingOrChoking === true ||
-    reported?.daytimeSleepiness === true ||
-    reported?.morningHeadache === true ||
+    reportedFlag("witnessedBreathingPause") === true ||
+    reportedFlag("gaspingOrChoking") === true ||
+    reportedFlag("daytimeSleepiness") === true ||
+    reportedFlag("morningHeadache") === true ||
     snore.length > 0 ||
     respiratory.length > 0;
   const status = aasmAdultCriteriaMet

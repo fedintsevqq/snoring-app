@@ -199,3 +199,11 @@ test("actual concurrent edits survive a programmatic profile or alarm submission
   assert.equal(visible.alarm.time, "06:45");
   assert.equal(visible.bedroomMode, "partner");
 });
+
+test("explicitly disabling morning check-in persists as a settings patch", () => {
+  const baseline = structuredClone(DEFAULT_SETTINGS);
+  const disabled = { ...baseline, morningCheckInQuestions: [] };
+  assert.deepEqual(settingsPatchBetween(baseline, disabled), {
+    morningCheckInQuestions: [],
+  });
+});

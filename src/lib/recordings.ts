@@ -1,4 +1,10 @@
 import {
+  normalizeCheckIn,
+  normalizeCheckInQuestions,
+  type CheckInKey,
+  type MorningCheckIn,
+} from "./morning-check-in";
+import {
   isStudioAlarmSound,
   type StudioAlarmSound,
 } from "./studio-alarm-audio";
@@ -132,6 +138,7 @@ export const SLEEP_DEVICE_OPTIONS = [
 export type SleepDeviceId = (typeof SLEEP_DEVICE_OPTIONS)[number]["id"];
 
 export type NightJournal = {
+  observationsV1?: MorningCheckIn;
   recordingId: string;
   eveningVitals?: Vitals;
   morningVitals?: Vitals;
@@ -186,6 +193,7 @@ export type AlarmSettings = {
   extraSchedules?: AlarmSchedule[];
 };
 export type AppSettings = {
+  morningCheckInQuestions?: CheckInKey[];
   bedroomMode: BedroomMode;
   deviceId: string;
   bitrate: number;
@@ -1426,8 +1434,10 @@ function normalizeJournal(
   const rested = value.rested;
   const position = value.position;
   const updatedAt = value.updatedAt;
+  const observationsV1 = normalizeCheckIn(value.observationsV1, recordingId);
   return {
     recordingId,
+    ...(observationsV1 ? { observationsV1 } : {}),
     ...(isValidVitals(value.eveningVitals)
       ? { eveningVitals: value.eveningVitals }
       : {}),
@@ -1509,6 +1519,8 @@ export async function saveJournal(
       throw new Error("Проверьте давление и пульс в дневнике.");
   }
   const normalized = normalizeJournal(journal, journal.recordingId);
+  if (journal.observationsV1 !== undefined && !normalized?.observationsV1)
+    throw new Error("Ответы утреннего чек-ина имеют неверный формат.");
   if (!normalized) throw new Error("Данные дневника имеют неверный формат.");
   const expectedVersion =
     Number.isFinite(expectedUpdatedAt) &&
@@ -1538,10 +1550,24 @@ export async function saveJournal(
         tx.abort();
         return;
       }
+      if (
+        current?.observationsV1 &&
+        normalized.observationsV1 &&
+        normalized.observationsV1.updatedAt < current.observationsV1.updatedAt
+      ) {
+        failure = new Error(
+          "Ответы чек-ина изменились. Откройте дневник заново.",
+        );
+        tx.abort();
+        return;
+      }
       tx.objectStore("journal").put(
         current
           ? {
               ...normalized,
+              ...(!normalized.observationsV1 && current.observationsV1
+                ? { observationsV1: current.observationsV1 }
+                : {}),
               updatedAt: Math.max(normalized.updatedAt, current.updatedAt + 1),
             }
           : normalized,
@@ -1758,6 +1784,13 @@ function normalizeSettingsValue(stored: unknown): AppSettings {
   const snoreThreshold = value.snoreThreshold;
   return {
     bedroomMode: normalizeBedroomMode(value.bedroomMode),
+    ...(value.morningCheckInQuestions !== undefined
+      ? {
+          morningCheckInQuestions: normalizeCheckInQuestions(
+            value.morningCheckInQuestions,
+          ),
+        }
+      : {}),
     deviceId:
       typeof value.deviceId === "string"
         ? value.deviceId

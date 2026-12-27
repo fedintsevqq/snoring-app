@@ -1545,6 +1545,14 @@
     inset 0 -1px 0 rgba(150, 170, 215, 0.12);
   isolation: isolate;
 }
+/* When the native Android IME actually contracts the viewport, do not place
+   the floating dock between the focused field and the keyboard. */
+.native-android[data-native-android-ime="true"] .mobile-glass-tabs {
+  display: none;
+}
+.native-android[data-native-android-ime="true"] {
+  scroll-padding-bottom: 12px;
+}
 /* WKWebView expanded the accessibility hit rectangles of each tab to the
    ancestor backdrop's blur bounds (overlapping 242px frames in a 390px
    viewport). Native iOS keeps the tinted glass silhouette, highlights and

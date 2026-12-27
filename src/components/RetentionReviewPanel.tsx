@@ -166,9 +166,9 @@ export function RetentionReviewPanel({
         </p>
         <fieldset aria-label="Минимальный возраст записи">
           <legend>Хранить не менее</legend>
-          <div className="record-buttons">
+          <div className="retention-age-options">
             {([7, 30, 90] as const).map((value) => (
-              <label key={value} className="settings-control">
+              <label key={value} className="retention-age-choice">
                 <input
                   type="radio"
                   name={id}

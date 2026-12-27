@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createStaticServer } from "../../scripts/serve.mjs";
 import { responsiveProfiles } from "./profiles.mjs";
 import { createHttpsLoopback } from "./https-loopback.mjs";
+import { PREVIEW_ERROR_PATTERN } from "./preview-status.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const studioTracks = JSON.parse(
@@ -1170,12 +1171,12 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       await play.click();
       try {
         await page.waitForFunction(
-          (n) =>
-            window.__responsiveGuard.audio.starts.length > n ||
-            !!document
-              .querySelector(".alarm-status")
-              ?.textContent?.match(/Не удалось воспроизвести|недоступна/),
-          before.starts.length,
+          ({ starts, errorPattern }) =>
+            window.__responsiveGuard.audio.starts.length > starts ||
+            new RegExp(errorPattern, "i").test(
+              document.querySelector(".alarm-status")?.textContent ?? "",
+            ),
+          { starts: before.starts.length, errorPattern: PREVIEW_ERROR_PATTERN },
           { timeout: 7500 },
         );
       } catch (error) {

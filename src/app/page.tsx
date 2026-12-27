@@ -66,6 +66,7 @@ import { UnifiedVitalsTimeline } from "@/components/UnifiedVitalsTimeline";
 import { nightClockLabel, nightTimelineTime } from "@/lib/audio-timeline";
 import { recordingDurationMetric } from "@/lib/recording-duration-display";
 import { MobileTabBar } from "@/components/MobileTabBar";
+import { bindNativeAndroidIme } from "./native-android-ime";
 import { JournalFactorIcon } from "@/components/JournalFactorIcon";
 import { AuroraBrandMark, AuroraIcon } from "@/components/AuroraIcon";
 import { MobileNightRecorder } from "@/components/MobileNightRecorder";
@@ -355,6 +356,11 @@ export default function Home() {
   // Native Android WebView needs a conservative compositing path; do not
   // change iOS Liquid Glass or ordinary Android browser rendering.
   const nativeAndroid = nativeMobile && /Android/i.test(navigator.userAgent);
+  useEffect(() => {
+    if (!nativeAndroid) return;
+    const root = document.getElementById("home");
+    if (root) return bindNativeAndroidIme(root);
+  }, [nativeAndroid]);
   const desktopNativeServices = isTauri() && !nativeMobile;
   const macNativeServices = usesMacNativeServices(
     isTauri() && !nativeMobile,

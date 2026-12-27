@@ -1,7 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { VoxMascot } from "./VoxMascot";
-import { VoxMedicalHelpPanel } from "./VoxMedicalHelpPanel";
+import {
+  VoxMedicalHelpPanel,
+  VoxExplicitSafetyQaPanel,
+} from "./VoxMedicalHelpPanel";
 import { buildVoxBrief } from "@/lib/vox-assistant";
 import { getVoxSafetyResponse } from "@/lib/vox-safety";
 import { snoreAnalysisAttribution } from "@/lib/snore-analysis-attribution";
@@ -101,7 +104,7 @@ function useVoxVisibility(ref: React.RefObject<HTMLElement | null>) {
   return visible;
 }
 
-export function VoxAssistantPanel({
+function VoxAssistantPanelDefault({
   recordings,
   journals,
   onOpenNight,
@@ -440,4 +443,12 @@ export function VoxAssistantPanel({
       </p>
     </section>
   );
+}
+
+export function VoxAssistantPanel(
+  props: React.ComponentProps<typeof VoxAssistantPanelDefault>,
+) {
+  if (process.env.NEXT_PUBLIC_VOX_EXPLICIT_SAFETY_QA === "1")
+    return <VoxExplicitSafetyQaPanel />;
+  return <VoxAssistantPanelDefault {...props} />;
 }

@@ -1,5 +1,14 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  qaSafetyBrowserSnapshot,
+  qaSafetyServerSnapshot,
+  qaSafetySubscribe,
+  qaSafetyDispatch,
+  qaSafetyPrepareConfirmation,
+  qaSafetyForgetConfirmation,
+  type QaSafetyAction,
+} from "@/lib/vox-explicit-safety-qa";
 import { retrieveVoxKnowledge } from "@/lib/vox-retrieval";
 import { VoxResearchFeedPanel } from "./VoxResearchFeedPanel";
 import {
@@ -404,6 +413,316 @@ export function VoxMedicalHelpPanel({
         </div>
       </details>
       <VoxResearchFeedPanel />
+    </section>
+  );
+}
+
+/** Local QA-only explicit safety surface. No model, personal data or device actions.
+ * This intentionally replaces normal Vox conversation only in an explicitly
+ * configured QA build. Never release with that flag enabled. */
+export function VoxExplicitSafetyQaPanel() {
+  const state = useSyncExternalStore(
+    qaSafetySubscribe,
+    qaSafetyBrowserSnapshot,
+    qaSafetyServerSnapshot,
+  );
+  const [topic, setTopic] = useState<Knowledge | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const pendingRegion = useRef<HTMLDivElement>(null);
+  const qaRoot = useRef<HTMLElement>(null);
+  const lastChoice = useRef<HTMLButtonElement | null>(null);
+  const apply = (action: QaSafetyAction, event: Event) =>
+    qaSafetyDispatch(action, event);
+  // Focus the non-activating prompt, not the confirm button. A held Enter
+  // from sign selection cannot implicitly confirm. Fresh Tab/activation
+  // is required; release-driven keyboard confirmation below.
+  useEffect(() => {
+    qaSafetyForgetConfirmation();
+    if (state.pending) pendingRegion.current?.focus({ preventScroll: true });
+    return qaSafetyForgetConfirmation;
+  }, [state.pending]);
+  const response = state.confirmed
+    ? getVoxUrgentHelp(state.confirmed)
+    : state.mode === "refusal"
+      ? getVoxSafetyResponse("diagnose me")
+      : null;
+  const cancel = (event: Event) => {
+    if (!state.pending || !event.isTrusted) return;
+    apply(
+      { type: "cancel", revision: state.revision, token: state.pending.token },
+      event,
+    );
+    const previous = lastChoice.current;
+    const origin = previous?.isConnected
+      ? previous
+      : qaRoot.current?.querySelector<HTMLButtonElement>(
+          '[data-qa-sign="' + state.pending.signId + '"]',
+        );
+    origin?.focus();
+  };
+  const confirm = (event: Event) => {
+    if (state.pending)
+      apply(
+        {
+          type: "confirm",
+          revision: state.revision,
+          signId: state.pending.signId,
+          token: state.pending.token,
+        },
+        event,
+      );
+  };
+  return (
+    <section
+      ref={qaRoot}
+      className="vox-card vox-medical-help"
+      aria-label="Вокс — проверка явного выбора"
+      data-vox-qa="explicit-safety"
+    >
+      <h2>Вокс · QA-проверка</h2>
+      <p className="vox-medical-note">
+        Экспериментальный интерфейс. Не медицинская диагностика.
+      </p>
+      <aside
+        className="vox-medical-safety"
+        aria-label="Сведения о срочной помощи"
+      >
+        <h3>Нужна срочная помощь?</h3>
+        <p data-qa-conditional-fallback>{VOX_SAFETY_FALLBACK}</p>
+        <p>Не ждите подтверждения в приложении, чтобы обратиться за помощью.</p>
+      </aside>
+      {response && (
+        <div
+          className="vox-medical-answer"
+          role={state.confirmed ? "alert" : "status"}
+        >
+          {state.confirmed && (
+            <p className="vox-medical-note">
+              Последнее подтверждение пользователя. Вокс не отслеживает
+              состояние в реальном времени.
+            </p>
+          )}
+          <h3>{response.title}</h3>
+          <p>{response.message}</p>
+          <Sources ids={response.sourceIds} />
+        </div>
+      )}
+      <div
+        role="group"
+        aria-label="Тревожные признаки"
+        className="vox-medical-signs"
+      >
+        {VOX_URGENT_SIGNS.map((sign) => (
+          <button
+            key={sign.id}
+            className="vox-question"
+            type="button"
+            data-qa-sign={sign.id}
+            data-qa-revision={state.revision}
+            aria-pressed={
+              state.pending?.signId === sign.id || state.confirmed === sign.id
+            }
+            onClick={(event) => {
+              if (!event.nativeEvent.isTrusted) return;
+              lastChoice.current = event.currentTarget;
+              setTopic(null);
+              apply(
+                { type: "choose", revision: state.revision, signId: sign.id },
+                event.nativeEvent,
+              );
+            }}
+          >
+            {sign.label}
+          </button>
+        ))}
+      </div>
+      {state.pending && (
+        <div
+          ref={pendingRegion}
+          tabIndex={-1}
+          role="group"
+          className="vox-medical-answer"
+          data-qa-pending
+          data-qa-revision={state.revision}
+          data-qa-token={state.pending.token}
+          aria-label="Подтверждение текущего признака"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && event.nativeEvent.isTrusted) {
+              event.preventDefault();
+              cancel(event.nativeEvent);
+            }
+          }}
+        >
+          <p>
+            {
+              VOX_URGENT_SIGNS.find((sign) => sign.id === state.pending?.signId)
+                ?.label
+            }
+          </p>
+          <button
+            type="button"
+            className="vox-action"
+            data-qa-confirm
+            data-qa-revision={state.revision}
+            data-qa-token={state.pending.token}
+            data-qa-sign-id={state.pending.signId}
+            onBlur={qaSafetyForgetConfirmation}
+            onPointerCancel={qaSafetyForgetConfirmation}
+            onPointerDown={(event) =>
+              qaSafetyPrepareConfirmation(event.nativeEvent)
+            }
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                qaSafetyPrepareConfirmation(event.nativeEvent);
+              }
+            }}
+            onKeyUp={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                confirm(event.nativeEvent);
+              }
+            }}
+            onClick={(event) => confirm(event.nativeEvent)}
+          >
+            Подтверждаю: это происходит сейчас
+          </button>
+          <button
+            type="button"
+            className="vox-action"
+            data-qa-cancel
+            data-qa-revision={state.revision}
+            data-qa-token={state.pending.token}
+            onClick={(event) => cancel(event.nativeEvent)}
+          >
+            Отмена
+          </button>
+        </div>
+      )}
+      <button
+        className="vox-action"
+        type="button"
+        data-qa-reassess
+        data-qa-revision={state.revision}
+        onClick={(event) => {
+          if (!event.nativeEvent.isTrusted) return;
+          setTopic(null);
+          apply(
+            { type: "reassess", revision: state.revision },
+            event.nativeEvent,
+          );
+        }}
+      >
+        Не знаю / сейчас не подтверждаю
+      </button>
+      {!state.confirmed && !state.pending && (
+        <>
+          <form
+            className="vox-question-form"
+            data-qa-text
+            data-qa-revision={state.revision}
+            autoComplete="off"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (field.current) {
+                field.current.value = "";
+                field.current.blur();
+              }
+              if (!event.nativeEvent.isTrusted) return;
+              setTopic(null);
+              apply(
+                { type: "unknown", revision: state.revision },
+                event.nativeEvent,
+              );
+            }}
+          >
+            <label>
+              Уточнить вопрос
+              <input
+                ref={field}
+                type="text"
+                maxLength={160}
+                enterKeyHint="search"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+              />
+            </label>
+            <button type="submit" className="vox-action">
+              Уточнить
+            </button>
+            <p>
+              Свободный текст не оценивает безопасность. Выберите признак или
+              общую тему.
+            </p>
+          </form>
+          <div className="vox-actions">
+            <button
+              className="vox-action"
+              type="button"
+              data-qa-refusal
+              data-qa-revision={state.revision}
+              onClick={(event) => {
+                if (!event.nativeEvent.isTrusted) return;
+                setTopic(null);
+                apply(
+                  { type: "refusal", revision: state.revision },
+                  event.nativeEvent,
+                );
+              }}
+            >
+              Личное медицинское решение
+            </button>
+            <button
+              className="vox-action"
+              type="button"
+              data-qa-education
+              data-qa-revision={state.revision}
+              onClick={(event) => {
+                if (!event.nativeEvent.isTrusted) return;
+                setTopic(null);
+                apply(
+                  { type: "education", revision: state.revision },
+                  event.nativeEvent,
+                );
+              }}
+            >
+              Общие сведения
+            </button>
+          </div>
+          {state.mode === "education" && (
+            <div
+              className="vox-medical-topics"
+              role="group"
+              aria-label="Темы медицинской справки"
+            >
+              {VOX_KNOWLEDGE_TOPICS.map((card) => (
+                <button
+                  key={card.id}
+                  className="vox-question"
+                  type="button"
+                  aria-pressed={topic?.id === card.id}
+                  onClick={(event) => {
+                    if (event.nativeEvent.isTrusted)
+                      setTopic(getVoxKnowledge(card.id));
+                  }}
+                >
+                  {card.title}
+                </button>
+              ))}
+              {topic && (
+                <div className="vox-medical-answer" aria-live="polite">
+                  <h3>{topic.title}</h3>
+                  <p>{topic.summary}</p>
+                  <p>{topic.limitations}</p>
+                  <p>Это не диагноз и не медицинское назначение.</p>
+                  <Sources ids={topic.sourceIds} />
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }

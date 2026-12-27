@@ -3335,6 +3335,38 @@ button {
   font-size: 12px;
   line-height: 1.6;
 }
+/* Retention choices are whole clickable labels, not shrinkable record buttons.
+   Wrap in narrow settings columns (including the 768px minimum desktop). */
+.retention-age-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.retention-age-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  box-sizing: border-box;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.retention-age-choice input {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+}
+.retention-age-choice:focus-within {
+  outline: 2px solid #bcaaff;
+  outline-offset: 2px;
+}
 .cardio-disclosure-panel[hidden] {
   display: none !important;
 }

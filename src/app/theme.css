@@ -3690,3 +3690,19 @@ button {
     white-space: normal;
   }
 }
+
+/* Fixed web/desktop sidebars must own their scroll range. A compact native
+   window's client area is shorter than its outer frame, and the navigation
+   must not depend on scrolling the page behind the drawer. Native mobile tabs
+   are separate. Preserve every section and let the browser reveal focused controls. */
+.app-shell:not(.native-mobile) > .sidebar {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 10px;
+}
+.app-shell:not(.native-mobile)
+  > .sidebar
+  > :is(.brand, .workspace, .side-nav, .sidebar-bottom) {
+  flex-shrink: 0;
+}

@@ -1829,6 +1829,90 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
             tabLayout,
           );
         if (profile.width <= 360) await capture("mobile-tab-labels");
+      } else {
+        const drawer = await menu().isVisible();
+        if (drawer && (await menu().getAttribute("aria-expanded")) !== "true")
+          await menu().click();
+        const sidebar = page.locator(".sidebar");
+        await page.waitForFunction(
+          () =>
+            document.querySelector(".sidebar")?.getBoundingClientRect().left >=
+            -1,
+        );
+        const settingsEntry = webNav().getByRole("button", {
+          name: "Настройки",
+          exact: true,
+        });
+        await settingsEntry.focus();
+        const focusGeometry = await settingsEntry.evaluate((entry) => {
+          const box = entry.getBoundingClientRect();
+          const side = entry.closest(".sidebar").getBoundingClientRect();
+          const hit = document.elementFromPoint(
+            box.left + box.width / 2,
+            box.top + box.height / 2,
+          );
+          return {
+            focused: document.activeElement === entry,
+            height: box.height,
+            top: box.top,
+            bottom: box.bottom,
+            sideTop: side.top,
+            sideBottom: side.bottom,
+            hit: hit === entry || entry.contains(hit),
+          };
+        });
+        check(
+          focusGeometry.focused &&
+            focusGeometry.height >= 44 &&
+            focusGeometry.top >= Math.max(0, focusGeometry.sideTop) - 1 &&
+            focusGeometry.bottom <=
+              Math.min(profile.height, focusGeometry.sideBottom) + 1 &&
+            focusGeometry.hit,
+          "Sidebar Settings is fully visible and hittable on keyboard focus",
+          focusGeometry,
+        );
+        const footerGeometry = await sidebar.evaluate((side) => {
+          side.scrollTop = side.scrollHeight;
+          const bounds = side.getBoundingClientRect();
+          const footer = side
+            .querySelector(".sidebar-foot")
+            .getBoundingClientRect();
+          const profileLink = side
+            .querySelector(".profile-row")
+            .getBoundingClientRect();
+          return {
+            scrollTop: side.scrollTop,
+            scrollHeight: side.scrollHeight,
+            clientHeight: side.clientHeight,
+            overflowY: getComputedStyle(side).overflowY,
+            footerBottom: footer.bottom,
+            profileTop: profileLink.top,
+            bottom: bounds.bottom,
+            top: bounds.top,
+          };
+        });
+        check(
+          footerGeometry.overflowY === "auto" &&
+            (footerGeometry.scrollHeight <= footerGeometry.clientHeight + 1 ||
+              footerGeometry.scrollTop > 0) &&
+            footerGeometry.footerBottom <= footerGeometry.bottom + 1 &&
+            footerGeometry.profileTop >= footerGeometry.top - 1,
+          "Sidebar has independent scroll and exposes the lower profile/footer without clipping",
+          footerGeometry,
+        );
+        await sidebar.evaluate((side) => {
+          side.scrollTop = 0;
+        });
+        if (drawer) {
+          await page.keyboard.press("Escape");
+          check(
+            (await menu().getAttribute("aria-expanded")) === "false" &&
+              (await menu().evaluate(
+                (button) => document.activeElement === button,
+              )),
+            "Drawer Escape closes and restores menu-button focus",
+          );
+        }
       }
       await exerciseSleepPlanner();
       await navigate(

@@ -13,7 +13,24 @@ test("Android generated manifest disables cloud backup and device transfer, idem
   try {
     const main = join(root, "src-tauri/gen/android/app/src/main");
     const manifest = join(main, "AndroidManifest.xml");
-    await mkdir(main, { recursive: true });
+    const activity = join(main, "java/net/xrapa/hrapanet/MainActivity.kt");
+    await mkdir(join(main, "java/net/xrapa/hrapanet"), { recursive: true });
+    await writeFile(
+      activity,
+      `package net.xrapa.hrapanet
+
+import android.os.Bundle
+import androidx.activity.enableEdgeToEdge
+
+class MainActivity : TauriActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+    // Preserve generated/custom lifecycle code.
+  }
+}
+`,
+    );
     await writeFile(
       manifest,
       '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:allowBackup="true" android:label="XrapaNet"><activity android:name=".MainActivity" /></application></manifest>',
@@ -24,6 +41,22 @@ test("Android generated manifest disables cloud backup and device transfer, idem
     assert.match(first, /android:fullBackupContent="false"/);
     assert.match(first, /android:dataExtractionRules="@xml\/xrapa_no_backup"/);
     assert.match(first, /android:name="\.MainActivity"/);
+    assert.match(first, /android:windowSoftInputMode="adjustResize"/);
+    const kotlin = await readFile(activity, "utf8");
+    assert.match(kotlin, /package net\.xrapa\.hrapanet/);
+    assert.match(kotlin, /super\.onCreate\(savedInstanceState\)/);
+    assert.match(kotlin, /Preserve generated\/custom lifecycle code/);
+    assert.match(kotlin, /SystemBarStyle\.dark\(Color\.TRANSPARENT\)/);
+    assert.match(kotlin, /findViewById<View>\(android\.R\.id\.content\)/);
+    assert.match(
+      kotlin,
+      /WindowInsetsCompat\.Type\.systemBars\(\) or[\s\S]*WindowInsetsCompat\.Type\.displayCutout\(\) or[\s\S]*WindowInsetsCompat\.Type\.ime\(\)/,
+    );
+    assert.match(kotlin, /baseLeft \+ safe\.left/);
+    assert.match(kotlin, /baseBottom \+ safe\.bottom/);
+    assert.match(kotlin, /WindowInsetsCompat\.CONSUMED/);
+    assert.match(kotlin, /ViewCompat\.requestApplyInsets/);
+    assert.match(kotlin, /SOFT_INPUT_ADJUST_RESIZE/);
     const rules = await readFile(
       join(main, "res/xml/xrapa_no_backup.xml"),
       "utf8",
@@ -38,6 +71,7 @@ test("Android generated manifest disables cloud backup and device transfer, idem
     );
     execFileSync(process.execPath, [androidScript], { cwd: root });
     assert.equal(await readFile(manifest, "utf8"), first);
+    assert.equal(await readFile(activity, "utf8"), kotlin);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

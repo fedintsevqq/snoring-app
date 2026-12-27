@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 
 const MAX_BYTES = 800 * 1024 * 1024;
 const MIB = 1024 * 1024;
+// scripts/serve.mjs accepts upload blocks up to 8 MiB.
+const MAX_CHUNK_BYTES = 8 * MIB;
 
 type ApiResponse = {
   error?: string;
@@ -65,10 +67,19 @@ export function ArchiveUploader({
         filename: file.name,
         size: file.size,
       });
-      if (!start.uploadId || !start.chunkBytes)
+      if (typeof start?.uploadId !== "string" || !start.uploadId.trim())
         throw new Error("Сервер не подтвердил начало загрузки.");
+      // A valid identifier must be retained for abort even when the remaining
+      // start metadata is malformed. Never enter the loop with arbitrary sizes.
       uploadId = start.uploadId;
       const chunkBytes = start.chunkBytes;
+      if (
+        typeof chunkBytes !== "number" ||
+        !Number.isSafeInteger(chunkBytes) ||
+        chunkBytes <= 0 ||
+        chunkBytes > MAX_CHUNK_BYTES
+      )
+        throw new Error("Сервер не подтвердил начало загрузки.");
       const chunkCount = Math.ceil(file.size / chunkBytes);
       for (let index = 0; index < chunkCount; index += 1) {
         const from = index * chunkBytes;

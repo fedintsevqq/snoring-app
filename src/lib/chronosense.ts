@@ -19,6 +19,19 @@ export const sessionBiometricsProvider: ChronoSenseDataProvider = {
   getBiometrics: (recording) => recording.biometrics ?? [],
 };
 
+// Keep the same input bounds for imports and external wearable providers.
+const validHeartRate = (value: unknown): value is number =>
+  typeof value === "number" &&
+  Number.isFinite(value) &&
+  value >= 20 &&
+  value <= 250;
+
+const validSpo2 = (value: unknown): value is number =>
+  typeof value === "number" &&
+  Number.isFinite(value) &&
+  value >= 50 &&
+  value <= 100;
+
 /**
  * Accepts the native BiometricSample[] format and Health Auto Export JSON.
  * Invalid timestamps/values are discarded; all retained timestamps are epoch ms.
@@ -69,28 +82,38 @@ export function createJsonBiometricsProvider(
     item.result;
   const normalizeStage = (value: unknown): string | undefined => {
     if (typeof value !== "string") return undefined;
-    const text = value.toLowerCase();
-    if (text.includes("rem")) return "REM";
-    if (
-      text.includes("deep") ||
-      text.includes("n3") ||
-      text.includes("stage 3")
-    )
-      return "deep";
-    if (
-      text.includes("core") ||
-      text.includes("n2") ||
-      text.includes("stage 2")
-    )
-      return "core";
-    if (
-      text.includes("light") ||
-      text.includes("n1") ||
-      text.includes("stage 1")
-    )
-      return "light";
-    if (text.includes("awake") || text.includes("wake")) return "awake";
-    if (text.includes("asleep") || text.includes("sleep")) return "asleep";
+    const text = value.trim().toLowerCase().replace(/[-_]+/g, " ");
+    // Exact known labels only. NREM, negated or unrecognized labels must not
+    // be misclassified as a specific stage by substring matching.
+    switch (text) {
+      case "rem":
+      case "rem sleep":
+      case "hkcategoryvaluesleepanalysisasleeprem":
+        return "REM";
+      case "deep":
+      case "n3":
+      case "stage 3":
+      case "hkcategoryvaluesleepanalysisasleepdeep":
+        return "deep";
+      case "core":
+      case "n2":
+      case "stage 2":
+      case "hkcategoryvaluesleepanalysisasleepcore":
+        return "core";
+      case "light":
+      case "n1":
+      case "stage 1":
+        return "light";
+      case "awake":
+      case "wake":
+      case "hkcategoryvaluesleepanalysisawake":
+        return "awake";
+      case "asleep":
+      case "sleep":
+      case "hkcategoryvaluesleepanalysisasleep":
+      case "hkcategoryvaluesleepanalysisasleepunspecified":
+        return "asleep";
+    }
     return value.slice(0, 100);
   };
   const fieldFor = (
@@ -206,24 +229,20 @@ export function createJsonBiometricsProvider(
     const sleepStage = normalizeStage(
       item.sleepStage ?? item.sleep_stage ?? item.stage,
     );
-    const validHeartRate =
-      heartRate !== undefined && heartRate >= 20 && heartRate <= 250
-        ? heartRate
-        : undefined;
-    const validSpo2 =
-      spo2 !== undefined && spo2 >= 50 && spo2 <= 100 ? spo2 : undefined;
+    const acceptedHeartRate = validHeartRate(heartRate) ? heartRate : undefined;
+    const acceptedSpo2 = validSpo2(spo2) ? spo2 : undefined;
     const validMotion =
       motion !== undefined && Math.abs(motion) < 1e6 ? motion : undefined;
     if (
-      validHeartRate === undefined &&
-      validSpo2 === undefined &&
+      acceptedHeartRate === undefined &&
+      acceptedSpo2 === undefined &&
       validMotion === undefined &&
       sleepStage === undefined
     )
       continue;
     const previous = byTimestamp.get(timestamp);
-    const mergedHeartRate = validHeartRate ?? previous?.heartRate;
-    const mergedSpo2 = validSpo2 ?? previous?.spo2;
+    const mergedHeartRate = acceptedHeartRate ?? previous?.heartRate;
+    const mergedSpo2 = acceptedSpo2 ?? previous?.spo2;
     const mergedMotion = validMotion ?? previous?.motion;
     const mergedSleepStage = sleepStage ?? previous?.sleepStage;
     byTimestamp.set(timestamp, {
@@ -313,8 +332,8 @@ export function analyzeChronoSenseNight(
         Number.isFinite(sample.timestamp) &&
         sample.timestamp >= recording.startedAt &&
         sample.timestamp < recording.startedAt + duration * 1_000 &&
-        (Number.isFinite(sample.heartRate) ||
-          Number.isFinite(sample.spo2) ||
+        (validHeartRate(sample.heartRate) ||
+          validSpo2(sample.spo2) ||
           Number.isFinite(sample.motion) ||
           typeof sample.sleepStage === "string"),
     )
@@ -363,22 +382,22 @@ export function analyzeChronoSenseNight(
       );
       const baselineHeartRate = average(
         baseline.flatMap((sample) =>
-          sample.heartRate === undefined ? [] : [sample.heartRate],
+          validHeartRate(sample.heartRate) ? [sample.heartRate] : [],
         ),
       );
       const nearbyHeartRate = average(
         nearby.flatMap((sample) =>
-          sample.heartRate === undefined ? [] : [sample.heartRate],
+          validHeartRate(sample.heartRate) ? [sample.heartRate] : [],
         ),
       );
       const baselineSpo2 = average(
         baseline.flatMap((sample) =>
-          sample.spo2 === undefined ? [] : [sample.spo2],
+          validSpo2(sample.spo2) ? [sample.spo2] : [],
         ),
       );
       const nearbySpo2 = average(
         nearby.flatMap((sample) =>
-          sample.spo2 === undefined ? [] : [sample.spo2],
+          validSpo2(sample.spo2) ? [sample.spo2] : [],
         ),
       );
       return {

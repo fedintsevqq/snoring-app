@@ -17,20 +17,36 @@ internal class NightStorage(private val root: File) {
     // The plugin calls recover before exposing a terminal session. Retain its
     // validated prefix so count/read/duration cannot expose corrupt suffixes.
     private var recoveredPrefix: Pair<String, Int>? = null
+
+    // java.io works on the plugin's Android API 21 minimum. Canonicalize the
+    // parent first (Android may alias /data/user paths), then reject a child
+    // whose resolved path leaves its exact expected slot.
+    private fun directChild(file: File, parent: File): Boolean = runCatching {
+        val expected = File(parent.canonicalFile, file.name)
+        expected.canonicalFile == expected.absoluteFile
+    }.getOrDefault(false)
+    private fun safeDirectory(): Boolean =
+        root.absoluteFile.parentFile?.let { directChild(root, it) } == true
+    private fun regularChild(file: File): Boolean =
+        file.parentFile?.let { directChild(file, it) } == true && file.isFile
+
     fun sessionDir(id: String): File {
         require(runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)) {
             "invalid_session"
         }
-        return File(root, id)
+        val dir = File(root, id)
+        check(safeDirectory() && directChild(dir, root)) { "invalid_directory" }
+        return dir
     }
     fun newSession(): String {
+        check(safeDirectory()) { "invalid_directory" }
         check(root.mkdirs() || root.isDirectory)
         check(root.usableSpace > 20L * 1024 * 1024) { "insufficient_storage" }
         val id = UUID.randomUUID().toString()
         check(sessionDir(id).mkdir())
         return id
     }
-    fun existing(): String? = root.listFiles()?.filter {
+    fun existing(): String? = if (!safeDirectory()) null else root.listFiles()?.filter {
         it.isDirectory && runCatching { sessionDir(it.name) == it }.getOrDefault(false)
     }?.maxByOrNull { it.lastModified() }?.name
     private fun chunkFile(id: String, index: Int, ext: String): File {
@@ -39,14 +55,18 @@ internal class NightStorage(private val root: File) {
     }
     fun createChunk(id: String, index: Int): RandomAccessFile {
         check(sessionDir(id).usableSpace > 20L * 1024 * 1024) { "insufficient_storage" }
-        return RandomAccessFile(chunkFile(id, index, "part"), "rw").apply {
-            check(length() == 0L)
+        val part = chunkFile(id, index, "part")
+        // Atomic exclusive creation rejects existing or dangling links,
+        // instead of opening a path that might refer outside this session.
+        check(directChild(part, sessionDir(id)) && part.createNewFile()) { "invalid_chunk" }
+        return RandomAccessFile(part, "rw").apply {
             write(header(0))
         }
     }
     fun commit(id: String, index: Int, file: RandomAccessFile) {
         val part = chunkFile(id, index, "part")
         val bytes = try {
+            check(regularChild(part)) { "invalid_chunk" }
             val n = ((file.length() - HEADER_BYTES).coerceIn(0, SEGMENT_BYTES.toLong()) / 2 * 2).toInt()
             file.setLength((HEADER_BYTES + n).toLong())
             file.seek(0)
@@ -58,12 +78,12 @@ internal class NightStorage(private val root: File) {
             check(part.delete() || !part.exists())
         } else {
             val target = chunkFile(id, index, "wav")
-            check(!target.exists() && part.renameTo(target)) { "commit_failed" }
+            check(directChild(target, sessionDir(id)) && !target.exists() && part.renameTo(target)) { "commit_failed" }
         }
     }
     private fun committedCount(id: String): Int {
         var i = 0
-        while (i < MAX_CHUNKS && chunkFile(id, i, "wav").isFile) i++
+        while (i < MAX_CHUNKS && regularChild(chunkFile(id, i, "wav"))) i++
         return i
     }
     fun count(id: String): Int =
@@ -76,6 +96,7 @@ internal class NightStorage(private val root: File) {
     fun read(id: String, index: Int): ByteArray {
         require(index in 0 until count(id)) { "unknown_chunk" }
         val file = chunkFile(id, index, "wav")
+        check(regularChild(file)) { "invalid_wav" }
         val n = payloadSize(file)
         return RandomAccessFile(file, "r").use { input ->
             val bytes = ByteArray(HEADER_BYTES + n)
@@ -86,28 +107,44 @@ internal class NightStorage(private val root: File) {
     }
     fun finish(id: String, error: String?) {
         val dir = sessionDir(id)
-        val part = File(dir, "finished.part")
-        RandomAccessFile(part, "rw").use {
-            it.setLength(0)
-            it.write((error ?: "stopped").toByteArray(Charsets.UTF_8))
-            it.fd.sync()
+        // A fresh exclusive temporary file cannot be a preexisting symlink.
+        // Rename replaces the marker itself, never writes through its target.
+        val part = File.createTempFile("finished-", ".part", dir)
+        try {
+            RandomAccessFile(part, "rw").use {
+                it.setLength(0)
+                it.write((error ?: "stopped").toByteArray(Charsets.UTF_8))
+                it.fd.sync()
+            }
+            check(part.renameTo(File(dir, "finished"))) { "status_commit_failed" }
+        } finally {
+            if (part.exists()) part.delete()
         }
-        check(part.renameTo(File(dir, "finished"))) { "status_commit_failed" }
     }
     fun recover(id: String): String? {
         val dir = sessionDir(id)
         recoveredPrefix = null
         val marker = File(dir, "finished")
-        val priorError = if (marker.isFile) {
+        val trustedMarker = regularChild(marker)
+        val priorError = if (!directChild(marker, dir) || (marker.exists() && !trustedMarker)) {
+            "recording_interrupted_invalid_marker"
+        } else if (trustedMarker) {
             require(marker.length() <= 128) { "invalid_status" }
-            marker.readText().takeUnless { it == "stopped" }
+            val state = marker.readText()
+            if (state == "stopped") null
+            else state.takeUnless { it.isBlank() } ?: "recording_interrupted_invalid_marker"
         } else {
             val index = committedCount(id)
+            var error = "recording_interrupted"
             if (index < MAX_CHUNKS) {
                 val part = chunkFile(id, index, "part")
-                if (part.isFile) commit(id, index, RandomAccessFile(part, "rw"))
+                if (!directChild(part, dir) || (part.exists() && !regularChild(part))) {
+                    error = "recording_interrupted_invalid_chunk"
+                } else if (regularChild(part)) {
+                    commit(id, index, RandomAccessFile(part, "rw"))
+                }
             }
-            "recording_interrupted"
+            error
         }
 
         // Validate lengths and canonical WAV headers, even after a clean
@@ -119,6 +156,7 @@ internal class NightStorage(private val root: File) {
         while (valid < physicalCount && previousWasFull) {
             val file = chunkFile(id, valid, "wav")
             val payload = runCatching {
+                check(regularChild(file)) { "invalid_wav" }
                 val size = payloadSize(file)
                 RandomAccessFile(file, "r").use { input ->
                     val actual = ByteArray(HEADER_BYTES)
@@ -137,7 +175,7 @@ internal class NightStorage(private val root: File) {
         val error = if (valid != wavFiles) "recording_interrupted_invalid_chunk" else priorError
         // Do not remove evidence or valid prefix on corruption. A failed
         // manifest update must not hide the recoverable audio either.
-        if (!marker.isFile || error != priorError) runCatching { finish(id, error) }
+        if (!trustedMarker || error != priorError) runCatching { finish(id, error) }
         return error
     }
     fun discard(id: String) {

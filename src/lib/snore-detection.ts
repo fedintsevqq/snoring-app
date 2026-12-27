@@ -342,7 +342,8 @@ export class SnoreEventTracker {
     if (
       !isValidModelScore(score) ||
       !Number.isFinite(startSecond) ||
-      startSecond < 0
+      startSecond < 0 ||
+      startSecond <= this.lastWindowStart
     )
       return;
     const windowGap = startSecond - this.lastWindowStart;
@@ -419,7 +420,8 @@ export class RespiratoryPatternTracker {
     if (
       !isValidModelScore(score) ||
       !Number.isFinite(startSecond) ||
-      startSecond < 0
+      startSecond < 0 ||
+      startSecond <= this.lastStart
     )
       return;
     const consecutive =

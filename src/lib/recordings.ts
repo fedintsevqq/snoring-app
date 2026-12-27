@@ -1166,6 +1166,20 @@ export async function getRecording(id: string) {
   return row ? normalizeRecording(row) : undefined;
 }
 
+/** Discard unsaved intervals and retain metadata for the audible part of a crossing event. */
+function clipToSavedAudio<T extends { startSecond: number; endSecond: number }>(
+  events: T[],
+  duration: number,
+): T[] {
+  return events
+    .filter((event) => event.startSecond < duration)
+    .map((event) => ({
+      ...event,
+      endSecond: Math.min(event.endSecond, duration),
+    }))
+    .filter((event) => event.endSecond > event.startSecond);
+}
+
 async function recoverIfStillStale(
   recordingId: string,
   now: number,
@@ -1194,13 +1208,26 @@ async function recoverIfStillStale(
         ),
         ...(current.snoreEvents
           ? {
-              snoreEvents: current.snoreEvents
-                .filter((event) => event.startSecond < current.duration)
-                .map((event) => ({
-                  ...event,
-                  endSecond: Math.min(event.endSecond, current.duration),
-                }))
-                .filter((event) => event.endSecond > event.startSecond),
+              snoreEvents: clipToSavedAudio(
+                current.snoreEvents,
+                current.duration,
+              ),
+            }
+          : {}),
+        ...(current.respiratoryAcousticEvents
+          ? {
+              respiratoryAcousticEvents: clipToSavedAudio(
+                current.respiratoryAcousticEvents,
+                current.duration,
+              ),
+            }
+          : {}),
+        ...(current.snoreReviewCandidates
+          ? {
+              snoreReviewCandidates: clipToSavedAudio(
+                current.snoreReviewCandidates,
+                current.duration,
+              ),
             }
           : {}),
         ...(current.snoreAnalysisStatus !== "unavailable"

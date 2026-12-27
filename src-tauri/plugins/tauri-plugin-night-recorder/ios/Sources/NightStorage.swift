@@ -181,7 +181,10 @@ final class NightStore {
         let dir = try directory(id)
         let manifest = try? JSONDecoder().decode(NightManifest.self,
             from: boundedFile(dir.appendingPathComponent("session.json"), max: 4096))
-        var recoveryError: String? = manifest?.state == "error" ? manifest?.error ?? "Native recording ended with an error." : nil
+        let explicitError = manifest?.error.flatMap { message in
+            message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : message
+        }
+        var recoveryError: String? = manifest?.state == "error" ? explicitError ?? "Native recording ended with an error." : nil
         if manifest?.state != "stopped" && manifest?.state != "error" {
             recoveryError = "Recording was interrupted before a clean stop. Only committed audio is recoverable."
         }

@@ -181,9 +181,9 @@ final class NightStore {
         let dir = try directory(id)
         let manifest = try? JSONDecoder().decode(NightManifest.self,
             from: boundedFile(dir.appendingPathComponent("session.json"), max: 4096))
-        var error: String? = manifest?.state == "error" ? manifest?.error ?? "Native recording ended with an error." : nil
+        var recoveryError: String? = manifest?.state == "error" ? manifest?.error ?? "Native recording ended with an error." : nil
         if manifest?.state != "stopped" && manifest?.state != "error" {
-            error = "Recording was interrupted before a clean stop. Only committed audio is recoverable."
+            recoveryError = "Recording was interrupted before a clean stop. Only committed audio is recoverable."
         }
         let present = Set(try fm.contentsOfDirectory(atPath: dir.path))
         var chunks = 0, frames = 0
@@ -201,17 +201,17 @@ final class NightStore {
                 guard index == 0 || frames == index * NightWav.framesPerChunk else { throw NightFailure.invalidWav }
                 chunks += 1; frames += count
             } catch {
-                error = "A native chunk was invalid. Only the contiguous valid prefix is recoverable."
+                recoveryError = "A native chunk was invalid. Only the contiguous valid prefix is recoverable."
                 break
             }
         }
         if present.filter({ $0.hasSuffix(".wav") }).count != chunks {
-            error = "A native chunk was missing or invalid. Only the contiguous valid prefix is recoverable."
+            recoveryError = "A native chunk was missing or invalid. Only the contiguous valid prefix is recoverable."
         }
-        let state = error == nil ? "stopped" : "error"
+        let state = recoveryError == nil ? "stopped" : "error"
         // A failed manifest update must not hide valid already-committed chunks.
-        try? writeManifest(id, NightManifest(state: state, error: error))
-        return NightSnapshot(id: id, state: state, chunks: chunks, frames: frames, error: error)
+        try? writeManifest(id, NightManifest(state: state, error: recoveryError))
+        return NightSnapshot(id: id, state: state, chunks: chunks, frames: frames, error: recoveryError)
     }
 
     func discard(_ id: String) throws {

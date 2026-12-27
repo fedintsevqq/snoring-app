@@ -897,15 +897,66 @@
   color: var(--alarm-panel-text, #344b3a);
   font-weight: 700;
 }
-.alarm-file-picker input {
+/* Keep the actual file input in the accessible label, while its Russian
+   face owns pointer activation and never exposes the OS-localized chrome. */
+.alarm-file-trigger {
+  display: grid;
+  position: relative;
+  min-width: 0;
+  min-height: 44px;
+  cursor: pointer;
+}
+.alarm-file-trigger input[type="file"] {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  min-height: 42px;
-  padding: 8px !important;
-  border: 1px solid var(--alarm-panel-border, #c9d4c9) !important;
-  border-radius: 8px !important;
-  background: var(--alarm-panel-input, #fff) !important;
-  color: var(--alarm-panel-text, #20372a) !important;
-  color-scheme: var(--alarm-panel-color-scheme, light);
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.alarm-file-trigger-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--alarm-panel-border, #c9d4c9);
+  border-radius: 12px;
+  background: var(--alarm-panel-input, #fff);
+  color: var(--alarm-panel-text, #20372a);
+  font-size: 13px;
+  font-weight: 650;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.alarm-file-trigger-face svg {
+  flex: none;
+  color: var(--alarm-panel-accent, #4f7959);
+}
+.alarm-file-trigger
+  input[type="file"]:focus-visible
+  + .alarm-file-trigger-face {
+  outline: 3px solid var(--alarm-panel-focus, #94b99b);
+  outline-offset: 3px;
+}
+.alarm-file-trigger input[type="file"]:disabled {
+  opacity: 0;
+}
+.alarm-file-trigger input[type="file"]:disabled + .alarm-file-trigger-face {
+  opacity: var(--alarm-panel-disabled-opacity, 0.58);
+  cursor: not-allowed;
+}
+@media (hover: hover) and (pointer: fine) {
+  .alarm-file-trigger:hover
+    input[type="file"]:not(:disabled)
+    + .alarm-file-trigger-face {
+    background: var(--alarm-panel-raised, #edf2e9);
+    border-color: var(--alarm-panel-accent, #4f7959);
+  }
 }
 .alarm-file-picker small {
   color: var(--alarm-panel-muted, #526757);
@@ -1031,11 +1082,6 @@
     --alarm-panel-primary-shadow,
     0 5px 13px rgba(53, 95, 73, 0.13)
   );
-}
-.alarm-panel .alarm-file-picker input::file-selector-button {
-  color: var(--alarm-panel-text, ButtonText);
-  background: var(--alarm-panel-raised, ButtonFace);
-  border-color: var(--alarm-panel-border, ButtonBorder);
 }
 .alarm-panel .settings-control,
 .alarm-extra-times > label {

@@ -198,7 +198,7 @@ test("Mac security help opens FileVault and audio export uses native save-dialog
     id: "desktop-export-night",
     startedAt: Date.now() - 86_400_000,
     duration: 60,
-    size: 16,
+    size: 0,
     mimeType: "audio/webm",
     status: "ready" as const,
     samples: [],

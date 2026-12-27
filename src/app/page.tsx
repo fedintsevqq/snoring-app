@@ -55,6 +55,8 @@ import {
   applyCheckInPatch,
   normalizeCheckInQuestions,
   CHECK_IN_QUESTIONS,
+  observedCheckIn,
+  type CheckInKey,
 } from "@/lib/morning-check-in";
 import { VoxAssistantPanel } from "@/components/VoxAssistantPanel";
 import { PersonalTrendEvidencePanel } from "@/components/PersonalTrendEvidencePanel";
@@ -408,6 +410,7 @@ export default function Home() {
   const [showAlarmPanel, setShowAlarmPanel] = useState(false);
   const [showMacSecurityHelp, setShowMacSecurityHelp] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
+  const [voxReportOpen, setVoxReportOpen] = useState(false);
   const [securitySettingsError, setSecuritySettingsError] = useState("");
   const [alarmStartIntent, setAlarmStartIntent] = useState(false);
   const [devices, setDevices] = useState<MicDevice[]>([]);
@@ -424,6 +427,9 @@ export default function Home() {
   } | null>(null);
   const [selectedNight, setSelectedNight] = useState<Recording | null>(null);
   const [playerUrl, setPlayerUrl] = useState<string | null>(null);
+  const [audioReadStatus, setAudioReadStatus] = useState<
+    "loading" | "available" | "unreadable" | "empty" | "partial"
+  >("loading");
   const [journalNight, setJournalNight] = useState<Recording | null>(null);
   const [skippedCheckInNight, setSkippedCheckInNight] = useState<string | null>(
     null,
@@ -1910,6 +1916,7 @@ export default function Home() {
   };
 
   const openNight = async (night: Recording) => {
+    setAudioReadStatus("loading");
     if (selectedNightRef.current) pauseAudioPlayback();
     const requestId = ++openNightRequestRef.current;
     selectedNightRef.current = night;
@@ -1917,13 +1924,23 @@ export default function Home() {
     try {
       const result = await exportRecording(night.id);
       if (requestId !== openNightRequestRef.current) return;
+      if (!result.blob.size) {
+        setAudioReadStatus("empty");
+        return;
+      }
+      if (result.audioIntegrity !== "matches-metadata") {
+        setAudioReadStatus("partial");
+        return;
+      }
+      setAudioReadStatus("available");
       const url = URL.createObjectURL(result.blob);
       previousUrlRef.current = url;
       setPlayerUrl(url);
     } catch {
       if (requestId !== openNightRequestRef.current) return;
+      setAudioReadStatus("unreadable");
       setNotice({
-        text: "Аудиозапись не удалось открыть. Возможно, она была удалена из хранилища браузера.",
+        text: "Не удалось прочитать сохранённые аудиофрагменты. Метаданные сохранены; запись можно оставить в истории.",
         tone: "error",
       });
     }
@@ -2019,7 +2036,18 @@ export default function Home() {
         });
         return;
       }
-      const fileName = recordingAudioFileName(night, result.blob.type);
+      const partial = result.audioIntegrity === "size-or-parts-mismatch";
+      if (
+        partial &&
+        !window.confirm(
+          "Размер или последовательность аудиофрагментов не совпадает с метаданными. Скачать доступные фрагменты без гарантии полноты и точной временной шкалы?",
+        )
+      )
+        return;
+      const standardName = recordingAudioFileName(night, result.blob.type);
+      const fileName = partial
+        ? standardName.replace(/(\.[^.]+)$/, "-доступные-фрагменты$1")
+        : standardName;
       await saveBlob(
         result.blob,
         fileName,
@@ -2559,7 +2587,29 @@ export default function Home() {
           <VoxAssistantPanel
             recordings={recordings}
             journals={journals}
+            asOf={now || undefined}
+            timeZone={localTrendTimeZone}
             onOpenNight={(night) => void openNight(night)}
+            onAction={(action) => {
+              if (action.id === "doctor") {
+                setVoxReportOpen(true);
+                setPage("trends");
+              } else if (action.id === "diary") {
+                const target = action.nightId
+                  ? recordings.find((item) => item.id === action.nightId)
+                  : latestReady;
+                if (target && target.status !== "recording")
+                  setJournalNight(target);
+                else setPage("journal");
+              } else if (
+                action.id === "record" ||
+                action.id === "settings" ||
+                action.id === "trends"
+              ) {
+                setVoxReportOpen(false);
+                setPage(action.id);
+              }
+            }}
           />
           {recordings.length > 0 && (
             <Disclosure title="Что изменилось · личная динамика">
@@ -3091,7 +3141,7 @@ export default function Home() {
         title="Динамика"
         subtitle="Акустические наблюдения, не диагноз."
       />
-      <Disclosure title="Отчёт за период для врача">
+      <Disclosure title="Отчёт за период для врача" defaultOpen={voxReportOpen}>
         <PeriodClinicalReportWithLocalHealth
           recordings={recordings}
           journals={journals}
@@ -4260,6 +4310,7 @@ export default function Home() {
           journal={journals[selectedNight.id]}
           cardio={selectedCardio}
           url={playerUrl}
+          audioReadStatus={audioReadStatus}
           audioRef={audioRef}
           onClose={pauseAudioPlayback}
           onDownload={() => downloadNight(selectedNight)}
@@ -5159,23 +5210,26 @@ function SoundTrend({ recordings }: { recordings: Recording[] }) {
 function JournalTags({ journal }: { journal: NightJournal }) {
   const evening = vitalsSummary(journal.eveningVitals),
     morning = vitalsSummary(journal.morningVitals);
+  const positive = (key: CheckInKey) =>
+    observedCheckIn(journal.recordingId, key, journal, journal.observationsV1)
+      .value === true;
   const tags = [
     [evening, "Вечер · " + evening, "vitals"],
     [morning, "Утро · " + morning, "vitals"],
-    [journal.alcohol, "Алкоголь", "alcohol"],
-    [journal.caffeine, "Кофеин", "caffeine"],
-    [journal.lateMeal, "Поздний ужин", "lateMeal"],
-    [journal.congestion, "Насморк", "congestion"],
-    [journal.nicotine, "Никотин", "nicotine"],
-    [journal.eveningExercise, "Спорт вечером", "eveningExercise"],
+    [positive("alcohol"), "Алкоголь", "alcohol"],
+    [positive("caffeine"), "Кофеин", "caffeine"],
+    [positive("lateMeal"), "Поздний ужин", "lateMeal"],
+    [positive("congestion"), "Насморк", "congestion"],
+    [positive("nicotine"), "Никотин", "nicotine"],
+    [positive("eveningExercise"), "Спорт вечером", "eveningExercise"],
     [
-      journal.witnessedBreathingPause,
+      positive("witnessedBreathingPause"),
       "Паузы дыхания",
       "witnessedBreathingPause",
     ],
-    [journal.gaspingOrChoking, "Удушье во сне", "gaspingOrChoking"],
-    [journal.daytimeSleepiness, "Дневная сонливость", "daytimeSleepiness"],
-    [journal.morningHeadache, "Головная боль утром", "morningHeadache"],
+    [positive("gaspingOrChoking"), "Удушье во сне", "gaspingOrChoking"],
+    [positive("daytimeSleepiness"), "Дневная сонливость", "daytimeSleepiness"],
+    [positive("morningHeadache"), "Головная боль утром", "morningHeadache"],
   ]
     .filter(([active]) => active)
     .map(([, label, factor]) => ({
@@ -5439,6 +5493,7 @@ function NightDetail({
   night,
   journal,
   url,
+  audioReadStatus,
   audioRef,
   onClose,
   onDownload,
@@ -5454,6 +5509,7 @@ function NightDetail({
   journal?: NightJournal;
   cardio?: { row?: CardioRow; insights: string[] };
   url: string | null;
+  audioReadStatus: "loading" | "available" | "unreadable" | "empty" | "partial";
   audioRef: React.RefObject<HTMLAudioElement | null>;
   onClose: () => void;
   onDownload: () => void;
@@ -5976,9 +6032,13 @@ function NightDetail({
           {!url && (
             <div className="night-empty-audio">
               <p>
-                {night.size
-                  ? "Аудио пока недоступно для воспроизведения."
-                  : "Аудиофайл этой ночи отсутствует. Сохранённые показатели и дневник остаются доступны."}
+                {audioReadStatus === "unreadable"
+                  ? "Не удалось прочитать сохранённые аудиофрагменты. Метаданные сохранены."
+                  : audioReadStatus === "partial"
+                    ? "Аудиофрагменты не совпадают с метаданными. Прослушивание по таймлайну отключено, чтобы не смещать время событий. Доступные фрагменты можно скачать отдельно."
+                    : audioReadStatus === "loading" && night.size
+                      ? "Проверяем доступность аудиофрагментов…"
+                      : "Аудиофайл этой ночи отсутствует. Сохранённые показатели и дневник остаются доступны."}
               </p>
               <button
                 type="button"
@@ -6350,7 +6410,10 @@ function NightDetail({
           </ul>
         )}
         <div className="night-cardio-groups">
-          <NightQualityPassportPanel night={night} />
+          <NightQualityPassportPanel
+            night={night}
+            audioReadStatus={audioReadStatus}
+          />
           <ClinicalScreeningPanel
             night={night}
             journal={journal}
@@ -6565,7 +6628,10 @@ function NightDetail({
             disabled={!night.size}
             onClick={onDownload}
           >
-            <Download size={14} /> Скачать аудио
+            <Download size={14} />{" "}
+            {audioReadStatus === "partial"
+              ? "Скачать доступные фрагменты"
+              : "Скачать аудио"}
           </button>
         </div>
       </section>
@@ -6634,6 +6700,37 @@ export function JournalEditor({
       setSaving(false);
     }
   };
+  const restedObservation = observedCheckIn(
+    journal.recordingId,
+    "rested",
+    journal,
+    journal.observationsV1,
+  );
+  const setRestedExplicit = (rested: number) =>
+    setJournal((current) => {
+      const prior = observedCheckIn(
+        current.recordingId,
+        "rested",
+        current,
+        current.observationsV1,
+      );
+      if (prior.source === "explicit-check-in" && prior.value === rested)
+        return current;
+      return {
+        ...current,
+        rested,
+        observationsV1: applyCheckInPatch({
+          recordingId: current.recordingId,
+          prior: current.observationsV1,
+          configuredKeys: ["rested"],
+          touched: { rested },
+          nowMs: Math.max(
+            Date.now(),
+            (current.observationsV1?.updatedAt ?? 0) + 1,
+          ),
+        }),
+      };
+    });
   const flag = (
     key:
       | "alcohol"
@@ -6647,39 +6744,54 @@ export function JournalEditor({
       | "daytimeSleepiness"
       | "morningHeadache",
     label: string,
-  ) => (
-    <button
-      key={key}
-      type="button"
-      className={`journal-flag ${journal[key] ? "checked" : ""}`}
-      disabled={saving}
-      aria-pressed={Boolean(journal[key])}
-      onClick={() =>
-        setJournal((current) => {
-          const next = !current[key];
-          return {
-            ...current,
-            [key]: next,
-            observationsV1: applyCheckInPatch({
-              recordingId: current.recordingId,
-              prior: current.observationsV1,
-              configuredKeys: [key],
-              touched: { [key]: next },
-              nowMs: Math.max(
-                Date.now(),
-                (current.observationsV1?.updatedAt ?? 0) + 1,
-              ),
-            }),
-          };
-        })
-      }
-    >
-      <JournalFactorIcon factor={key} /> <span>{label}</span>
-      {journal[key] && (
-        <Check size={14} className="journal-factor-check" aria-hidden="true" />
-      )}
-    </button>
-  );
+  ) => {
+    const active =
+      observedCheckIn(journal.recordingId, key, journal, journal.observationsV1)
+        .value === true;
+    return (
+      <button
+        key={key}
+        type="button"
+        className={`journal-flag ${active ? "checked" : ""}`}
+        disabled={saving}
+        aria-pressed={active}
+        onClick={() =>
+          setJournal((current) => {
+            const next =
+              observedCheckIn(
+                current.recordingId,
+                key,
+                current,
+                current.observationsV1,
+              ).value !== true;
+            return {
+              ...current,
+              [key]: next,
+              observationsV1: applyCheckInPatch({
+                recordingId: current.recordingId,
+                prior: current.observationsV1,
+                configuredKeys: [key],
+                touched: { [key]: next },
+                nowMs: Math.max(
+                  Date.now(),
+                  (current.observationsV1?.updatedAt ?? 0) + 1,
+                ),
+              }),
+            };
+          })
+        }
+      >
+        <JournalFactorIcon factor={key} /> <span>{label}</span>
+        {active && (
+          <Check
+            size={14}
+            className="journal-factor-check"
+            aria-hidden="true"
+          />
+        )}
+      </button>
+    );
+  };
   return (
     <div
       className="modal-backdrop"
@@ -6855,11 +6967,11 @@ export function JournalEditor({
           <label>
             Насколько отдохнули?{" "}
             <span className="rating-value">
-              {
-                ["Совсем нет", "Немного", "Средне", "Хорошо", "Отлично"][
-                  journal.rested - 1
-                ]
-              }
+              {typeof restedObservation.value === "number"
+                ? ["Совсем нет", "Немного", "Средне", "Хорошо", "Отлично"][
+                    restedObservation.value - 1
+                  ]
+                : "Не указано"}
             </span>
             <input
               disabled={saving}
@@ -6869,24 +6981,17 @@ export function JournalEditor({
               step="1"
               value={journal.rested}
               onChange={(event) =>
-                setJournal((current) => {
-                  const rested = Number(event.target.value);
-                  return {
-                    ...current,
-                    rested,
-                    observationsV1: applyCheckInPatch({
-                      recordingId: current.recordingId,
-                      prior: current.observationsV1,
-                      configuredKeys: ["rested"],
-                      touched: { rested },
-                      nowMs: Math.max(
-                        Date.now(),
-                        (current.observationsV1?.updatedAt ?? 0) + 1,
-                      ),
-                    }),
-                  };
-                })
+                setRestedExplicit(Number(event.currentTarget.value))
               }
+              onPointerUp={(event) =>
+                setRestedExplicit(Number(event.currentTarget.value))
+              }
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setRestedExplicit(Number(event.currentTarget.value));
+                }
+              }}
             />
           </label>
           <label>

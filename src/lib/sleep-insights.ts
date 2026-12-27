@@ -7,6 +7,12 @@ import {
   type SnoreEvent,
   type SoundSample,
 } from "./recordings";
+import {
+  observedCheckIn,
+  type CheckInKey,
+  type Observation,
+  type Rating,
+} from "./morning-check-in";
 
 export function getValidSoundSamples(recording: Recording): SoundSample[] {
   const duration =
@@ -313,13 +319,44 @@ export type SleepDiaryDeviceSummary = {
   label: string;
   nights: number;
   averageRested: number | null;
+  restedObservationCounts: ObservationCounts;
   fullyAnalyzedNights: number;
   candidateMarkersPerRecordedHour: number | null;
 };
 
+export type ObservationCounts = {
+  explicit: number;
+  legacy: number;
+  unknown: number;
+};
+const BREATHING_CONCERN_KEYS = [
+  "witnessedBreathingPause",
+  "gaspingOrChoking",
+  "daytimeSleepiness",
+] as const;
+const SYMPTOM_KEYS = [...BREATHING_CONCERN_KEYS, "morningHeadache"] as const;
+const diaryObservation = (
+  recordingId: string,
+  key: CheckInKey,
+  journal?: NightJournal,
+) => observedCheckIn(recordingId, key, journal, journal?.observationsV1);
+function observationCounts(rows: readonly Observation[]): ObservationCounts {
+  const counts = { explicit: 0, legacy: 0, unknown: 0 };
+  for (const obs of rows) {
+    if (obs.value === null) counts.unknown++;
+    else if (obs.source === "explicit-check-in") counts.explicit++;
+    else if (obs.source === "legacy-nondefault") counts.legacy++;
+    else counts.unknown++;
+  }
+  return counts;
+}
 export type SleepDiaryAnalytics = {
   journalNights: number;
   averageRested: number | null;
+  restedObservationCounts: ObservationCounts;
+  symptomObservationCounts: ObservationCounts;
+  breathingConcernKnownNights: number;
+  deviceUnknownNights: number;
   symptomNights: {
     witnessedBreathingPause: number;
     gaspingOrChoking: number;
@@ -344,45 +381,52 @@ export function getSleepDiaryAnalytics(
         recording.status !== "recording" &&
         Number.isFinite(recording.duration) &&
         recording.duration > 0 &&
-        journals[recording.id] !== undefined,
+        journals[recording.id]?.recordingId === recording.id,
     )
-    .map((recording) => ({ recording, journal: journals[recording.id] }));
-  const validRestEntries = entries.filter(
-    ({ journal }) =>
-      Number.isInteger(journal.rested) &&
-      journal.rested >= 1 &&
-      journal.rested <= 5,
-  );
+    .map((recording) => {
+      const journal = journals[recording.id];
+      const rested = diaryObservation(recording.id, "rested", journal);
+      const symptoms = Object.fromEntries(
+        SYMPTOM_KEYS.map((key) => [
+          key,
+          diaryObservation(recording.id, key, journal),
+        ]),
+      ) as Record<(typeof SYMPTOM_KEYS)[number], Observation>;
+      const devices = (journal.devicesUsed ?? []).filter((device) =>
+        SLEEP_DEVICE_OPTIONS.some((option) => option.id === device),
+      );
+      return { recording, journal, rested, symptoms, devices };
+    });
   const average = (values: number[]) =>
     values.length
       ? values.reduce((sum, value) => sum + value, 0) / values.length
       : null;
-  const symptomNights = {
-    witnessedBreathingPause: entries.filter(
-      ({ journal }) => journal.witnessedBreathingPause === true,
-    ).length,
-    gaspingOrChoking: entries.filter(
-      ({ journal }) => journal.gaspingOrChoking === true,
-    ).length,
-    daytimeSleepiness: entries.filter(
-      ({ journal }) => journal.daytimeSleepiness === true,
-    ).length,
-    morningHeadache: entries.filter(
-      ({ journal }) => journal.morningHeadache === true,
-    ).length,
-  };
+  const positive = (entry: (typeof entries)[number]) =>
+    BREATHING_CONCERN_KEYS.some((key) => entry.symptoms[key].value === true);
+  // A positive explicit or legacy observation counts. A negative night is
+  // ascertainable only when every question in the unchanged triad was answered no.
+  const knownConcern = (entry: (typeof entries)[number]) =>
+    positive(entry) ||
+    BREATHING_CONCERN_KEYS.every((key) => entry.symptoms[key].value === false);
+  const symptomNights = Object.fromEntries(
+    SYMPTOM_KEYS.map((key) => [
+      key,
+      entries.filter((entry) => entry.symptoms[key].value === true).length,
+    ]),
+  ) as SleepDiaryAnalytics["symptomNights"];
+  // Empty device arrays were persisted by the blank journal template; they
+  // cannot establish a deliberate "no device" response. Retain the null row
+  // for old consumers, but never count it as a selected device.
   const deviceSummaries: SleepDiaryDeviceSummary[] = [
     ...SLEEP_DEVICE_OPTIONS.map(({ id, label }) => ({ deviceId: id, label })),
-    { deviceId: null, label: "Без отмеченного устройства" },
+    { deviceId: null, label: "Сведения об устройстве отсутствуют" },
   ].map(({ deviceId, label }) => {
-    const group = entries.filter(({ journal }) =>
-      deviceId === null
-        ? journal.devicesUsed !== undefined && journal.devicesUsed.length === 0
-        : (journal.devicesUsed ?? []).includes(deviceId),
+    const group = entries.filter(
+      (entry) => deviceId !== null && entry.devices.includes(deviceId),
     );
     const rested = group
-      .map(({ journal }) => journal.rested)
-      .filter((value) => Number.isInteger(value) && value >= 1 && value <= 5);
+      .map((entry) => entry.rested.value)
+      .filter((value): value is Rating => typeof value === "number");
     const analyzed = group.filter(
       ({ recording }) =>
         recording.status === "ready" &&
@@ -403,6 +447,9 @@ export function getSleepDiaryAnalytics(
       label,
       nights: group.length,
       averageRested: average(rested),
+      restedObservationCounts: observationCounts(
+        group.map((entry) => entry.rested),
+      ),
       fullyAnalyzedNights: analyzed.length,
       candidateMarkersPerRecordedHour:
         recordedHours > 0 ? candidateMarkers / recordedHours : null,
@@ -411,15 +458,21 @@ export function getSleepDiaryAnalytics(
   return {
     journalNights: entries.length,
     averageRested: average(
-      validRestEntries.map(({ journal }) => journal.rested),
+      entries
+        .map((entry) => entry.rested.value)
+        .filter((value): value is Rating => typeof value === "number"),
     ),
+    restedObservationCounts: observationCounts(
+      entries.map((entry) => entry.rested),
+    ),
+    symptomObservationCounts: observationCounts(
+      entries.flatMap((entry) => Object.values(entry.symptoms)),
+    ),
+    breathingConcernKnownNights: entries.filter(knownConcern).length,
+    deviceUnknownNights: entries.filter((entry) => entry.devices.length === 0)
+      .length,
     symptomNights,
-    nightsWithBreathingConcern: entries.filter(
-      ({ journal }) =>
-        journal.witnessedBreathingPause === true ||
-        journal.gaspingOrChoking === true ||
-        journal.daytimeSleepiness === true,
-    ).length,
+    nightsWithBreathingConcern: entries.filter(positive).length,
     deviceSummaries,
   };
 }
@@ -511,9 +564,10 @@ export function getReviewedSnoreTrend(
   const nightsWithBreathingConcern = currentRecordings.filter((recording) => {
     const journal = journals[recording.id];
     return (
-      journal?.witnessedBreathingPause === true ||
-      journal?.gaspingOrChoking === true ||
-      journal?.daytimeSleepiness === true
+      recording.status !== "recording" &&
+      BREATHING_CONCERN_KEYS.some(
+        (key) => diaryObservation(recording.id, key, journal).value === true,
+      )
     );
   }).length;
   return {

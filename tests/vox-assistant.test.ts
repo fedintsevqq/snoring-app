@@ -127,3 +127,39 @@ test("Vox never claims exact clinical alignment for reconstructed audio", () => 
   );
   assert.match(JSON.stringify(result), /приблизительн/);
 });
+
+test("Vox respects explicit unknown/negative over historical symptom and habit flags", () => {
+  const result = buildVoxBrief([base], {
+    [base.id]: {
+      ...diary,
+      witnessedBreathingPause: true,
+      caffeine: true,
+      observationsV1: {
+        version: 1,
+        recordingId: base.id,
+        updatedAt: 2,
+        answers: { witnessedBreathingPause: null, caffeine: false },
+      },
+    },
+  });
+  assert.doesNotMatch(
+    result.suggestions.join(" "),
+    /Вы отметили наблюдения о сне|Сравнивайте отмеченные факторы/,
+  );
+  assert.equal(result.facts.find((f) => f.key === "diary")?.value, "Сохранён");
+  const explicit = buildVoxBrief([base], {
+    [base.id]: {
+      ...diary,
+      observationsV1: {
+        version: 1,
+        recordingId: base.id,
+        updatedAt: 2,
+        answers: { gaspingOrChoking: true },
+      },
+    },
+  });
+  assert.match(
+    explicit.suggestions.join(" "),
+    /Обсудите их с врачом-сомнологом/,
+  );
+});

@@ -373,7 +373,7 @@ export function SleepDiaryAnalyticsPanel({
     rangeDays,
   );
   const deviceRows = analytics.deviceSummaries.filter(
-    (summary) => summary.nights,
+    (summary) => summary.deviceId !== null && summary.nights > 0,
   );
   const symptomCount =
     analytics.symptomNights.witnessedBreathingPause +
@@ -396,6 +396,13 @@ export function SleepDiaryAnalyticsPanel({
           регулярно испытываете сильную дневную сонливость, обратитесь к врачу
           или специалисту по сну. Приложение не может подтвердить или исключить
           апноэ.
+        </p>
+      )}
+      {analytics.symptomObservationCounts.legacy > 0 && (
+        <p className="sleep-medical-count">
+          Учтены {analytics.symptomObservationCounts.legacy} ранее сохранённых
+          положительных отметок. Значения по умолчанию и пропуски не считаются
+          отрицательными ответами.
         </p>
       )}
       {symptomCount > 0 && (
@@ -445,10 +452,28 @@ export function SleepDiaryAnalyticsPanel({
               ? "—"
               : `${analytics.averageRested.toFixed(1)} / 5`}
           </b>
+          <small>
+            {analytics.restedObservationCounts.explicit} явных оценок ·{" "}
+            {analytics.restedObservationCounts.legacy} прежних оценок, отличных
+            от значения по умолчанию ·{" "}
+            {analytics.restedObservationCounts.unknown} без подтверждённой
+            оценки
+          </small>
         </div>
         <div>
-          <span>Ночей с отмеченными симптомами</span>
-          <b>{analytics.nightsWithBreathingConcern}</b>
+          <span>
+            Ночей с отмеченными паузами дыхания, удушьем или сонливостью
+          </span>
+          <b>
+            {analytics.breathingConcernKnownNights === 0
+              ? "—"
+              : analytics.nightsWithBreathingConcern}
+          </b>
+          <small>
+            Ночей с известным ответом по этой группе:{" "}
+            {analytics.breathingConcernKnownNights} из {analytics.journalNights}
+            . Пропуск не означает отсутствие симптомов.
+          </small>
         </div>
       </div>
       <div
@@ -472,7 +497,7 @@ export function SleepDiaryAnalyticsPanel({
             "ночи",
             "ночей",
           ])}
-          , дневник заполнен за {analytics.journalNights}{" "}
+          , дневник сохранён для {analytics.journalNights}{" "}
           {russianPlural(analytics.journalNights, ["ночь", "ночи", "ночей"])}.
         </p>
         <ul>
@@ -544,6 +569,13 @@ export function SleepDiaryAnalyticsPanel({
               Сравниваем только ночи, где вы сами отметили использование.
               Отметка устройства не означает, что оно помогло или подходит вам.
             </p>
+            {analytics.deviceUnknownNights > 0 && (
+              <p>
+                Ночей без подтверждённой отметки устройства:{" "}
+                {analytics.deviceUnknownNights}. Пустой список не означает, что
+                устройство не использовалось.
+              </p>
+            )}
             <div className="sleep-device-rows">
               {deviceRows.length ? (
                 deviceRows.map((summary) => (
@@ -561,6 +593,10 @@ export function SleepDiaryAnalyticsPanel({
                       {summary.averageRested === null
                         ? "нет оценки"
                         : `${summary.averageRested.toFixed(1)} / 5`}
+                      {summary.restedObservationCounts.explicit +
+                        summary.restedObservationCounts.legacy >
+                        0 &&
+                        ` · оценок: ${summary.restedObservationCounts.explicit} явных, ${summary.restedObservationCounts.legacy} прежних`}
                     </span>
                     <span>
                       Полный анализ: {summary.fullyAnalyzedNights}{" "}

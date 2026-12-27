@@ -560,16 +560,154 @@ test("summarizes device, rest and symptom notes without counting partial audio a
     (summary) => summary.deviceId === null,
   );
   assert.equal(analytics.journalNights, 3);
-  assert.equal(analytics.averageRested, 4);
+  assert.equal(analytics.averageRested, 4.5);
+  assert.deepEqual(analytics.restedObservationCounts, {
+    explicit: 0,
+    legacy: 2,
+    unknown: 1,
+  });
+  assert.equal(analytics.breathingConcernKnownNights, 1);
+  assert.equal(analytics.deviceUnknownNights, 2);
   assert.equal(analytics.nightsWithBreathingConcern, 1);
   assert.equal(analytics.symptomNights.witnessedBreathingPause, 1);
   assert.equal(analytics.symptomNights.gaspingOrChoking, 0);
   assert.equal(nasalAid?.nights, 1);
   assert.equal(nasalAid?.fullyAnalyzedNights, 1);
   assert.equal(nasalAid?.candidateMarkersPerRecordedHour, 2);
-  assert.equal(noDevice?.nights, 1);
+  assert.equal(noDevice?.nights, 0);
   assert.equal(noDevice?.fullyAnalyzedNights, 0);
   assert.equal(noDevice?.candidateMarkersPerRecordedHour, null);
+});
+
+test("default legacy diary is missing, not a rating, symptom denial or device selection", () => {
+  const recording = { ...baseRecording, id: "legacy-default" };
+  const journal: NightJournal = {
+    recordingId: recording.id,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    position: "unknown",
+    devicesUsed: [],
+    rested: 3,
+    note: "",
+    updatedAt: 1,
+    witnessedBreathingPause: false,
+    gaspingOrChoking: false,
+    daytimeSleepiness: false,
+    morningHeadache: false,
+  };
+  const result = getSleepDiaryAnalytics([recording], {
+    [recording.id]: journal,
+  });
+  assert.equal(result.journalNights, 1);
+  assert.equal(result.averageRested, null);
+  assert.deepEqual(result.restedObservationCounts, {
+    explicit: 0,
+    legacy: 0,
+    unknown: 1,
+  });
+  assert.equal(result.breathingConcernKnownNights, 0);
+  assert.equal(result.nightsWithBreathingConcern, 0);
+  assert.deepEqual(result.symptomObservationCounts, {
+    explicit: 0,
+    legacy: 0,
+    unknown: 4,
+  });
+  assert.equal(result.deviceUnknownNights, 1);
+  assert.ok(result.deviceSummaries.every((s) => s.nights === 0));
+});
+test("explicit null overrides legacy nondefaults; known negative only all three answered", () => {
+  const now = 100 * 86_400_000;
+  const recordings = [
+    "overridden",
+    "known-no",
+    "legacy-yes",
+    "headache-only",
+  ].map((id, i) => ({
+    ...baseRecording,
+    id,
+    startedAt: now - (i + 1) * 3600_000,
+  }));
+  const make = (id: string, v: Partial<NightJournal>): NightJournal => ({
+    recordingId: id,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    position: "unknown",
+    devicesUsed: [],
+    rested: 3,
+    note: "",
+    updatedAt: 1,
+    ...v,
+  });
+  const journals = {
+    overridden: make("overridden", {
+      rested: 5,
+      witnessedBreathingPause: true,
+      observationsV1: {
+        version: 1,
+        recordingId: "overridden",
+        updatedAt: 2,
+        answers: { rested: null, witnessedBreathingPause: null },
+      },
+    }),
+    "known-no": make("known-no", {
+      observationsV1: {
+        version: 1,
+        recordingId: "known-no",
+        updatedAt: 2,
+        answers: {
+          rested: 3,
+          witnessedBreathingPause: false,
+          gaspingOrChoking: false,
+          daytimeSleepiness: false,
+        },
+      },
+    }),
+    "legacy-yes": make("legacy-yes", {
+      rested: 4,
+      gaspingOrChoking: true,
+      devicesUsed: ["nasal_aid"],
+    }),
+    "headache-only": make("headache-only", {
+      observationsV1: {
+        version: 1,
+        recordingId: "headache-only",
+        updatedAt: 2,
+        answers: { morningHeadache: true },
+      },
+    }),
+  };
+  const result = getSleepDiaryAnalytics(recordings, journals);
+  assert.equal(result.averageRested, 3.5);
+  assert.deepEqual(result.restedObservationCounts, {
+    explicit: 1,
+    legacy: 1,
+    unknown: 2,
+  });
+  assert.equal(result.nightsWithBreathingConcern, 1);
+  assert.equal(result.breathingConcernKnownNights, 2);
+  assert.equal(result.symptomNights.witnessedBreathingPause, 0);
+  assert.equal(result.symptomNights.gaspingOrChoking, 1);
+  assert.equal(result.symptomNights.morningHeadache, 1);
+  assert.deepEqual(result.symptomObservationCounts, {
+    explicit: 4,
+    legacy: 1,
+    unknown: 11,
+  });
+  assert.equal(result.deviceUnknownNights, 3);
+  assert.equal(
+    result.deviceSummaries.find((s) => s.deviceId === "nasal_aid")
+      ?.averageRested,
+    4,
+  );
+  assert.equal(
+    getReviewedSnoreTrend(recordings, journals, now, 7)
+      .nightsWithBreathingConcern,
+    1,
+  );
 });
 
 test("compares only fully user-reviewed candidate markers across equal periods", () => {

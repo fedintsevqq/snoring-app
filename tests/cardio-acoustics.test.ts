@@ -250,6 +250,16 @@ test("История учитывает только предыдущие спо
       congestion: false,
       position: "unknown",
       rested: day === 3 ? 2 : 5,
+      observationsV1: {
+        version: 1,
+        recordingId: id,
+        updatedAt: 1,
+        answers: {
+          rested: day === 3 ? 2 : 5,
+          gaspingOrChoking: false,
+          witnessedBreathingPause: false,
+        },
+      },
       note: "",
       updatedAt: 0,
       ...(i === 1 ? { morningVitals: { sys: 120, dia: 78 } } : {}),
@@ -289,6 +299,20 @@ test("История учитывает только предыдущие спо
   assert.equal(latest.jitterBaseline, 2);
   assert.equal(latest.tiltBaseline, -2);
   assert.equal(latest.night.mfccShift, 10);
+  const legacy = Object.fromEntries(
+    Object.entries(journals).map(([id, j]) => [
+      id,
+      { ...j, observationsV1: undefined },
+    ]),
+  );
+  const legacyLatest = buildCardioHistory(nights, legacy).rows.find(
+    (row) => row.recording.id === "5",
+  );
+  assert.equal(
+    legacyLatest?.jitterBaseline,
+    null,
+    "unknown legacy symptoms cannot qualify a calm baseline",
+  );
   assert.equal(
     history.rows.find((row) => row.recording.id === "4")?.night.baseline,
     null,

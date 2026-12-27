@@ -369,3 +369,28 @@
 .clinician-local-health p:last-child {
   margin: 8px 0 0;
 }
+
+/* Measurement passport disclosure targets */
+section.mobile-analysis-card[aria-label="Паспорт медицинских измерений"]
+  summary {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding-block: 8px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+section.mobile-analysis-card[aria-label="Паспорт медицинских измерений"]
+  summary:focus-visible {
+  outline: 2px solid #72e6ff;
+  outline-offset: 2px;
+  border-radius: 5px;
+}
+section.mobile-analysis-card[aria-label="Паспорт медицинских измерений"]
+  details,
+section.mobile-analysis-card[aria-label="Паспорт медицинских измерений"] dd {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

@@ -17,6 +17,7 @@ import {
 } from "./recordings";
 import { median } from "./rhythm-detection";
 import { getValidRespiratoryAcousticEvents } from "./sleep-insights";
+import { observedCheckIn } from "./morning-check-in";
 
 export type CardioRow = BPObservation & {
   recording: Recording;
@@ -86,12 +87,32 @@ function baseline(history: CardioNight[], key: "jitterPct" | "tiltDb") {
   return values.length >= 3 ? median(values) : null;
 }
 
-function isCalm({ journal, night, pausesPerHour }: CardioRow) {
+function isCalm({ journal, recording, night, pausesPerHour }: CardioRow) {
+  if (!journal || journal.recordingId !== recording.id) return false;
+  const rested = observedCheckIn(
+    recording.id,
+    "rested",
+    journal,
+    journal.observationsV1,
+  ).value;
+  const gasping = observedCheckIn(
+    recording.id,
+    "gaspingOrChoking",
+    journal,
+    journal.observationsV1,
+  ).value;
+  const pause = observedCheckIn(
+    recording.id,
+    "witnessedBreathingPause",
+    journal,
+    journal.observationsV1,
+  ).value;
+  // Unknown is not a negative answer and cannot establish a calm baseline.
   return (
-    journal &&
-    journal.rested >= 4 &&
-    !journal.gaspingOrChoking &&
-    !journal.witnessedBreathingPause &&
+    typeof rested === "number" &&
+    rested >= 4 &&
+    gasping === false &&
+    pause === false &&
     !pausesPerHour &&
     !night.cycles &&
     night.index !== null

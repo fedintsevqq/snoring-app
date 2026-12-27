@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import {
   Bell,
   Check,
@@ -10,11 +18,16 @@ import {
   Plus,
   Sparkles,
   Sun,
+  Upload,
   Volume2,
   X,
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { createAsyncLock } from "@/lib/async-lock";
+import {
+  isAlarmAudioRunning,
+  resumeAlarmAudio,
+} from "@/lib/alarm-audio-activation";
 import {
   ALARM_MELODIES,
   alarmGain,
@@ -100,6 +113,7 @@ export function AlarmPanel({
     typeof navigator === "undefined" ? undefined : navigator.platform,
   );
   const dialogRef = useModalFocus<HTMLElement>(open);
+  const filePickerId = useId();
   const [draft, setDraft] = useState(settings);
   const [savedSettings, setSavedSettings] = useState(settings);
   const savedSettingsRef = useRef(settings);
@@ -116,6 +130,9 @@ export function AlarmPanel({
   const audioContextRef = useRef<AudioContext | null>(null);
   const soundRequestRef = useRef(0);
   const studioLoadAbortRef = useRef<AbortController | null>(null);
+  const activationAbortRef = useRef<AbortController | null>(null);
+  const saveActivationAbortRef = useRef<AbortController | null>(null);
+  const lastSaveAudioReady = useRef(true);
   const customAudioReadRef = useRef(0);
   const savedResetTimerRef = useRef<number | undefined>(undefined);
   const soundRef = useRef<{
@@ -164,8 +181,15 @@ export function AlarmPanel({
     levelRef.current = currentLevel;
     motionEventsRef.current = motionEvents;
   }, [currentLevel, motionEvents]);
+  const acquireAudioContext = useCallback(() => {
+    if (!audioContextRef.current || audioContextRef.current.state === "closed")
+      audioContextRef.current = new AudioContext();
+    return audioContextRef.current;
+  }, []);
   const stopSound = useCallback(() => {
     soundRequestRef.current += 1;
+    activationAbortRef.current?.abort();
+    activationAbortRef.current = null;
     studioLoadAbortRef.current?.abort();
     studioLoadAbortRef.current = null;
     previewRequested.current = false;
@@ -176,6 +200,18 @@ export function AlarmPanel({
     if (player.previewTimeout !== undefined)
       window.clearTimeout(player.previewTimeout);
     const now = player.context.currentTime;
+    if (!isAlarmAudioRunning(player.context)) {
+      // A suspended context must not retain a source that could briefly play
+      // later when a browser grants audio activation to a new gesture.
+      try {
+        player.source.stop();
+      } catch {
+        /* Already stopped. */
+      }
+      player.source.disconnect();
+      player.gain.disconnect();
+      return;
+    }
     try {
       player.gain.gain.cancelScheduledValues(now);
       player.gain.gain.setTargetAtTime(0, now, 0.045);
@@ -200,9 +236,38 @@ export function AlarmPanel({
       let pendingSource: AudioScheduledSourceNode | undefined;
       let pendingGain: GainNode | undefined;
       try {
-        const context = audioContextRef.current ?? new AudioContext();
-        audioContextRef.current = context;
-        if (context.state === "suspended") await context.resume();
+        const context = acquireAudioContext();
+        if (!isAlarmAudioRunning(context)) {
+          const activation = new AbortController();
+          activationAbortRef.current = activation;
+          const readRevision = customAudioReadRef.current;
+          const result = await resumeAlarmAudio(context, activation.signal);
+          if (activationAbortRef.current === activation)
+            activationAbortRef.current = null;
+          if (requestId !== soundRequestRef.current || result === "cancelled")
+            return;
+          if (result !== "running" || !isAlarmAudioRunning(context)) {
+            // Avoid accumulating indefinitely pending native resume requests.
+            // Do not close a context used by concurrent custom audio decoding
+            // or an in-progress settings prewarm.
+            if (
+              audioContextRef.current === context &&
+              !isAlarmAudioRunning(context) &&
+              !customAudioReading &&
+              readRevision === customAudioReadRef.current &&
+              !saveActivationAbortRef.current
+            ) {
+              audioContextRef.current = null;
+              void context.close().catch(() => undefined);
+            }
+            previewRequested.current = false;
+            setPreviewing(false);
+            setScheduleMessage(
+              "Звук не удалось активировать. Проверьте устройство вывода звука или разрешение воспроизведения и попробуйте ещё раз.",
+            );
+            return;
+          }
+        }
         if (requestId !== soundRequestRef.current) return;
         const gain = context.createGain();
         pendingGain = gain;
@@ -293,6 +358,11 @@ export function AlarmPanel({
           source.buffer = buffer;
         }
         pendingSource = source;
+        if (
+          !isAlarmAudioRunning(context) ||
+          requestId !== soundRequestRef.current
+        )
+          throw new Error("Audio output no longer active");
         source.loop = true;
         source.connect(gain);
         gain.connect(context.destination);
@@ -355,7 +425,7 @@ export function AlarmPanel({
         }
       }
     },
-    [settings, stopSound, plannerOnly],
+    [settings, stopSound, plannerOnly, acquireAudioContext, customAudioReading],
   );
   useEffect(() => {
     if (!open) return;
@@ -588,6 +658,8 @@ export function AlarmPanel({
   useEffect(
     () => () => {
       stopSound();
+      saveActivationAbortRef.current?.abort();
+      saveActivationAbortRef.current = null;
       if (savedResetTimerRef.current !== undefined)
         window.clearTimeout(savedResetTimerRef.current);
       void audioContextRef.current?.close().catch(() => undefined);
@@ -664,14 +736,40 @@ export function AlarmPanel({
       return false;
     }
     setSaving(true);
+    setScheduleMessage("");
+    lastSaveAudioReady.current = true;
     try {
-      if (draft.enabled && !plannerOnly) {
+      if (
+        !plannerOnly &&
+        (draft.enabled ||
+          draft.extraSchedules?.some((schedule) => schedule.enabled))
+      ) {
+        const activation = new AbortController();
+        saveActivationAbortRef.current = activation;
         try {
-          audioContextRef.current ??= new AudioContext();
-          if (audioContextRef.current.state === "suspended")
-            await audioContextRef.current.resume();
+          const context = acquireAudioContext();
+          if (!isAlarmAudioRunning(context)) {
+            const result = await resumeAlarmAudio(context, activation.signal);
+            if (result === "cancelled") return false;
+            lastSaveAudioReady.current =
+              result === "running" && isAlarmAudioRunning(context);
+            if (
+              !lastSaveAudioReady.current &&
+              audioContextRef.current === context &&
+              !isAlarmAudioRunning(context) &&
+              !activationAbortRef.current &&
+              !soundRef.current
+            ) {
+              audioContextRef.current = null;
+              void context.close().catch(() => undefined);
+            }
+          }
         } catch {
-          // Scheduling still works; the browser may require a new interaction to play audio.
+          // Keep the user's schedule even when audio output cannot be unlocked.
+          lastSaveAudioReady.current = false;
+        } finally {
+          if (saveActivationAbortRef.current === activation)
+            saveActivationAbortRef.current = null;
         }
       }
       const snapshot = draft;
@@ -692,6 +790,12 @@ export function AlarmPanel({
         setDraft(mergedSettings);
         if (savedResetTimerRef.current !== undefined)
           window.clearTimeout(savedResetTimerRef.current);
+        if (!lastSaveAudioReady.current)
+          setScheduleMessage(
+            startAfterSave
+              ? "Будильник сохранён, но сейчас не удалось активировать звук. Поставьте резервный системный будильник или проверьте предпрослушивание. Для записи без гарантированного звука выберите «Продолжить без изменения будильника»."
+              : "Будильник сохранён, но сейчас не удалось активировать звук. Проверьте его предпрослушиванием или поставьте резервный системный будильник.",
+          );
         savedResetTimerRef.current = window.setTimeout(() => {
           savedResetTimerRef.current = undefined;
           setSaved(false);
@@ -713,7 +817,7 @@ export function AlarmPanel({
 
   const saveAndStart = async () => {
     const ok = await save();
-    if (ok) {
+    if (ok && lastSaveAudioReady.current) {
       stopSound();
       onStartRecording();
     }
@@ -1072,92 +1176,106 @@ export function AlarmPanel({
               />
             )}
           </div>
-          <label className="alarm-file-picker">
-            <span>Своя мелодия (MP3, M4A, WAV; до 15 МБ)</span>
-            <input
-              aria-label="Загрузить свой звук будильника"
-              type="file"
-              accept="audio/mpeg,audio/mp3,audio/mp4,audio/wav,audio/*"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file && !ringing) stopSound();
-                if (!file) return;
-                const requestId = ++customAudioReadRef.current;
-                setScheduleMessage("");
-                if (file.size > 15 * 1024 * 1024) {
-                  setCustomAudioReading(false);
-                  setScheduleMessage(
-                    "Файл больше 15 МБ. Выберите более короткую мелодию.",
-                  );
-                  event.target.value = "";
-                  return;
-                }
-                setCustomAudioReading(true);
-                const reader = new FileReader();
-                reader.onload = () => {
-                  if (requestId !== customAudioReadRef.current) return;
-                  void (async () => {
-                    try {
-                      const dataUrl = String(reader.result ?? "");
-                      const separator = dataUrl.indexOf(",");
-                      if (separator < 0)
-                        throw new Error("Некорректный аудиофайл.");
-                      const binary = atob(dataUrl.slice(separator + 1));
-                      if (!binary.length) throw new Error("Аудиофайл пустой.");
-                      const bytes = Uint8Array.from(binary, (char) =>
-                        char.charCodeAt(0),
-                      );
-                      const context =
-                        audioContextRef.current ?? new AudioContext();
-                      audioContextRef.current = context;
-                      await context.decodeAudioData(
-                        bytes.buffer.slice(
-                          bytes.byteOffset,
-                          bytes.byteOffset + bytes.byteLength,
-                        ),
-                      );
-                      if (requestId !== customAudioReadRef.current) return;
-                      setDraft((current) => ({
-                        ...current,
-                        sound: "custom",
-                        customAudioData: dataUrl,
-                        customAudioName: file.name,
-                      }));
-                    } catch {
-                      if (requestId === customAudioReadRef.current)
-                        setScheduleMessage(
-                          "Не удалось декодировать аудио. Выберите файл MP3, M4A или WAV, поддерживаемый этим устройством.",
+          <div className="alarm-file-picker">
+            <span id={`${filePickerId}-formats`}>
+              Своя мелодия (MP3, M4A, WAV; до 15 МБ)
+            </span>
+            <label className="alarm-file-trigger">
+              <input
+                aria-label="Загрузить свой звук будильника"
+                aria-describedby={`${filePickerId}-formats ${filePickerId}-status`}
+                type="file"
+                accept="audio/mpeg,audio/mp3,audio/mp4,audio/wav,audio/*"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file && !ringing) stopSound();
+                  if (!file) return;
+                  const requestId = ++customAudioReadRef.current;
+                  setScheduleMessage("");
+                  if (file.size > 15 * 1024 * 1024) {
+                    setCustomAudioReading(false);
+                    setScheduleMessage(
+                      "Файл больше 15 МБ. Выберите более короткую мелодию.",
+                    );
+                    event.target.value = "";
+                    return;
+                  }
+                  setCustomAudioReading(true);
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (requestId !== customAudioReadRef.current) return;
+                    void (async () => {
+                      try {
+                        const dataUrl = String(reader.result ?? "");
+                        const separator = dataUrl.indexOf(",");
+                        if (separator < 0)
+                          throw new Error("Некорректный аудиофайл.");
+                        const binary = atob(dataUrl.slice(separator + 1));
+                        if (!binary.length)
+                          throw new Error("Аудиофайл пустой.");
+                        const bytes = Uint8Array.from(binary, (char) =>
+                          char.charCodeAt(0),
                         );
-                    } finally {
-                      if (requestId === customAudioReadRef.current)
-                        setCustomAudioReading(false);
+                        const context = acquireAudioContext();
+                        await context.decodeAudioData(
+                          bytes.buffer.slice(
+                            bytes.byteOffset,
+                            bytes.byteOffset + bytes.byteLength,
+                          ),
+                        );
+                        if (requestId !== customAudioReadRef.current) return;
+                        setDraft((current) => ({
+                          ...current,
+                          sound: "custom",
+                          customAudioData: dataUrl,
+                          customAudioName: file.name,
+                        }));
+                      } catch {
+                        if (requestId === customAudioReadRef.current)
+                          setScheduleMessage(
+                            "Не удалось декодировать аудио. Выберите файл MP3, M4A или WAV, поддерживаемый этим устройством.",
+                          );
+                      } finally {
+                        if (requestId === customAudioReadRef.current)
+                          setCustomAudioReading(false);
+                      }
+                    })();
+                  };
+                  reader.onerror = () => {
+                    if (requestId === customAudioReadRef.current) {
+                      setCustomAudioReading(false);
+                      setScheduleMessage("Не удалось прочитать аудиофайл.");
                     }
-                  })();
-                };
-                reader.onerror = () => {
-                  if (requestId === customAudioReadRef.current) {
-                    setCustomAudioReading(false);
-                    setScheduleMessage("Не удалось прочитать аудиофайл.");
-                  }
-                };
-                reader.onabort = () => {
-                  if (requestId === customAudioReadRef.current) {
-                    setCustomAudioReading(false);
-                    setScheduleMessage("Чтение аудиофайла было отменено.");
-                  }
-                };
-                reader.readAsDataURL(file);
-                event.target.value = "";
-              }}
-            />
-            {customAudioReading ? (
-              <small role="status">Загружаем мелодию…</small>
-            ) : (
-              draft.customAudioName && (
-                <small>Выбрано: {draft.customAudioName}</small>
-              )
-            )}
-          </label>
+                  };
+                  reader.onabort = () => {
+                    if (requestId === customAudioReadRef.current) {
+                      setCustomAudioReading(false);
+                      setScheduleMessage("Чтение аудиофайла было отменено.");
+                    }
+                  };
+                  reader.readAsDataURL(file);
+                  event.target.value = "";
+                }}
+              />
+              <span className="alarm-file-trigger-face">
+                <Upload size={17} aria-hidden />
+                Выбрать аудиофайл
+              </span>
+            </label>
+            <small
+              id={`${filePickerId}-status`}
+              role={customAudioReading ? "status" : undefined}
+              aria-live="polite"
+            >
+              {customAudioReading
+                ? "Загружаем мелодию…"
+                : draft.customAudioName
+                  ? `Выбрано: ${draft.customAudioName}`
+                  : draft.customAudioData
+                    ? "Локальная мелодия сохранена"
+                    : "Файл не выбран"}
+            </small>
+          </div>
           <label className="alarm-volume">
             <span>
               <Volume2 size={15} /> Громкость: {Math.round(draft.volume * 100)}%
@@ -1168,6 +1286,11 @@ export function AlarmPanel({
               max="1"
               step="0.05"
               value={draft.volume}
+              style={
+                {
+                  "--alarm-volume-progress": `${Math.round(alarmGain(draft.volume) * 100)}%`,
+                } as CSSProperties
+              }
               onChange={(event) => {
                 const volume = Number(event.target.value);
                 setDraft((current) => ({ ...current, volume }));

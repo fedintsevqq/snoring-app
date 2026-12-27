@@ -7,6 +7,7 @@ import {
   getValidSnoreEvents,
   getValidRespiratoryAcousticEvents,
 } from "./sleep-insights";
+import { observedCheckIn, type CheckInKey } from "./morning-check-in";
 
 export type VoxBrief = {
   status: "empty" | "pending" | "partial" | "ready";
@@ -100,27 +101,32 @@ export function buildVoxBrief(
     );
   }
   const journal = journals[night.id];
-  if (journal) {
-    add("diary", "Дневник", "Заполнен");
-    if (
-      journal.witnessedBreathingPause ||
-      journal.gaspingOrChoking ||
-      journal.daytimeSleepiness ||
-      journal.morningHeadache
-    )
-      suggestions.push(
-        "Вы отметили наблюдения о сне или самочувствии. Обсудите их с врачом-сомнологом.",
+  if (journal?.recordingId === night.id) {
+    add("diary", "Дневник", "Сохранён");
+    const observed = (keys: readonly CheckInKey[]) =>
+      keys.map((key) =>
+        observedCheckIn(night.id, key, journal, journal.observationsV1),
       );
-    if (
-      journal.alcohol ||
-      journal.caffeine ||
-      journal.nicotine ||
-      journal.lateMeal ||
-      journal.congestion ||
-      journal.position !== "unknown"
-    )
+    const symptomPositive = observed([
+      "witnessedBreathingPause",
+      "gaspingOrChoking",
+      "daytimeSleepiness",
+      "morningHeadache",
+    ]).filter((obs) => obs.value === true);
+    if (symptomPositive.length)
       suggestions.push(
-        "Сравнивайте отмеченные факторы по нескольким ночам: одна запись не доказывает причинную связь.",
+        `${symptomPositive.some((obs) => obs.source === "legacy-nondefault") ? "В ранее сохранённых или подтверждённых ответах отмечены" : "Вы отметили"} наблюдения о сне или самочувствии. Обсудите их с врачом-сомнологом.`,
+      );
+    const factorPositive = observed([
+      "alcohol",
+      "caffeine",
+      "nicotine",
+      "lateMeal",
+      "congestion",
+    ]).filter((obs) => obs.value === true);
+    if (factorPositive.length || journal.position !== "unknown")
+      suggestions.push(
+        `${factorPositive.some((obs) => obs.source === "legacy-nondefault") ? "Учтены и ранее сохранённые положительные отметки. " : ""}Сравнивайте отмеченные факторы по нескольким ночам: одна запись не доказывает причинную связь.`,
       );
   } else
     suggestions.push(

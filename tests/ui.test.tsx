@@ -1496,7 +1496,7 @@ test("history shows model-marked events and plays only their nearby audio interv
       },
     ],
   };
-  await store.createRecording(night);
+  await store.createRecording({ ...night, size: 0 });
   await store.savePart(
     night.id,
     0,
@@ -1751,14 +1751,19 @@ test("history shows model-marked events and plays only their nearby audio interv
         name: /1 запись с анализом, 1 модельная метка.*Открыть запись/,
       }),
     );
-    await screen.findByRole("dialog");
+    const delayedDetail = await screen.findByRole("dialog");
+    const delayedPlay = await (
+      await import("@testing-library/react")
+    )
+      .within(delayedDetail)
+      .findByRole("button", { name: "Воспроизвести" });
     const delayedAudio = document.querySelector("audio")!;
     Object.defineProperty(delayedAudio, "readyState", {
       configurable: true,
       value: 0,
     });
     const callsBeforeDismiss = playCalls;
-    await user.click(screen.getByRole("button", { name: "Воспроизвести" }));
+    await user.click(delayedPlay);
     await screen.findByText("Подготавливаем аудио…");
     await user.click(screen.getByRole("button", { name: "Закрыть" }));
     deferMetadata = false;
@@ -3050,6 +3055,128 @@ test("night clinical answers are explicit, print current choices and reset on op
   } finally {
     view.unmount();
     dom.window.print = printOriginal;
+    await clearTestDatabase();
+  }
+});
+
+test("unreadable historical audio retains metadata and reports uncertainty in its passport", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, within, userEvent, Home, store } =
+    await ui();
+  const night = {
+    ...makeNight("historical-missing-audio", Date.now() - 9_000, "ready"),
+    duration: 9,
+    endedAt: Date.now(),
+    size: 61_000,
+  };
+  await store.createRecording(night);
+  await prepareSettings(store);
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: /История ночей/ }));
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Открыть запись" }));
+    const detail = await screen.findByRole("dialog");
+    await within(detail).findByText(
+      "Не удалось прочитать сохранённые аудиофрагменты. Метаданные сохранены.",
+    );
+    const passport = within(detail).getByRole("region", {
+      name: "Паспорт записи",
+    });
+    assert.ok(
+      within(passport).getByText("Аудиофрагменты недоступны для чтения"),
+    );
+    assert.equal((await store.getRecording(night.id))?.size, 61_000);
+    assert.equal((await store.getRecording(night.id))?.status, "ready");
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("partial historical audio cannot be played against the complete timeline", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, within, userEvent, Home, store } =
+    await ui();
+  const night = {
+    ...makeNight("historical-partial-audio", Date.now() - 9_000, "ready"),
+    duration: 9,
+    endedAt: Date.now(),
+    size: 61_000,
+  };
+  await store.createRecording(night);
+  await store.savePart(
+    night.id,
+    0,
+    new Blob(["synthetic partial"], { type: night.mimeType }),
+  );
+  await prepareSettings(store);
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: /История ночей/ }));
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Открыть запись" }));
+    const detail = await screen.findByRole("dialog");
+    await within(detail).findByText(/Прослушивание по таймлайну отключено/);
+    assert.ok(
+      within(detail).getByRole("button", {
+        name: "Скачать доступные фрагменты",
+      }),
+    );
+    assert.equal(
+      within(detail).queryByRole("button", { name: "Воспроизвести" }),
+      null,
+    );
+    assert.ok(((await store.getRecording(night.id))?.size ?? 0) > 61_000);
+  } finally {
+    view.unmount();
+    await clearTestDatabase();
+  }
+});
+
+test("Vox doctor action opens the local period report without recording or provider access", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, within, userEvent, Home, store } =
+    await ui();
+  const now = Date.now();
+  const night = {
+    ...makeNight("vox-doctor-action", now - 86_400_000, "ready"),
+    endedAt: now - 86_400_000 + 25_200_000,
+  };
+  await store.createRecording(night);
+  await prepareSettings(store);
+  const view = render(React.createElement(Home));
+  try {
+    await waitForStorageInit(screen, waitFor);
+    const user = userEvent.setup();
+    const vox = screen.getByRole("region", { name: "Локальный помощник Вокс" });
+    await user.click(within(vox).getByText("Посмотреть наблюдения"));
+    await user.click(
+      await within(vox).findByRole("button", {
+        name: "Что обсудить с врачом?",
+      }),
+    );
+    await user.click(
+      await within(vox).findByRole("button", {
+        name: "Открыть отчёт для врача",
+      }),
+    );
+    await screen.findByRole("heading", { name: "Динамика." });
+    const report = await screen.findByRole("region", {
+      name: "Отчёт для врача за период",
+    });
+    assert.ok(within(report).getByText("Сводки ещё не загружены в отчёт."));
+    assert.equal((await store.listRecordings()).length, 1);
+  } finally {
+    view.unmount();
     await clearTestDatabase();
   }
 });

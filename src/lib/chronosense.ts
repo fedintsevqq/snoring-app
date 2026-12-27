@@ -9,6 +9,7 @@ import {
   getValidRespiratoryAcousticEvents,
   getValidSnoreEvents,
 } from "./sleep-insights";
+import { observedCheckIn, type Observation } from "./morning-check-in";
 
 /** Provider boundary for future HealthKit/watch imports. Samples use Unix epoch ms. */
 export interface ChronoSenseDataProvider {
@@ -455,9 +456,16 @@ export function analyzeChronoSenseNight(
 export type MorningSleepReport = {
   audio: ReturnType<typeof getNightAudioMetrics>;
   biometrics: ChronoSenseNightAnalysis;
-  diary: Pick<
-    NightJournal,
-    "alcohol" | "caffeine" | "congestion" | "position" | "rested"
+  diary: {
+    alcohol: boolean | null;
+    caffeine: boolean | null;
+    congestion: boolean | null;
+    position: NightJournal["position"];
+    rested: number | null;
+  } | null;
+  diaryObservationSources: Record<
+    "alcohol" | "caffeine" | "congestion" | "rested",
+    Observation["source"]
   > | null;
   recommendations: string[];
   wellnessOnly: true;
@@ -470,25 +478,46 @@ export function buildMorningSleepReport(
 ): MorningSleepReport {
   const biometrics = analyzeChronoSenseNight(recording, provider);
   const recommendations: string[] = [];
-  if (journal?.caffeine)
-    recommendations.push(
-      "Если хотите проверить личную закономерность, отмечайте время кофеина и сравнивайте самочувствие по нескольким ночам; это не означает, что кофеин был причиной.",
+  const validJournal =
+    journal?.recordingId === recording.id ? journal : undefined;
+  const observation = (key: "alcohol" | "caffeine" | "congestion" | "rested") =>
+    observedCheckIn(
+      recording.id,
+      key,
+      validJournal,
+      validJournal?.observationsV1,
     );
-  if (journal?.alcohol)
+  const alcohol = observation("alcohol"),
+    caffeine = observation("caffeine"),
+    congestion = observation("congestion"),
+    rested = observation("rested");
+  const legacy = (o: Observation) =>
+    o.source === "legacy-nondefault"
+      ? "Ранее сохранённая отметка дневника. "
+      : "";
+  if (caffeine.value === true)
     recommendations.push(
-      "Отметьте алкоголь как контекст для будущего сравнения; не считайте одну ночь доказательством влияния.",
+      legacy(caffeine) +
+        "Если хотите проверить личную закономерность, отмечайте время кофеина и сравнивайте самочувствие по нескольким ночам; это не означает, что кофеин был причиной.",
     );
-  if (journal?.congestion)
+  if (alcohol.value === true)
     recommendations.push(
-      "При заложенности носа можно отметить её отдельно и обсудить стойкие симптомы с медицинским специалистом.",
+      legacy(alcohol) +
+        "Отметьте алкоголь как контекст для будущего сравнения; не считайте одну ночь доказательством влияния.",
     );
-  if (journal?.position === "back")
+  if (congestion.value === true)
+    recommendations.push(
+      legacy(congestion) +
+        "При заложенности носа можно отметить её отдельно и обсудить стойкие симптомы с медицинским специалистом.",
+    );
+  if (validJournal?.position === "back")
     recommendations.push(
       "Если это удобно и безопасно для вас, можно наблюдать, меняются ли ваши личные звуковые отметки в разных позах; приложение не назначает позиционное лечение.",
     );
-  if (journal?.rested !== undefined && journal.rested <= 2)
+  if (typeof rested.value === "number" && rested.value <= 2)
     recommendations.push(
-      "Вы отметили слабое утреннее восстановление. Если усталость повторяется или мешает днём, обсудите это со специалистом по сну.",
+      legacy(rested) +
+        "Вы отметили слабое утреннее восстановление. Если усталость повторяется или мешает днём, обсудите это со специалистом по сну.",
     );
   if (biometrics.pauseLikePatternCount >= 3)
     recommendations.push(
@@ -505,13 +534,22 @@ export function buildMorningSleepReport(
   return {
     audio: getNightAudioMetrics(recording),
     biometrics,
-    diary: journal
+    diary: validJournal
       ? {
-          alcohol: journal.alcohol,
-          caffeine: journal.caffeine,
-          congestion: journal.congestion,
-          position: journal.position,
-          rested: journal.rested,
+          alcohol: typeof alcohol.value === "boolean" ? alcohol.value : null,
+          caffeine: typeof caffeine.value === "boolean" ? caffeine.value : null,
+          congestion:
+            typeof congestion.value === "boolean" ? congestion.value : null,
+          position: validJournal.position,
+          rested: typeof rested.value === "number" ? rested.value : null,
+        }
+      : null,
+    diaryObservationSources: validJournal
+      ? {
+          alcohol: alcohol.source,
+          caffeine: caffeine.source,
+          congestion: congestion.source,
+          rested: rested.source,
         }
       : null,
     recommendations,

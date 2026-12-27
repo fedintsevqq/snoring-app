@@ -86,16 +86,19 @@ async function installPrivacyGuard(context, profile, origin, report) {
     report.cspViolations.push(detail);
   });
   await context.addInitScript(
-    ({ nativeMock }) => {
+    ({ nativeMock, studioCatalog }) => {
       const guard = {
         micAttempts: 0,
         forbiddenNativeCalls: [],
         statusCalls: 0,
+        healthAvailabilityCalls: 0,
         cspViolations: [],
         audio: {
           armed: false,
           error: null,
           decoded: [],
+          contexts: [],
+          resumes: [],
           starts: [],
           stops: [],
           mutedConnections: 0,
@@ -117,19 +120,145 @@ async function installPrivacyGuard(context, profile, origin, report) {
       try {
         const audioProto = window.AudioContext.prototype;
         const originalDecode = audioProto.decodeAudioData;
+        const originalCreateBuffer = audioProto.createBuffer;
+        const originalResume = audioProto.resume;
+        const AudioContext = window.AudioContext;
         const originalConnect = AudioNode.prototype.connect;
         const originalStart = AudioBufferSourceNode.prototype.start;
         const originalStop = AudioBufferSourceNode.prototype.stop;
         const mutedSinks = new WeakMap(),
-          decodedBuffers = new WeakSet(),
+          decodedBuffers = new WeakMap(),
+          recentDecodes = new WeakMap(),
+          createdBuffers = new WeakMap(),
+          contextIds = new WeakMap(),
           sourceIds = new WeakMap();
+        const paddingByHash = {
+          "6124930fbc9826489303926e144a5289472e91235d225128727f8537bddd6c43": 760,
+          c00743970cb2fe15f107bb46ddec08ef5602b5a7150874e5d5453f0fe5fe5b59: 47,
+          ed4d7b68708e36de3b4896e294c57a0a29d9df08e1e6bb108d17e722c6e15158: 1070,
+          e7577cdac8d7fd21ff1a2e324c19877dd93dec4b375f58670f67d91ab93e2590: 1095,
+          "3b3c11727ff0107cae1ea6c14334af39a21de0fefa79424bacbabba33cae19c2": 815,
+          "69e3fe5ef3f617c35827e3323271b02a3ebaa2bee5761399bb0530827fbee363": 1034,
+        };
+        function contextId(context) {
+          if (!contextIds.has(context)) {
+            const id = guard.audio.contexts.length + 1;
+            contextIds.set(context, id);
+            guard.audio.contexts.push({
+              id,
+              state: context.state,
+              sampleRate: context.sampleRate,
+              activation: navigator.userActivation?.isActive ?? null,
+            });
+            context.addEventListener("statechange", () => {
+              guard.audio.contexts.push({ id, state: context.state });
+            });
+          }
+          return contextIds.get(context);
+        }
+        window.AudioContext = new Proxy(AudioContext, {
+          construct(target, args, receiver) {
+            const context = Reflect.construct(target, args, receiver);
+            contextId(context);
+            return context;
+          },
+        });
+        audioProto.resume = function (...args) {
+          const event = {
+            context: contextId(this),
+            before: this.state,
+            activation: navigator.userActivation?.isActive ?? null,
+            outcome: "pending",
+          };
+          guard.audio.resumes.push(event);
+          try {
+            const promise = originalResume.apply(this, args);
+            promise.then(
+              () => {
+                event.outcome = "resolved";
+                event.after = this.state;
+              },
+              (error) => {
+                event.outcome = "rejected";
+                event.after = this.state;
+                event.error = String(error);
+              },
+            );
+            return promise;
+          } catch (error) {
+            event.outcome = "threw";
+            event.error = String(error);
+            throw error;
+          }
+        };
+        audioProto.createBuffer = function (...args) {
+          const buffer = originalCreateBuffer.apply(this, args);
+          const origin = recentDecodes.get(this);
+          if (origin) createdBuffers.set(buffer, { origin, context: this });
+          return buffer;
+        };
+        // Accept a derived buffer only when it is the exact known gapless
+        // passage of the verified MP3 decoded by this same AudioContext.
+        function playbackLineage(buffer, context) {
+          const direct = decodedBuffers.get(buffer);
+          if (direct?.context === context)
+            return { kind: "direct", sha256: direct.sha256 };
+          const creation = createdBuffers.get(buffer);
+          if (creation?.context !== context) return null;
+          const source = creation.origin;
+          const track = studioCatalog.find((t) => t.sha256 === source.sha256);
+          const trailing = paddingByHash[source.sha256];
+          if (!track || trailing === undefined) return null;
+          const decoded = source.buffer,
+            rate = buffer.sampleRate;
+          const resample = (n) => Math.round((n * rate) / track.sampleRate);
+          const coded = track.frames + 1105 + trailing;
+          const offset = resample(1105);
+          if (
+            rate !== decoded.sampleRate ||
+            rate !== context.sampleRate ||
+            coded % 1152 !== 0 ||
+            Math.abs(decoded.length - resample(coded)) > 2 ||
+            buffer.length !== resample(track.frames) ||
+            buffer.numberOfChannels !== track.channels ||
+            decoded.numberOfChannels !== track.channels ||
+            offset + buffer.length > decoded.length
+          )
+            return null;
+          for (let ch = 0; ch < track.channels; ch++) {
+            const raw = decoded.getChannelData(ch);
+            const canonical = buffer.getChannelData(ch);
+            for (let i = 0; i < canonical.length; i++) {
+              if (!Object.is(canonical[i], raw[offset + i])) return null;
+            }
+          }
+          return {
+            kind: "exact-gapless-copy",
+            sha256: source.sha256,
+            offset,
+            codedFrames: decoded.length,
+          };
+        }
         let nextId = 0;
         audioProto.decodeAudioData = function (...args) {
+          // digest() copies input before the real decoder detaches it.
+          const digest = crypto.subtle.digest("SHA-256", args[0]).then(
+            (hash) =>
+              Array.from(new Uint8Array(hash), (byte) =>
+                byte.toString(16).padStart(2, "0"),
+              ).join(""),
+            () => null,
+          );
           return originalDecode.apply(this, args).then(
-            (buffer) => {
-              decodedBuffers.add(buffer);
+            async (buffer) => {
+              const sha256 = await digest;
+              const info = { sha256, context: this, buffer };
+              decodedBuffers.set(buffer, info);
+              recentDecodes.set(this, info);
               guard.audio.decoded.push({
                 ok: true,
+                sha256,
+                context: contextId(this),
                 length: buffer.length,
                 sampleRate: buffer.sampleRate,
                 channels: buffer.numberOfChannels,
@@ -163,9 +292,13 @@ async function installPrivacyGuard(context, profile, origin, report) {
           const id = ++nextId;
           sourceIds.set(this, id);
           const buffer = this.buffer;
+          const lineage = buffer ? playbackLineage(buffer, this.context) : null;
           guard.audio.starts.push({
             id,
-            decoded: !!buffer && decodedBuffers.has(buffer),
+            decoded: !!lineage,
+            lineage,
+            context: contextId(this.context),
+            state: this.context.state,
             length: buffer?.length,
             sampleRate: buffer?.sampleRate,
             channels: buffer?.numberOfChannels,
@@ -186,6 +319,8 @@ async function installPrivacyGuard(context, profile, origin, report) {
         const armed =
           AudioNode.prototype.connect !== originalConnect &&
           audioProto.decodeAudioData !== originalDecode &&
+          audioProto.createBuffer !== originalCreateBuffer &&
+          audioProto.resume !== originalResume &&
           AudioBufferSourceNode.prototype.start !== originalStart &&
           AudioBufferSourceNode.prototype.stop !== originalStop;
         guard.audio.armed = armed;
@@ -241,6 +376,15 @@ async function installPrivacyGuard(context, profile, origin, report) {
                   durationMs: 0,
                 };
               }
+              if (
+                [
+                  "plugin:night-recorder|health_status",
+                  "plugin:night-recorder|health_connect_status",
+                ].includes(command)
+              ) {
+                guard.healthAvailabilityCalls++;
+                return { state: "unavailable" };
+              }
               guard.forbiddenNativeCalls.push(command);
               throw new Error("QA denied native operation");
             },
@@ -249,7 +393,10 @@ async function installPrivacyGuard(context, profile, origin, report) {
         });
       }
     },
-    { nativeMock: profile.surface === "native-mock" },
+    {
+      nativeMock: profile.surface === "native-mock",
+      studioCatalog: studioTracks,
+    },
   );
 }
 
@@ -311,7 +458,7 @@ async function seedSynthetic(page) {
     try {
       await new Promise((ok, fail) => {
         const tx = db.transaction(
-          ["recordings", "parts", "journal"],
+          ["recordings", "parts", "journal", "settings"],
           "readwrite",
         );
         tx.oncomplete = () => ok();
@@ -327,6 +474,7 @@ async function seedSynthetic(page) {
           const now = Date.now(),
             id = "responsive-synthetic-recent";
           const duration = 120,
+            start = now - 86400000,
             bytes = new ArrayBuffer(44 + duration * 32000),
             view = new DataView(bytes);
           const ascii = (offset, s) =>
@@ -346,8 +494,8 @@ async function seedSynthetic(page) {
           view.setUint32(40, bytes.byteLength - 44, true);
           recordings.add({
             id,
-            startedAt: now - 86400000,
-            endedAt: now - 86400000 + duration * 1000,
+            startedAt: start,
+            endedAt: start + duration * 1000,
             duration,
             size: bytes.byteLength,
             mimeType: "audio/wav",
@@ -383,7 +531,47 @@ async function seedSynthetic(page) {
             snoreAnalysisModelVersion: "v6.2",
             snoreAnalysisCoverage: 1,
             rhythmModelAvailable: false,
+            // Deliberately separate synthetic, local file observations. No device import call.
+            biometrics: [{ timestamp: start + 10000, heartRate: 62, spo2: 97 }],
           });
+          const healthWindow = {
+            startMs: start,
+            endMs: start + duration * 1000,
+            approximate: false,
+          };
+          for (const [source, kind, origin, values, failedKinds] of [
+            ["apple-health", "heartRate", "watch", [61, 63], []],
+            [
+              "health-connect",
+              "spo2",
+              "unknown",
+              [96, 97],
+              ["respiratoryRate"],
+            ],
+          ]) {
+            tx.objectStore("settings").add({
+              key: `health-import-v1:${id}:${source}`,
+              value: {
+                version: 1,
+                recordingId: id,
+                source,
+                window: healthWindow,
+                includeExtra: false,
+                state: failedKinds.length ? "partial" : "available",
+                truncated: false,
+                failedKinds,
+                importedAt: now,
+                samples: values.map((value, index) => ({
+                  source,
+                  kind,
+                  origin,
+                  value,
+                  startMs: start + 20000 + index * 10000,
+                  endMs: start + 20000 + index * 10000,
+                })),
+              },
+            });
+          }
           tx.objectStore("parts").add({
             key: id + ":0",
             recordingId: id,
@@ -415,6 +603,54 @@ async function seedSynthetic(page) {
             updatedAt: now,
           });
         };
+      });
+    } finally {
+      db.close();
+    }
+  });
+}
+
+// Only within the fresh isolated test profile. Read metadata/keys, never audio blobs.
+async function syntheticInventory(page) {
+  return page.evaluate(async () => {
+    const db = await new Promise((ok, fail) => {
+      const req = indexedDB.open("hrapnet-local");
+      req.onerror = () => fail(req.error);
+      req.onsuccess = () => ok(req.result);
+    });
+    try {
+      return await new Promise((ok, fail) => {
+        const tx = db.transaction(
+          ["recordings", "parts", "journal", "settings"],
+          "readonly",
+        );
+        const recordings = tx.objectStore("recordings").getAll();
+        const parts = tx.objectStore("parts").getAllKeys();
+        const journal = tx
+          .objectStore("journal")
+          .get("responsive-synthetic-recent");
+        const settings = tx.objectStore("settings").getAllKeys();
+        tx.oncomplete = () =>
+          ok({
+            recordings: recordings.result
+              .map(({ id, size, duration, status }) => ({
+                id,
+                size,
+                duration,
+                status,
+              }))
+              .sort((a, b) => a.id.localeCompare(b.id)),
+            parts: parts.result,
+            journal: journal.result?.observationsV1 ?? null,
+            note: journal.result?.note ?? null,
+            healthKeys: settings.result.filter(
+              (key) =>
+                typeof key === "string" &&
+                key.startsWith("health-import-v1:responsive-synthetic-"),
+            ),
+          });
+        tx.onerror = () => fail(tx.error);
+        tx.onabort = () => fail(tx.error);
       });
     } finally {
       db.close();
@@ -953,6 +1189,7 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         warning ?? "",
       );
       const newDecodes = after.decoded.slice(before.decoded.length);
+      const startup = { contexts: after.contexts, resumes: after.resumes };
       if (expected) {
         const response = report.studioResponses.some(
           (r) => r.path === `/audio/alarm/${expected.file}` && r.status === 200,
@@ -968,6 +1205,8 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         check(
           response &&
             !!start?.decoded &&
+            start.lineage?.sha256 === expected.sha256 &&
+            start.state === "running" &&
             lengthOK &&
             start.channels === expected.channels &&
             after.mutedConnections > before.mutedConnections &&
@@ -977,6 +1216,7 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
             start,
             warning,
             newDecodes,
+            startup,
             response,
             expectedFrames: expected.frames,
           },
@@ -988,7 +1228,7 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
             !fallbackOrError &&
             after.mutedConnections > before.mutedConnections,
           id + " existing alarm preview started muted without fallback",
-          { start, warning, newDecodes },
+          { start, warning, newDecodes, startup },
         );
       }
       if (await stop.isVisible()) await stop.click();
@@ -1036,13 +1276,18 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       pcm.writeUInt16LE(16, 34);
       pcm.write("data", 36);
       pcm.writeUInt32LE(6400, 40);
-      await dialog
-        .getByLabel("Загрузить свой звук будильника", { exact: true })
-        .setInputFiles({
-          name: "qa-synthetic-silence.wav",
-          mimeType: "audio/wav",
-          buffer: pcm,
-        });
+      const customFile = dialog.locator(
+        'input[type="file"][aria-label="Загрузить свой звук будильника"]',
+      );
+      check(
+        (await customFile.count()) === 1,
+        "Unique explicitly labelled custom audio file input",
+      );
+      await customFile.setInputFiles({
+        name: "qa-synthetic-silence.wav",
+        mimeType: "audio/wav",
+        buffer: pcm,
+      });
       await page.waitForFunction(
         () =>
           document
@@ -1513,6 +1758,96 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         );
         await capture(surface + "-morning-check-in");
       }
+      // Existing legacy diary default false/3 is not a confirmed answer.
+      await navigate("overview");
+      const morningPanel = page.getByRole("region", {
+        name: "Утренний чек-ин",
+        exact: true,
+      });
+      await visible(morningPanel, "New morning check-in panel");
+      const answer = morningPanel.getByRole("button", {
+        name: "Ответить",
+        exact: true,
+      });
+      await reachable(answer, "Expand morning questions");
+      await answer.click();
+      const rating = morningPanel.getByRole("radiogroup", {
+        name: "Насколько вы отдохнули?",
+        exact: true,
+      });
+      const headache = morningPanel.getByRole("radiogroup", {
+        name: "Есть головная боль после пробуждения?",
+        exact: true,
+      });
+      const choking = morningPanel.getByRole("radiogroup", {
+        name: "Просыпались ночью с ощущением удушья?",
+        exact: true,
+      });
+      check(
+        (await morningPanel.locator('input[type="radio"]:checked').count()) ===
+          0,
+        "Legacy defaults not auto-selected in explicit morning check-in",
+      );
+      const saveAnswers = morningPanel.getByRole("button", {
+        name: "Сохранить ответы",
+        exact: true,
+      });
+      check(
+        await saveAnswers.isDisabled(),
+        "Untouched check-in cannot save defaults",
+      );
+      const responses = [
+        [rating, "3", "Neutral rating 3"],
+        [headache, "Нет", "Explicit negative answer"],
+        [choking, "Не знаю", "Explicit unknown answer"],
+      ];
+      for (const [group, label, name] of responses) {
+        const radio = group.getByRole("radio", { name: label, exact: true });
+        await reachable(radio, name);
+        await radio.check();
+        check(await radio.isChecked(), name + " selected");
+      }
+      await stressAndOverflow("morning explicit answers");
+      await reachable(saveAnswers, "Save morning answers");
+      await saveAnswers.click();
+      await visible(
+        morningPanel.getByText("Ответы сохранены локально.", { exact: true }),
+        "Morning answers saved",
+      );
+      const storedCheckIn = await syntheticInventory(page);
+      check(
+        storedCheckIn.journal?.version === 1 &&
+          storedCheckIn.journal?.answers?.rested === 3 &&
+          storedCheckIn.journal?.answers?.morningHeadache === false &&
+          storedCheckIn.journal?.answers?.gaspingOrChoking === null &&
+          Object.keys(storedCheckIn.journal.answers).length === 3 &&
+          storedCheckIn.note === "qa-responsive-synthetic-needle",
+        "Explicit false, 3 and null persisted, no untouched fields or lost legacy note",
+        storedCheckIn.journal,
+      );
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await primary().waitFor({ state: "visible" });
+      await visible(morningPanel, "Morning check-in after reload");
+      await morningPanel
+        .getByRole("button", { name: "Ответить", exact: true })
+        .click();
+      for (const [group, label, name] of responses)
+        check(
+          await group
+            .getByRole("radio", { name: label, exact: true })
+            .isChecked(),
+          name + " persisted after reload",
+        );
+      check(
+        await morningPanel
+          .getByRole("button", { name: "Сохранить ответы", exact: true })
+          .isDisabled(),
+        "No false dirty state after reload",
+      );
+      await capture("morning-explicit-check-in");
+      await morningPanel
+        .getByRole("button", { name: "Свернуть", exact: true })
+        .click();
       await navigate("nights", "Ночи");
       await count(2, 2);
       const filters = page.getByRole("region", { name: "Фильтры истории" });
@@ -1590,6 +1925,134 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       check((await speaker.inputValue()) === "mine", "Speaker filter changed");
       await stressAndOverflow("filtered timeline");
       await capture("night-detail");
+      const passport = dialog.getByRole("region", {
+        name: "Паспорт записи",
+        exact: true,
+      });
+      await visible(passport, "Night quality passport");
+      await visible(
+        passport.getByText("100% окон", { exact: true }),
+        "Model window coverage, not elapsed time",
+      );
+      await visible(
+        passport.getByText("AST · v6.2", { exact: true }),
+        "Recorded AST provenance",
+      );
+      const passportMore = passport.getByRole("button", {
+        name: "Источники и ограничения записи",
+        exact: true,
+      });
+      await reachable(passportMore, "Night passport evidence disclosure");
+      await passportMore.click();
+      await visible(
+        passport.getByText(
+          /Точная длительность проанализированного звука: Неизвестно/,
+        ),
+        "Exact analyzed seconds unknown",
+      );
+      await visible(
+        passport.getByText(/Точно недостающие аудиофрагменты: Неизвестно/),
+        "Missing chunks unknown without verified manifest",
+      );
+      await visible(
+        passport.getByText(/Клиппинг и отношение сигнал\/шум не измерены/),
+        "No invented clipping or SNR",
+      );
+      await stressAndOverflow("night passport evidence");
+      await capture("night-quality-passport");
+      const vitals = dialog.locator(".unified-vitals-timeline");
+      const vitalsOpen = vitals.getByRole("button", {
+        name: /Показатели устройств на шкале ночи · рядов:/,
+      });
+      await reachable(vitalsOpen, "Selected-night device timeline disclosure");
+      await vitalsOpen.click();
+      const appleLane = vitals.getByRole("region", {
+        name: /^Apple Health · Пульс/,
+      });
+      const connectLane = vitals.getByRole("region", {
+        name: /^Health Connect · SpO₂/,
+      });
+      const jsonLane = vitals.getByRole("region", {
+        name: /^Ручной JSON-импорт · Пульс/,
+      });
+      await visible(appleLane, "Apple Health separated lane");
+      await visible(connectLane, "Health Connect separated lane");
+      await visible(jsonLane, "Imported JSON separated lane");
+      await visible(
+        connectLane.getByText(/выборка неполная/),
+        "Partial source status preserved",
+      );
+      const appleValues = appleLane
+        .locator("summary")
+        .filter({ hasText: "Все наблюдения (2)" });
+      await reachable(appleValues, "Expand actual Apple values");
+      await appleValues.click();
+      await visible(
+        appleLane.getByText("61 уд/мин", { exact: true }),
+        "Actual synthetic Apple sample 61",
+      );
+      await visible(
+        appleLane.getByText("63 уд/мин", { exact: true }),
+        "Actual synthetic Apple sample 63",
+      );
+      await stressAndOverflow("unified vitals observed values");
+      await capture("unified-vitals-synthetic");
+      const deviceDisclosure = dialog.getByRole("button", {
+        name: /Данные часов и СМАД/,
+      });
+      await reachable(
+        deviceDisclosure,
+        "Device details and measurement provenance",
+      );
+      await deviceDisclosure.click();
+      const provenance = dialog.getByRole("region", {
+        name: "Паспорт медицинских измерений",
+        exact: true,
+      });
+      await visible(provenance, "Measurement provenance passport");
+      const provenanceMore = provenance.locator(":scope > details > summary");
+      await reachable(provenanceMore, "Expand measurement provenance", {
+        min: 32,
+      });
+      await provenanceMore.click();
+      const appleMeasurement = provenance.getByText(
+        "Пульс: 61 уд/мин · Apple Health",
+        { exact: true },
+      );
+      await reachable(
+        appleMeasurement,
+        "Inspect synthetic source observation",
+        { min: 32 },
+      );
+      await appleMeasurement.click();
+      // Both Apple observations are present, including the collapsed row's
+      // hidden details. Assert both stored source labels, then scope visible
+      // quality/metadata checks to the exact 61 bpm row just opened.
+      check(
+        (await provenance
+          .getByText("Apple Health · Часы", { exact: true })
+          .count()) === 2,
+        "Both synthetic Apple observations retain watch origin",
+      );
+      const selectedMeasurement = appleMeasurement.locator("..");
+      check(
+        (await selectedMeasurement.getAttribute("open")) !== null,
+        "Exact synthetic measurement details opened",
+      );
+      await visible(
+        selectedMeasurement.getByText("Apple Health · Часы", { exact: true }),
+        "Actual origin retained",
+      );
+      await visible(
+        selectedMeasurement.getByText("Качество не указано", { exact: true }),
+        "No inferred per-measurement signal quality",
+      );
+      await visible(
+        selectedMeasurement.getByText("Метод не указан", { exact: true }),
+        "No inferred measurement method",
+      );
+      await stressAndOverflow("measurement provenance");
+      await capture("measurement-provenance-synthetic");
       await dialog
         .getByRole("button", { name: "Закрыть", exact: true })
         .click();
@@ -1609,12 +2072,421 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         .waitFor({ state: "hidden" })
         .catch(() => undefined);
     }
+    await step("vox-local-conversation", async () => {
+      await navigate("overview");
+      const vox = page.getByRole("region", {
+        name: "Локальный помощник Вокс",
+        exact: true,
+      });
+      const disclosure = vox.locator(".vox-details > summary");
+      const questionGroup = vox.getByRole("group", {
+        name: "Вопросы Воксу",
+        exact: true,
+      });
+      const answer = vox.locator(".vox-answer");
+      const before = await syntheticInventory(page);
+      const guardBefore = await page.evaluate(() => ({
+        mic: window.__responsiveGuard.micAttempts,
+        native: window.__responsiveGuard.forbiddenNativeCalls.length,
+        starts: window.__responsiveGuard.audio.starts.length,
+      }));
+      const topics = [
+        ["night", "Что было этой ночью?", /общая запись комнаты/i],
+        [
+          "quality",
+          "Почему такой результат?",
+          /отношение сигнал.шум не измерены/i,
+        ],
+        [
+          "changes",
+          "Что изменилось?",
+          /не менее 7 сопоставимых прежних ночей/i,
+        ],
+        ["today", "Что сделать сегодня?", /Не меняйте лечение/i],
+        ["doctor", "Что обсудить с врачом?", /не подтверждает их отсутствие/i],
+        [
+          "data",
+          "Как улучшить данные?",
+          /Настройки не изменяются автоматически/i,
+        ],
+      ];
+      const select = async (id, label) => {
+        const question = questionGroup.getByRole("button", {
+          name: label,
+          exact: true,
+        });
+        await reachable(question, "Vox topic " + id, { min: 44 });
+        await question.click();
+        await visible(
+          answer.getByRole("heading", { name: label, exact: true }),
+          "Vox answer " + id,
+        );
+        check(
+          (await question.getAttribute("aria-pressed")) === "true",
+          "Vox selection " + id,
+        );
+      };
+      const detail = page.locator(
+        '[role="dialog"][aria-labelledby="detail-title"]',
+      );
+      try {
+        await reachable(disclosure, "Expand local Vox", { min: 44 });
+        await disclosure.click();
+        await visible(questionGroup, "Vox quick topics");
+        check(
+          (await questionGroup.getByRole("button").count()) === 6,
+          "Exactly six Vox topics",
+        );
+        for (const [id, label, expected] of topics) {
+          await select(id, label);
+          check(
+            expected.test((await answer.textContent()) ?? "") &&
+              (await answer.getAttribute("data-answer-status")) === "limited" &&
+              /не диагноз/i.test(
+                (await answer.locator(".vox-disclaimer").textContent()) ?? "",
+              ),
+            "Vox topic " +
+              id +
+              " truthful synthetic limitation and medical disclaimer",
+          );
+        }
+        await select("quality", topics[1][1]);
+        const evidence = vox.locator(".vox-evidence");
+        const evidenceSummary = evidence.locator("summary");
+        await reachable(evidenceSummary, "Open Vox evidence", { min: 44 });
+        await evidenceSummary.click();
+        const evidenceText = await evidence.innerText();
+        check(
+          /Обработанные окна/.test(evidenceText) &&
+            /100%/.test(evidenceText) &&
+            /v6\.2/.test(evidenceText),
+          "Vox exposes actual saved AST version and processed-window coverage",
+        );
+        await stressAndOverflow("Vox expanded evidence");
+        const geometry = await vox.evaluate((root) => ({
+          client: root.clientWidth,
+          scroll: root.scrollWidth,
+          conversation: root.querySelector(".vox-conversation")?.scrollWidth,
+          conversationClient:
+            root.querySelector(".vox-conversation")?.clientWidth,
+        }));
+        check(
+          geometry.scroll <= geometry.client + 1 &&
+            geometry.conversation <= geometry.conversationClient + 1,
+          "Vox own expanded layout has no horizontal overflow",
+          geometry,
+        );
+        // Reduced motion must suppress both idle and answer reaction animations.
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        try {
+          const motion = await vox.evaluate((root) => ({
+            reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
+            animations: [
+              ...root.querySelectorAll(
+                ".vox-motion-shell,.vox-eyes,.vox-antenna,.vox-smile",
+              ),
+            ].map((node) => getComputedStyle(node).animationName),
+          }));
+          check(
+            motion.reduced &&
+              motion.animations.length >= 4 &&
+              motion.animations.every((animation) => animation === "none"),
+            "Reduced motion removes Vox animations",
+            motion,
+          );
+        } finally {
+          await page.emulateMedia({ reducedMotion: null });
+        }
+        await capture("vox-local-quality-evidence");
+        const source = evidence.getByRole("button", {
+          name: "К записи источника",
+          exact: true,
+        });
+        await reachable(source, "Vox open evidence source", { min: 44 });
+        await source.click();
+        await visible(detail, "Vox opens actual source night");
+        check(
+          (await detail.locator(".detail-meta").innerText()).includes(
+            "00:02:00",
+          ),
+          "Vox source is exact two-minute synthetic night",
+        );
+        await detail
+          .getByRole("button", { name: "Закрыть", exact: true })
+          .click();
+        await detail.waitFor({ state: "hidden" });
+        const query = vox.getByRole("textbox", {
+          name: "Задать вопрос о своей ночи",
+          exact: true,
+        });
+        const ask = vox.getByRole("button", { name: "Спросить", exact: true });
+        await reachable(query, "Vox local text field", { min: 44 });
+        await query.fill("what changed?");
+        await reachable(ask, "Vox ask local text", { min: 44 });
+        await ask.click();
+        await visible(
+          answer.getByRole("heading", { name: topics[2][1], exact: true }),
+          "Vox supported exact local alias",
+        );
+        check((await query.inputValue()) === "", "Vox clears supported input");
+        // This synthetic marker is not a user's query and must never be echoed or stored.
+        const marker = "qa-vox-unsupported-sentinel";
+        await query.fill(marker);
+        await ask.click();
+        await visible(
+          answer.getByText("Только поддерживаемые вопросы", { exact: true }),
+          "Vox unsupported question does not invent an answer",
+        );
+        check(
+          (await answer.getAttribute("data-answer-status")) === "unsupported" &&
+            (await query.inputValue()) === "" &&
+            !(await vox.innerText()).includes(marker) &&
+            (await vox.locator(".vox-evidence, .vox-actions").count()) === 0,
+          "Unsupported query cleared and not echoed; no evidence or actions invented",
+        );
+        const stored = await page.evaluate(async (needle) => {
+          for (const storage of [localStorage, sessionStorage]) {
+            for (let i = 0; i < storage.length; i++) {
+              const key = storage.key(i);
+              if (
+                key?.includes(needle) ||
+                storage.getItem(key)?.includes(needle)
+              )
+                return true;
+            }
+          }
+          // Fresh synthetic profile; inspect metadata and keys only, never audio.
+          const db = await new Promise((ok, fail) => {
+            const req = indexedDB.open("hrapnet-local");
+            req.onsuccess = () => ok(req.result);
+            req.onerror = () => fail(req.error);
+          });
+          try {
+            return await new Promise((ok, fail) => {
+              const names = [...db.objectStoreNames];
+              const tx = db.transaction(names, "readonly");
+              const requests = names.flatMap((name) => {
+                const store = tx.objectStore(name);
+                return name === "parts"
+                  ? [store.getAllKeys()]
+                  : [store.getAllKeys(), store.getAll()];
+              });
+              tx.oncomplete = () =>
+                ok(
+                  requests.some((req) =>
+                    JSON.stringify(req.result).includes(needle),
+                  ),
+                );
+              tx.onerror = () => fail(tx.error);
+              tx.onabort = () => fail(tx.error);
+            });
+          } finally {
+            db.close();
+          }
+        }, marker);
+        check(!stored, "Unsupported synthetic query not persisted");
+        await select("changes", topics[2][1]);
+        const trends = vox.getByRole("button", {
+          name: "Открыть динамику",
+          exact: true,
+        });
+        await reachable(trends, "Vox action opens real trends", { min: 44 });
+        await trends.click();
+        await visible(heading("Динамика"), "Vox navigates to dynamics page");
+      } finally {
+        if (await detail.isVisible()) {
+          await detail
+            .getByRole("button", { name: "Закрыть", exact: true })
+            .click();
+          await detail.waitFor({ state: "hidden" });
+        }
+      }
+      check(
+        JSON.stringify(await syntheticInventory(page)) ===
+          JSON.stringify(before),
+        "Vox does not modify synthetic night, audio keys or diary",
+      );
+      const guardAfter = await page.evaluate(() => ({
+        mic: window.__responsiveGuard.micAttempts,
+        native: window.__responsiveGuard.forbiddenNativeCalls.length,
+        starts: window.__responsiveGuard.audio.starts.length,
+      }));
+      check(
+        JSON.stringify(guardAfter) === JSON.stringify(guardBefore),
+        "Vox does not request permissions, native operations or audio playback",
+      );
+      // Restore initial overview route; the independent trends step opens it itself.
+      await navigate("overview");
+    });
     await step("trends", async () => {
       await navigate("trends", "Динамика");
       await visible(
         page.getByText(/Акустические наблюдения, не диагноз/),
         "Trends disclaimer",
       );
+      const trendDisclosure = page.getByRole("button", {
+        name: "Личная база и сравнение привычек",
+        exact: true,
+      });
+      await reachable(trendDisclosure, "Open personal trend evidence");
+      await trendDisclosure.click();
+      const trend = page.getByRole("region", {
+        name: "Ваша личная динамика",
+        exact: true,
+      });
+      const metric = trend.getByRole("combobox", {
+        name: "Показатель личной динамики",
+        exact: true,
+      });
+      await reachable(metric, "Personal trend metric");
+      for (const metricKey of [
+        "recordedHours",
+        "restedRating",
+        "observedWatchPulse",
+        "candidateMarkersPerRecordedHour",
+      ]) {
+        await metric.selectOption(metricKey);
+        await visible(
+          trend.getByText(/Пока не сравниваем/),
+          "Short/mixed synthetic night is not a valid personal baseline: " +
+            metricKey,
+        );
+        check(
+          (await trend
+            .getByText("Разница с личной медианой", { exact: true })
+            .count()) === 0,
+          "No fabricated baseline: " + metricKey,
+        );
+      }
+      const habits = trend
+        .locator("summary")
+        .filter({ hasText: "Сравнить привычки до и после" });
+      await reachable(habits, "Open habit comparison");
+      await habits.click();
+      const habitForm = trend.locator("form.personal-trend-form");
+      await visible(habitForm, "Actual habit comparison form revealed");
+      // This form uses implicit labels containing the select's option text;
+      // an exact accessible label differs by engine. Bind each actual select
+      // to its uniquely prefixed visible label in this one form, verify its
+      // selected value and keep normal hit testing (no forced interactions).
+      for (const [prefix, value, label] of [
+        [/^Привычка/, "eveningExercise", "Habit"],
+        [/^Изменение/, "remove", "Change direction"],
+        [/^Дней в каждом периоде/, "14", "Comparison days"],
+      ]) {
+        const field = habitForm
+          .locator("label.personal-trend-field")
+          .filter({ hasText: prefix })
+          .locator("select");
+        check((await field.count()) === 1, label + " exact form field");
+        await reachable(field, label + " selector", { min: 44 });
+        await field.selectOption(value);
+        check((await field.inputValue()) === value, label + " selected");
+      }
+      check(
+        await trend
+          .getByRole("button", { name: "Сравнить периоды", exact: true })
+          .isDisabled(),
+        "No unsupported comparison without confirmed source/date",
+      );
+      await stressAndOverflow("personal trend no baseline and habits");
+      await capture("personal-trend-synthetic");
+      const reportDisclosure = page.getByRole("button", {
+        name: "Отчёт за период для врача",
+        exact: true,
+      });
+      await reachable(reportDisclosure, "Open period report");
+      await reportDisclosure.click();
+      const periodReport = page.getByRole("region", {
+        name: "Отчёт для врача за период",
+        exact: true,
+      });
+      const periodButtons = periodReport.getByRole("group", {
+        name: "Период отчёта",
+        exact: true,
+      });
+      const preview = periodReport.locator(".clinician-preview > summary");
+      await reachable(preview, "Open period report preview");
+      await preview.click();
+      const body = periodReport.locator(".period-clinical-body");
+      await visible(
+        body.getByText(
+          /Сводки Apple Health \/ Health Connect не подтверждены полностью/,
+        ),
+        "Local summaries initially not loaded",
+      );
+      const local = periodReport.getByRole("region", {
+        name: "Сохранённые измерения устройств",
+        exact: true,
+      });
+      const addSummaries = local.getByRole("button", {
+        name: "Добавить сохранённые измерения устройств",
+        exact: true,
+      });
+      await reachable(addSummaries, "Load local-only device summaries");
+      await addSummaries.click();
+      await visible(
+        local.getByText(/Проверено 1 из 1 сессий; со сводками: 1/),
+        "Exactly one saved synthetic session with local summaries",
+      );
+      for (const [days, withSessions, without] of [
+        [7, 1, 6],
+        [30, 1, 29],
+        [90, 2, 88],
+      ]) {
+        const periodButton = periodButtons.getByRole("button", {
+          name: `${days} дней`,
+          exact: true,
+        });
+        await reachable(periodButton, "Period report " + days + " days");
+        await periodButton.click();
+        check(
+          (await periodButton.getAttribute("aria-pressed")) === "true",
+          `${days}-day period selected`,
+        );
+        await visible(
+          body.getByText(
+            new RegExp(
+              `Дат с записями: ${withSessions}; без записи: ${without}\\.`,
+            ),
+          ),
+          `Correct ${days}-day inventory including missing dates`,
+        );
+        await visible(
+          body.getByText(new RegExp(`${days} календарных дат`)),
+          `Correct ${days}-day report date span`,
+        );
+        const symptom = body
+          .getByRole("row")
+          .filter({ hasText: "Есть головная боль после пробуждения?" });
+        await visible(
+          symptom.getByText(/нет 1; явно не знаю 0/),
+          "Explicit negative answer represented in report",
+        );
+        const unknownSymptom = body
+          .getByRole("row")
+          .filter({ hasText: "Просыпались ночью с ощущением удушья?" });
+        await visible(
+          unknownSymptom.getByText(/нет 0; явно не знаю 1/),
+          "Explicit unknown not counted as negative",
+        );
+        await visible(
+          body.getByRole("heading", { name: "Apple Health", exact: true }),
+          "Apple summary separate in report",
+        );
+        await visible(
+          body.getByRole("heading", { name: "Health Connect", exact: true }),
+          "Health Connect summary separate in report",
+        );
+        check(
+          !(await body.textContent()).includes(
+            "qa-responsive-synthetic-needle",
+          ),
+          "No private diary note in report",
+        );
+        await stressAndOverflow(`period report ${days} days`);
+        await capture(`period-report-${days}-synthetic`);
+      }
     });
     await step("journal", async () => {
       await navigate("journal", "Дневник привычек");
@@ -1653,6 +2525,68 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       check(
         (await bedroom.inputValue()) === "partner",
         "Bedroom option selected",
+      );
+      const beforeRetention = await syntheticInventory(page);
+      const retention = page.getByRole("region", {
+        name: "План хранения аудио",
+        exact: true,
+      });
+      const retentionOpen = retention.getByRole("button", {
+        name: "План хранения аудио",
+        exact: true,
+      });
+      await reachable(retentionOpen, "Open retention advisory");
+      await retentionOpen.click();
+      for (const days of [7, 30, 90]) {
+        const choice = retention.getByRole("radio", {
+          name: `${days} дней`,
+          exact: true,
+        });
+        await reachable(choice.locator(".."), `Retention age ${days}`, {
+          min: 32,
+        });
+        await choice.check();
+        check(await choice.isChecked(), `Retention ${days} selected`);
+        const calculate = retention.getByRole("button", {
+          name: "Рассчитать план",
+          exact: true,
+        });
+        const hide = retention.getByRole("button", {
+          name: "Скрыть расчёт",
+          exact: true,
+        });
+        if (await hide.isVisible()) await hide.click();
+        await reachable(calculate, "Calculate only retention advisory");
+        await calculate.click();
+        await visible(
+          retention.getByText(/Проверено записей: 2.*Отложены: 2/),
+          "Both synthetic recordings protected",
+        );
+        await visible(
+          retention.getByText(/Нет подтверждений полных внешних архивов/),
+          "No fabricated external archive proof",
+        );
+        await visible(
+          retention.getByText("Файлы не удалены.", { exact: true }),
+          "Retention is non-destructive",
+        );
+        check(
+          (await retention
+            .getByRole("button", { name: /Удалить|Очистить|Сжать/ })
+            .count()) === 0,
+          "No destructive action in advisory",
+        );
+        await stressAndOverflow(`retention ${days} days`);
+        await capture(`retention-${days}-synthetic`);
+      }
+      const afterRetention = await syntheticInventory(page);
+      check(
+        JSON.stringify(beforeRetention) === JSON.stringify(afterRetention),
+        "Retention did not change media parts, history, journal or local health keys",
+        {
+          before: beforeRetention.recordings,
+          after: afterRetention.recordings,
+        },
       );
       await stressAndOverflow("settings changed");
       await capture("settings");

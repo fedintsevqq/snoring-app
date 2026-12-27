@@ -80,6 +80,7 @@ export function VoxMascot({ size = 88, className, label }: VoxMascotProps) {
         strokeLinecap="round"
       />
       <circle
+        className="vox-antenna"
         cx="48"
         cy="12"
         r="5.1"
@@ -139,6 +140,7 @@ export function VoxMascot({ size = 88, className, label }: VoxMascotProps) {
       />
       {/* Eyes are soft arcs; the tiny pulse is also Vox's smile. */}
       <path
+        className="vox-eyes"
         d="M29 49q6-10 12 0m14 0q6-10 12 0"
         stroke="#A2EEFA"
         strokeWidth="3.8"
@@ -146,6 +148,7 @@ export function VoxMascot({ size = 88, className, label }: VoxMascotProps) {
         strokeLinejoin="round"
       />
       <path
+        className="vox-smile"
         d="M32 58c3 2 5 2 7 1l4-3 3 6 4-9 4 9 3-5c2 2 5 3 7 1"
         stroke={fill("pulse")}
         strokeWidth="2.7"

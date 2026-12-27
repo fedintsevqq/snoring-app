@@ -35,9 +35,12 @@ const reasons = {
 export function NightQualityPassportPanel({
   night,
   evidence,
+  audioReadStatus,
 }: {
   night: unknown;
   evidence?: QualityEvidence;
+  audioReadStatus?:
+    "loading" | "available" | "unreadable" | "empty" | "partial";
 }) {
   const passport = useMemo(
     () => buildNightQualityPassport(night, evidence),
@@ -46,7 +49,7 @@ export function NightQualityPassportPanel({
   const { capture, analysis, envelope, issues } = passport;
   const recordStatus =
     capture.status.value === "ready"
-      ? "Сохранена"
+      ? "Завершена по метаданным"
       : capture.status.value === "interrupted"
         ? "Прервана / восстановлена"
         : capture.status.value === "recording"
@@ -94,6 +97,15 @@ export function NightQualityPassportPanel({
           <dt style={{ fontWeight: 600, marginBottom: 4 }}>Аудиозапись</dt>
           <dd style={{ margin: 0, lineHeight: 1.5 }}>
             {recordStatus}
+            {audioReadStatus === "unreadable" && (
+              <p role="status">Аудиофрагменты недоступны для чтения</p>
+            )}
+            {audioReadStatus === "empty" && (
+              <p role="status">Аудиофайл отсутствует</p>
+            )}
+            {audioReadStatus === "partial" && (
+              <p role="status">Доступны не все ожидаемые аудиофрагменты</p>
+            )}
             <br />
             <b>{duration(capture.recordedSeconds)}</b>
           </dd>

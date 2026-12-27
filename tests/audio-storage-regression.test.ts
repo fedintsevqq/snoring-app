@@ -193,3 +193,67 @@ test("unavailable or invalid detector version does not invent model identity", a
     "approved-snore-head-v4",
   );
 });
+
+test("partial legacy recording index cannot omit surviving canonical audio tail", async () => {
+  await createRecording(night);
+  await savePart(night.id, 0, new Blob(["first"], { type: "audio/mp4" }), 1);
+  await savePart(night.id, 1, new Blob(["second"], { type: "audio/mp4" }), 2);
+  // A distinct recording whose primary key shares the same textual prefix
+  // must never be assembled into this recording.
+  const neighbor: Recording = {
+    ...night,
+    id: night.id + ":neighbor",
+    status: "ready",
+  };
+  await createRecording(neighbor);
+  await savePart(neighbor.id, 0, new Blob(["unrelated"]), 1);
+  const original = IDBIndex.prototype.getAll;
+  IDBIndex.prototype.getAll = function (...args) {
+    return this.name === "by-recording"
+      ? original.call(this, args[0], 1)
+      : original.apply(this, args);
+  };
+  try {
+    assert.equal(
+      await (await getRecordingBlob(night.id)).text(),
+      "firstsecond",
+    );
+    assert.equal(
+      await (await exportRecording(night.id)).blob.text(),
+      "firstsecond",
+    );
+    assert.equal((await getRecording(night.id))?.size, 11);
+    assert.equal((await getRecording(neighbor.id))?.size, 9);
+  } finally {
+    IDBIndex.prototype.getAll = original;
+  }
+});
+
+test("available bytes do not imply complete audio when metadata or fragment indices disagree", async () => {
+  await createRecording({ ...night, status: "ready", size: 12 });
+  // Simulate an old write that claimed more bytes than its surviving part.
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("hrapnet-local", 3);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("parts", "readwrite");
+      tx.objectStore("parts").put({
+        key: `${night.id}:1`,
+        recordingId: night.id,
+        index: 1,
+        data: new Blob(["tail"], { type: "audio/mp4" }),
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+  const result = await exportRecording(night.id);
+  assert.equal(result.audioIntegrity, "size-or-parts-mismatch");
+  assert.equal(await result.blob.text(), "tail");
+  assert.equal((await getRecording(night.id))?.size, 12);
+});

@@ -1,0 +1,320 @@
+/* Vox: a small living local companion, not a medical chat service. */
+.vox-live-card {
+  min-width: 0;
+  max-width: 100%;
+  background:
+    radial-gradient(ellipse at 12% 0%, #273650 0%, transparent 58%),
+    linear-gradient(145deg, #1d2438, #151b2b 82%);
+  border-color: #505874;
+  box-shadow: inset 0 1px 0 #e6ecff13;
+  overflow-wrap: anywhere;
+}
+.vox-live-card .vox-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 88px) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.vox-heading-copy,
+.vox-live-card .vox-details,
+.vox-conversation,
+.vox-questions,
+.vox-response,
+.vox-answer,
+.vox-evidence,
+.vox-evidence-night {
+  min-width: 0;
+  max-width: 100%;
+}
+.vox-motion {
+  position: relative;
+  width: 88px;
+  max-width: 100%;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+}
+.vox-motion-shell {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  transform-origin: center;
+}
+.vox-living-mascot {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+/* Approved Vox facial geometry; only the companion instance animates. */
+.vox-living-mascot .vox-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.vox-motion[data-visible="true"] .vox-motion-shell {
+  animation: vox-breathe 2.4s ease-in-out 2;
+}
+.vox-motion[data-visible="true"] .vox-living-mascot .vox-eyes {
+  animation: vox-blink 3.2s ease-out 1;
+}
+.vox-motion[data-visible="true"][data-reaction="answer"] .vox-motion-shell {
+  animation: vox-ready 880ms ease-out 1;
+}
+.vox-motion[data-visible="true"][data-reaction="answer"] .vox-antenna,
+.vox-motion[data-visible="true"][data-reaction="answer"] .vox-smile {
+  animation: vox-response-glint 880ms ease-out 1;
+}
+@keyframes vox-response-glint {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  24% {
+    opacity: 0.6;
+  }
+  62% {
+    opacity: 1;
+  }
+}
+@keyframes vox-breathe {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.025);
+  }
+}
+@keyframes vox-blink {
+  0%,
+  78%,
+  90%,
+  100% {
+    transform: scaleY(1);
+  }
+  84% {
+    transform: scaleY(0.13);
+  }
+}
+@keyframes vox-ready {
+  0% {
+    transform: translateY(0);
+  }
+  24% {
+    transform: translateY(1px) scale(0.97);
+  }
+  62% {
+    transform: translateY(-3px) scale(1.035);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+.vox-live-card .vox-details summary {
+  min-height: 44px;
+  padding: 10px 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.vox-questions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 16px;
+}
+.vox-questions > p {
+  grid-column: 1 / -1;
+  color: #c1cce2;
+  margin: 0 0 4px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.vox-question,
+.vox-action,
+.vox-live-card .vox-link {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid #57617d;
+  background: #232d43;
+  color: #e8edff;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 9px 12px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.vox-question[aria-pressed="true"] {
+  border-color: #c4b8ff;
+  background: #343351;
+  color: #f0eeff;
+  box-shadow: inset 3px 0 #92e8f3;
+}
+.vox-question:hover,
+.vox-action:hover {
+  border-color: #a9a0db;
+}
+.vox-answer {
+  border: 1px solid #53617b;
+  background: #101a2d;
+  border-radius: 15px;
+  padding: 14px;
+}
+.vox-response-caption {
+  color: #b6e2eb;
+  font-size: 0.78rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.vox-answer h3 {
+  color: #edf1ff;
+  font-size: 1rem;
+  line-height: 1.4;
+  margin: 5px 0 10px;
+}
+.vox-answer p {
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: #d7dff0;
+  margin: 8px 0;
+}
+.vox-answer p.vox-disclaimer {
+  font-size: 0.8rem;
+  border-top: 1px solid #454f68;
+  color: #bdc9df;
+  padding-top: 9px;
+  margin-bottom: 0;
+}
+.vox-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.vox-action-primary {
+  background: #cdc4f9;
+  border-color: #cdc4f9;
+  color: #171d35;
+}
+.vox-evidence {
+  margin-top: 10px;
+  border-top: 1px solid #454f68;
+}
+.vox-evidence-night {
+  padding: 10px 0;
+  border-top: 1px solid #39465d;
+}
+.vox-evidence-night h4 {
+  margin: 0;
+  color: #c5d6ef;
+  font-size: 0.85rem;
+}
+.vox-evidence-night dl {
+  margin: 8px 0;
+}
+.vox-evidence-night dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  padding: 6px 0;
+  color: #dce5f8;
+}
+.vox-evidence-night dd {
+  margin: 0;
+  font-weight: 650;
+}
+.vox-evidence-night dd small {
+  display: block;
+  color: #b8c5db;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.vox-live-card :focus-visible {
+  outline: 2px solid #91e9f2;
+  outline-offset: 3px;
+}
+.vox-live-card .vox-facts > div {
+  flex-wrap: wrap;
+}
+.vox-live-card .vox-facts > div > * {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 480px) {
+  .vox-live-card {
+    padding: 14px;
+  }
+  .vox-questions,
+  .vox-evidence-night dl > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vox-actions > .vox-action {
+    width: 100%;
+  }
+}
+@media (max-width: 360px) {
+  .vox-live-card .vox-heading {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .vox-motion {
+    width: 72px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vox-live-card .vox-motion-shell,
+  .vox-live-card .vox-living-mascot .vox-eyes,
+  .vox-live-card .vox-living-mascot .vox-antenna,
+  .vox-live-card .vox-living-mascot .vox-smile {
+    animation: none !important;
+  }
+}
+
+.vox-question-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  margin: 0 0 16px;
+  min-width: 0;
+}
+.vox-question-form label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.86rem;
+  line-height: 1.4;
+  color: #d7dff0;
+}
+.vox-question-form input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding: 8px 10px;
+  border: 1px solid #57617d;
+  border-radius: 12px;
+  background: #101a2d;
+  color: #e8edff;
+}
+.vox-question-form input::placeholder {
+  color: #aab8cf;
+}
+.vox-question-form p {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: #bdc9df;
+}
+@media (max-width: 480px) {
+  .vox-question-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

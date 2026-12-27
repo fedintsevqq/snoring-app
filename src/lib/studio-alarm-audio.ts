@@ -74,7 +74,10 @@ export type StudioAlarmLoadResult =
       fallbackId: BuiltInAlarmSound;
     };
 
-type AudioDecoder = Pick<BaseAudioContext, "createBuffer" | "decodeAudioData">;
+type AudioDecoder = Pick<
+  BaseAudioContext,
+  "createBuffer" | "decodeAudioData" | "sampleRate"
+>;
 type LoadOptions = {
   signal?: AbortSignal;
   /** Test-only injection; production uses same-origin fetch. */ fetch?: typeof fetch;
@@ -83,40 +86,91 @@ const TIMEOUT_MS = 5000;
 function abortError() {
   return new DOMException("Studio alarm request aborted.", "AbortError");
 }
-function validateDecoded(
+/** The six SHA-pinned MP3 streams have a 1105-sample leading skip and the
+ * following trailing padding at 48 kHz, verified using ffprobe packet side data.
+ * Linux WebKit returns the full coded MPEG frames rather than gapless PCM.
+ * Key by content hash, never infer padding from arbitrary decoder length. */
+const mp3GaplessPadding: Readonly<Record<string, number>> = Object.freeze({
+  "6124930fbc9826489303926e144a5289472e91235d225128727f8537bddd6c43": 760,
+  c00743970cb2fe15f107bb46ddec08ef5602b5a7150874e5d5453f0fe5fe5b59: 47,
+  ed4d7b68708e36de3b4896e294c57a0a29d9df08e1e6bb108d17e722c6e15158: 1070,
+  e7577cdac8d7fd21ff1a2e324c19877dd93dec4b375f58670f67d91ab93e2590: 1095,
+  "3b3c11727ff0107cae1ea6c14334af39a21de0fefa79424bacbabba33cae19c2": 815,
+  "69e3fe5ef3f617c35827e3323271b02a3ebaa2bee5761399bb0530827fbee363": 1034,
+});
+const mp3LeadingSkip = 1105;
+function normalizeDecoded(
+  context: AudioDecoder,
   buffer: AudioBuffer,
   track: Readonly<StudioAlarmMelody>,
-) {
+): AudioBuffer | null {
   const rate = buffer.sampleRate;
-  const expected = Math.round((track.frames * rate) / track.sampleRate);
-  // A decoder may resample to the context rate; allow at most two rounding
-  // frames, never codec frame padding or a missing leading/trailing passage.
   if (
-    !Number.isFinite(rate) ||
+    !Number.isInteger(rate) ||
     rate < 8000 ||
     rate > 192000 ||
+    rate !== context.sampleRate ||
     buffer.numberOfChannels !== track.channels ||
-    !Number.isInteger(buffer.length) ||
-    Math.abs(buffer.length - expected) > 2 ||
+    !Number.isSafeInteger(buffer.length) ||
+    buffer.length <= 0 ||
     !Number.isFinite(buffer.duration) ||
     Math.abs(buffer.duration - buffer.length / rate) > 2 / rate
   )
-    return false;
-  let peak = 0,
-    energy = 0;
+    return null;
+  const resample = (frames: number) =>
+    Math.round((frames * rate) / track.sampleRate);
+  const expected = resample(track.frames);
+  let offset = 0;
+  let canonicalLength = buffer.length;
+  if (Math.abs(buffer.length - expected) > 2) {
+    const trailing = mp3GaplessPadding[track.sha256];
+    if (trailing === undefined) return null;
+    const codedFrames = track.frames + mp3LeadingSkip + trailing;
+    // MPEG-1 Layer III frames are 1152 samples; no other raw lengths allowed.
+    if (
+      codedFrames % 1152 !== 0 ||
+      Math.abs(buffer.length - resample(codedFrames)) > 2
+    )
+      return null;
+    offset = resample(mp3LeadingSkip);
+    canonicalLength = expected;
+    if (offset + canonicalLength > buffer.length) return null;
+  }
+  let peak = 0;
+  let energy = 0;
+  const channels: Float32Array[] = [];
   for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
     const data = buffer.getChannelData(ch);
-    if (data.length !== buffer.length) return false;
-    for (const x of data) {
-      if (!Number.isFinite(x) || Math.abs(x) >= 0.99) return false;
-      peak = Math.max(peak, Math.abs(x));
-      energy += x * x;
+    if (data.length !== buffer.length) return null;
+    for (let i = 0; i < data.length; i++) {
+      const x = data[i];
+      if (!Number.isFinite(x) || Math.abs(x) >= 0.99) return null;
+      if (i >= offset && i < offset + canonicalLength) {
+        peak = Math.max(peak, Math.abs(x));
+        energy += x * x;
+      }
     }
+    channels.push(data);
   }
-  return (
-    peak >= 0.025 &&
-    Math.sqrt(energy / (buffer.length * buffer.numberOfChannels)) >= 0.004
-  );
+  if (
+    peak < 0.025 ||
+    Math.sqrt(energy / (canonicalLength * buffer.numberOfChannels)) < 0.004
+  )
+    return null;
+  if (offset === 0) return buffer;
+  // Copy precisely the verified gapless passage; no resynthesis or fallback.
+  const canonical = context.createBuffer(track.channels, canonicalLength, rate);
+  if (
+    canonical.length !== canonicalLength ||
+    canonical.sampleRate !== rate ||
+    canonical.numberOfChannels !== track.channels
+  )
+    return null;
+  for (let ch = 0; ch < track.channels; ch++)
+    canonical
+      .getChannelData(ch)
+      .set(channels[ch].subarray(offset, offset + canonicalLength));
+  return canonical;
 }
 
 /** Load one selected local track, verify integrity, decode and fail closed to a local procedural tune. */
@@ -197,9 +251,9 @@ export async function loadStudioAlarmAudio(
     reason = "decode";
     const buffer = await context.decodeAudioData(bytes.buffer);
     if (controller.signal.aborted) throw abortError();
-    if (!validateDecoded(buffer, track))
-      throw new Error("Studio alarm decoded audio mismatch.");
-    return buffer;
+    const canonical = normalizeDecoded(context, buffer, track);
+    if (!canonical) throw new Error("Studio alarm decoded audio mismatch.");
+    return canonical;
   };
   try {
     const buffer = await Promise.race([operation(), cancelled]);

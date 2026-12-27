@@ -239,28 +239,58 @@ function assembleAudioParts(parts: AudioPart[], recordingMimeType = ""): Blob {
   });
 }
 
-// Query by recording index first, with a primary-key fallback for WebKit's
-// Blob/index storage edge cases. Never scan all nights or mutate legacy rows.
+// Query the index, then reconcile only canonical primary keys for this night.
+// A partially missing index is just as unsafe as an empty index: do not
+// assemble a truncated stream merely because its first fragment survived.
+// Key enumeration is lightweight; only missing/zero parts need a second read.
 function readRecordingParts(
   tx: IDBTransaction,
   id: string,
   complete: (parts: AudioPart[]) => void,
 ) {
   const store = tx.objectStore("parts");
+  const prefix = id + ":";
+  const validKey = (key: IDBValidKey): key is string => {
+    if (typeof key !== "string" || !key.startsWith(prefix)) return false;
+    const suffix = key.slice(prefix.length);
+    return (
+      /^(0|[1-9]\d*)$/.test(suffix) && Number.isSafeInteger(Number(suffix))
+    );
+  };
+  const validPart = (part: AudioPart | undefined): part is AudioPart =>
+    !!part &&
+    part.recordingId === id &&
+    Number.isSafeInteger(part.index) &&
+    part.index >= 0 &&
+    validKey(part.key) &&
+    part.key === prefix + part.index &&
+    (typeof part.mimeType === "string"
+      ? part.data instanceof ArrayBuffer
+      : part.data instanceof Blob);
   const request = store.index("by-recording").getAll(IDBKeyRange.only(id));
   request.onsuccess = () => {
-    const rows = request.result as AudioPart[];
-    if (rows.length && rows.some((part) => audioPartSize(part) > 0)) {
-      complete(rows);
-      return;
-    }
-    const fallback = store.getAll(IDBKeyRange.bound(`${id}:`, `${id}:\uffff`));
-    fallback.onsuccess = () =>
-      complete(
-        (fallback.result as AudioPart[]).filter(
-          (part) => part.recordingId === id,
-        ),
-      );
+    const byKey = new Map<string, AudioPart>();
+    for (const part of request.result as AudioPart[])
+      if (validPart(part)) byKey.set(part.key, part);
+    const keys = store.getAllKeys(IDBKeyRange.bound(prefix, prefix + "\uffff"));
+    keys.onsuccess = () => {
+      const missing = keys.result
+        .filter(validKey)
+        .filter((key) => !audioPartSize(byKey.get(key)));
+      if (!missing.length) {
+        complete([...byKey.values()]);
+        return;
+      }
+      let pending = missing.length;
+      for (const key of missing) {
+        const direct = store.get(key);
+        direct.onsuccess = () => {
+          const part = direct.result as AudioPart | undefined;
+          if (validPart(part) && part.key === key) byKey.set(key, part);
+          if (--pending === 0) complete([...byKey.values()]);
+        };
+      }
+    };
   };
 }
 
@@ -2490,12 +2520,17 @@ export async function getLocalBackupSnapshot() {
   });
 }
 
+/** Metadata byte/part consistency only; not a claim that the media decoder verified playback. */
+export type AudioReadIntegrity =
+  "matches-metadata" | "size-or-parts-mismatch" | "empty";
+
 export async function exportRecording(id: string) {
   const db = await openDb();
   return new Promise<{
     recording: Recording;
     blob: Blob;
     journal: NightJournal | undefined;
+    audioIntegrity: AudioReadIntegrity;
   }>((resolve, reject) => {
     const tx = db.transaction(["recordings", "parts", "journal"], "readonly");
     const recordingRequest = tx.objectStore("recordings").get(id);
@@ -2528,10 +2563,19 @@ export async function exportRecording(id: string) {
         );
         return;
       }
+      const audioIntegrity: AudioReadIntegrity = !blob.size
+        ? "empty"
+        : recording.size === blob.size &&
+            parts.every(
+              (part, index) => part.index === index && audioPartSize(part) > 0,
+            )
+          ? "matches-metadata"
+          : "size-or-parts-mismatch";
       resolve({
         recording: stripBedroomExport(recording),
         blob,
         journal,
+        audioIntegrity,
       });
     };
     tx.onerror = () => {

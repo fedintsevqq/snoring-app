@@ -330,9 +330,89 @@
   overscroll-behavior: contain;
 }
 
-/* Give the native range control a generous hit area without replacing its
-   track, thumb, keyboard handling or system accessibility semantics. */
+/* A native range input retains numeric/keyboard/touch semantics, but the
+   WebView track and thumb use Aurora contrast instead of OS-gray controls. */
 .alarm-volume input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
   min-height: 44px;
+  height: 44px;
   margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--alarm-panel-accent, #4f7959);
+  cursor: pointer;
+}
+.alarm-volume input[type="range"]::-webkit-slider-runnable-track {
+  box-sizing: border-box;
+  height: 8px;
+  border: 1px solid var(--alarm-panel-border, #b8c5b8);
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--alarm-panel-accent, #4f7959) 0%,
+    var(--alarm-panel-accent, #4f7959) var(--alarm-volume-progress, 0%),
+    #53627d var(--alarm-volume-progress, 0%),
+    #53627d 100%
+  );
+}
+.alarm-volume input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  margin-top: -9px;
+  border: 2px solid #1b2338;
+  border-radius: 50%;
+  background: var(--alarm-panel-title, #fff);
+  box-shadow: 0 0 0 1px var(--alarm-panel-border, #b8c5b8);
+}
+.alarm-volume input[type="range"]::-moz-range-track {
+  box-sizing: border-box;
+  height: 8px;
+  border: 1px solid var(--alarm-panel-border, #b8c5b8);
+  border-radius: 999px;
+  background: #53627d;
+}
+.alarm-volume input[type="range"]::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--alarm-panel-accent, #4f7959);
+}
+.alarm-volume input[type="range"]::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  border: 2px solid #1b2338;
+  border-radius: 50%;
+  background: var(--alarm-panel-title, #fff);
+  box-shadow: 0 0 0 1px var(--alarm-panel-border, #b8c5b8);
+}
+.alarm-volume input[type="range"]:disabled {
+  cursor: not-allowed;
+}
+@media (forced-colors: active) {
+  .alarm-volume input[type="range"] {
+    -webkit-appearance: auto;
+    appearance: auto;
+    accent-color: auto;
+  }
+  .alarm-volume input[type="range"]::-webkit-slider-runnable-track {
+    all: revert;
+  }
+  .alarm-volume input[type="range"]::-webkit-slider-thumb {
+    all: revert;
+  }
+  .alarm-volume input[type="range"]::-moz-range-track {
+    all: revert;
+  }
+  .alarm-volume input[type="range"]::-moz-range-progress {
+    all: revert;
+  }
+  .alarm-volume input[type="range"]::-moz-range-thumb {
+    all: revert;
+  }
 }

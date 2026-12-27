@@ -3618,3 +3618,43 @@ button {
     justify-content: center;
   }
 }
+
+/* Synthetic-history narrow reflow */
+@media (max-width: 480px) {
+  .record-card.mobile-night-card::after {
+    right: 0;
+    width: min(390px, 100%);
+    height: auto;
+    aspect-ratio: 1;
+  }
+  .recent-section .section-heading {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .recent-section .section-heading > *,
+  .mobile-night-main > *,
+  .mobile-night-main .record-buttons > *,
+  .mobile-night-start-action .mobile-night-start-label {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .recent-section .section-heading > div {
+    flex: 1 1 12rem;
+  }
+  .recent-section .section-heading > .outline-button,
+  .mobile-night-main .record-buttons > button {
+    min-height: 44px;
+    height: auto;
+    padding-block: 8px;
+    white-space: normal;
+  }
+  .recent-section .section-heading > .outline-button svg {
+    flex: none;
+  }
+  .mobile-night-start-action {
+    grid-template-columns: minmax(0, 1fr);
+    white-space: normal;
+  }
+}

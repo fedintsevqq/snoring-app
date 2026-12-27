@@ -3,6 +3,7 @@ import "./globals.css";
 import "./theme.css";
 import "./snore-detection.css";
 import "./sleep-tools.css";
+import "./vox-assistant.css";
 import "./sleep-schedule-dial.css";
 import "./alarm-choice-controls.css";
 import "./unified-vitals-timeline.css";

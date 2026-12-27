@@ -2876,6 +2876,7 @@ test("studio preview loads only on demand, verifies local bytes, loops once, fal
   };
   class MockAudioContext {
     state = "running";
+    sampleRate = melody.sampleRate;
     currentTime = 10;
     destination = {};
     createBuffer(channels: number, length: number, sampleRate: number) {
@@ -3098,5 +3099,477 @@ test("Aurora alarm choices use accessible native radios, keyboard disclosure and
     assert.equal(saved?.wakeWindowMinutes, 20);
   } finally {
     view.unmount();
+  }
+});
+
+test("custom alarm file picker is Russian, accessible and cancellation preserves the selected melody", async () => {
+  const { render, screen, fireEvent } = await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const view = render(
+    <AlarmPanel
+      settings={{ ...initialSettings, sound: "rain" }}
+      plannerOnly
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => true}
+    />,
+  );
+  try {
+    const input = screen.getByLabelText(
+      "Загрузить свой звук будильника",
+    ) as HTMLInputElement;
+    assert.equal(input.type, "file");
+    assert.ok(input.accept.includes("audio/wav"));
+    assert.ok(
+      screen.queryByText("Выбрать аудиофайл"),
+      "Visible Russian picker affordance required",
+    );
+    assert.ok(screen.getByText("Файл не выбран"));
+    assert.ok(
+      input.getAttribute("aria-describedby"),
+      "The native file control must describe the visible file state",
+    );
+    assert.ok(
+      input.closest("label")?.querySelector(".alarm-file-trigger-face"),
+      "Real file input must be inside the custom labelled control",
+    );
+    input.focus();
+    assert.equal(
+      document.activeElement,
+      input,
+      "Real file input remains keyboard focusable",
+    );
+    fireEvent.change(input, { target: { files: [] } });
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Звук будильника" })
+        .getAttribute("data-selected-sound"),
+      "rain",
+    );
+    assert.ok(screen.getByText("Файл не выбран"));
+    assert.equal(screen.queryByText("Загружаем мелодию…"), null);
+    const volume = screen.getByRole("slider", {
+      name: /Громкость/,
+    }) as HTMLInputElement;
+    assert.equal(volume.type, "range");
+    assert.equal(
+      volume.style.getPropertyValue("--alarm-volume-progress"),
+      "70%",
+    );
+    fireEvent.change(volume, { target: { value: "0" } });
+    assert.equal(
+      volume.style.getPropertyValue("--alarm-volume-progress"),
+      "0%",
+    );
+    assert.ok(screen.getByText("Громкость: 0%"));
+    fireEvent.change(volume, { target: { value: "1" } });
+    assert.equal(
+      volume.style.getPropertyValue("--alarm-volume-progress"),
+      "100%",
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
+test("a suspended audio context with a pending resume cannot hang preview or start stale studio fetch", async () => {
+  const { render, screen, fireEvent, act } =
+    await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const originalContext = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "AudioContext",
+  );
+  const originalFetch = globalThis.fetch,
+    originalSetTimeout = window.setTimeout,
+    originalClearTimeout = window.clearTimeout;
+  const timers = new Map<number, () => void>();
+  let timerId = 100000;
+  window.setTimeout = ((
+    callback: () => void,
+    delay: number,
+    ...args: unknown[]
+  ) => {
+    if (delay === 3000) {
+      const id = timerId++;
+      timers.set(id, callback);
+      return id;
+    }
+    return originalSetTimeout(callback, delay, ...args);
+  }) as typeof window.setTimeout;
+  window.clearTimeout = ((id: number) => {
+    if (!timers.delete(id)) originalClearTimeout(id);
+  }) as typeof window.clearTimeout;
+  let resumeCalls = 0,
+    gainCalls = 0,
+    fetchCalls = 0,
+    closed = 0,
+    rejectLate: (error: Error) => void = () => undefined;
+  class SuspendedContext {
+    state = "suspended";
+    resume() {
+      resumeCalls++;
+      return new Promise<void>((_, reject) => {
+        rejectLate = reject;
+      });
+    }
+    createGain() {
+      gainCalls++;
+      throw new Error("must not create a source when suspended");
+    }
+    async close() {
+      closed++;
+      this.state = "closed";
+    }
+  }
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    value: SuspendedContext,
+  });
+  globalThis.fetch = async () => {
+    fetchCalls++;
+    throw new Error("must not fetch while suspended");
+  };
+  const view = render(
+    <AlarmPanel
+      settings={{ ...initialSettings, sound: "studio-firstlight" }}
+      plannerOnly
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => true}
+    />,
+  );
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Прослушать" }));
+    assert.equal(resumeCalls, 1, "resume is invoked in the user gesture");
+    assert.ok(screen.getByRole("button", { name: "Остановить прослушивание" }));
+    assert.equal(
+      timers.size,
+      1,
+      "resume must have a bounded 3-second watchdog",
+    );
+    await act(async () => {
+      [...timers.values()][0]();
+    });
+    assert.ok(screen.getByRole("button", { name: "Прослушать" }));
+    assert.ok(screen.getByText(/Звук не удалось активировать/));
+    assert.equal(gainCalls, 0);
+    assert.equal(fetchCalls, 0);
+    assert.equal(closed, 1);
+    await act(async () => {
+      rejectLate(new Error("late rejection after timeout"));
+    });
+    assert.equal(gainCalls, 0);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    view.unmount();
+    globalThis.fetch = originalFetch;
+    window.setTimeout = originalSetTimeout;
+    window.clearTimeout = originalClearTimeout;
+    if (originalContext)
+      Object.defineProperty(globalThis, "AudioContext", originalContext);
+    else Reflect.deleteProperty(globalThis, "AudioContext");
+  }
+});
+
+test("stop cancels pending activation, late resume cannot start sound, and a new explicit gesture can retry", async () => {
+  const { render, screen, fireEvent, act } =
+    await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const originalContext = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "AudioContext",
+    ),
+    originalSet = window.setTimeout,
+    originalClear = window.clearTimeout;
+  const timers = new Map<number, () => void>();
+  let timerId = 200000;
+  window.setTimeout = ((
+    callback: () => void,
+    delay: number,
+    ...args: unknown[]
+  ) => {
+    if (delay === 3000) {
+      const id = timerId++;
+      timers.set(id, callback);
+      return id;
+    }
+    return originalSet(callback, delay, ...args);
+  }) as typeof window.setTimeout;
+  window.clearTimeout = ((id: number) => {
+    if (!timers.delete(id)) originalClear(id);
+  }) as typeof window.clearTimeout;
+  let complete = () => undefined as void,
+    resumes = 0,
+    starts = 0;
+  class DeferredContext {
+    state = "suspended";
+    currentTime = 10;
+    destination = {};
+    resume() {
+      resumes++;
+      return new Promise<void>((resolve) => {
+        complete = () => {
+          this.state = "running";
+          resolve();
+        };
+      });
+    }
+    createBuffer(_channels: number, length: number) {
+      const data = new Float32Array(length);
+      return { getChannelData: () => data } as unknown as AudioBuffer;
+    }
+    createGain() {
+      return {
+        gain: {
+          setValueAtTime() {},
+          linearRampToValueAtTime() {},
+          cancelScheduledValues() {},
+          setTargetAtTime() {},
+        },
+        connect() {},
+        disconnect() {},
+      } as unknown as GainNode;
+    }
+    createBufferSource() {
+      return {
+        buffer: null,
+        loop: false,
+        onended: null,
+        connect() {},
+        disconnect() {},
+        start() {
+          starts++;
+        },
+        stop() {},
+      } as unknown as AudioBufferSourceNode;
+    }
+    async close() {
+      this.state = "closed";
+    }
+  }
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    value: DeferredContext,
+  });
+  const view = render(
+    <AlarmPanel
+      settings={initialSettings}
+      plannerOnly
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => true}
+    />,
+  );
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Прослушать" }));
+    assert.equal(resumes, 1);
+    assert.equal(timers.size, 1);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Остановить прослушивание" }),
+    );
+    assert.equal(timers.size, 0);
+    await act(async () => complete());
+    assert.equal(starts, 0, "late resume must not replay cancelled request");
+    assert.equal(screen.queryByText(/Звук не удалось активировать/), null);
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Прослушать" })),
+    );
+    assert.equal(starts, 1, "new explicit preview on running context succeeds");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Остановить прослушивание" }),
+    );
+  } finally {
+    view.unmount();
+    window.setTimeout = originalSet;
+    window.clearTimeout = originalClear;
+    if (originalContext)
+      Object.defineProperty(globalThis, "AudioContext", originalContext);
+    else Reflect.deleteProperty(globalThis, "AudioContext");
+  }
+});
+
+test("resolved resume promise without running context is not success", async () => {
+  const { render, screen, fireEvent, act } =
+    await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const originalContext = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "AudioContext",
+  );
+  let gains = 0;
+  class StillSuspended {
+    state = "suspended";
+    async resume() {}
+    createGain() {
+      gains++;
+      throw new Error("must not create gain after false resume");
+    }
+    async close() {
+      this.state = "closed";
+    }
+  }
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    value: StillSuspended,
+  });
+  const view = render(
+    <AlarmPanel
+      settings={initialSettings}
+      plannerOnly
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => true}
+    />,
+  );
+  try {
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Прослушать" })),
+    );
+    assert.equal(gains, 0);
+    assert.ok(screen.getByText(/Звук не удалось активировать/));
+    assert.ok(screen.getByRole("button", { name: "Прослушать" }));
+  } finally {
+    view.unmount();
+    if (originalContext)
+      Object.defineProperty(globalThis, "AudioContext", originalContext);
+    else Reflect.deleteProperty(globalThis, "AudioContext");
+  }
+});
+
+test("save-and-start persists selected alarm on blocked audio but requires explicit continue", async () => {
+  const { render, screen, fireEvent, act } =
+    await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const originalContext = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "AudioContext",
+    ),
+    originalSet = window.setTimeout,
+    originalClear = window.clearTimeout;
+  const timers = new Map<number, () => void>();
+  let timerId = 300000;
+  window.setTimeout = ((
+    callback: () => void,
+    delay: number,
+    ...args: unknown[]
+  ) => {
+    if (delay === 3000) {
+      const id = timerId++;
+      timers.set(id, callback);
+      return id;
+    }
+    return originalSet(callback, delay, ...args);
+  }) as typeof window.setTimeout;
+  window.clearTimeout = ((id: number) => {
+    if (!timers.delete(id)) originalClear(id);
+  }) as typeof window.clearTimeout;
+  let saves = 0,
+    starts = 0,
+    resumes = 0;
+  class Suspended {
+    state = "suspended";
+    resume() {
+      resumes++;
+      return new Promise<void>(() => undefined);
+    }
+    async close() {
+      this.state = "closed";
+    }
+  }
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    value: Suspended,
+  });
+  const view = render(
+    <AlarmPanel
+      settings={initialSettings}
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave
+      onClose={() => undefined}
+      onStartRecording={() => starts++}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => {
+        saves++;
+        return true;
+      }}
+    />,
+  );
+  try {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Сохранить выбор и начать запись" }),
+    );
+    assert.equal(resumes, 1);
+    assert.equal(saves, 0);
+    assert.equal(timers.size, 1);
+    await act(async () => [...timers.values()][0]());
+    assert.equal(saves, 1);
+    assert.equal(
+      starts,
+      0,
+      "no silent recording autostart if wake sound could not activate",
+    );
+    assert.ok(
+      screen.getByText(
+        /Будильник сохранён, но сейчас не удалось активировать звук/,
+      ),
+    );
+    assert.ok(screen.getByRole("dialog", { name: "Будильник" }));
+    assert.ok(screen.getByRole("button", { name: "Будильник сохранён" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Продолжить без изменения будильника",
+      }),
+    );
+    assert.equal(starts, 1);
+  } finally {
+    view.unmount();
+    window.setTimeout = originalSet;
+    window.clearTimeout = originalClear;
+    if (originalContext)
+      Object.defineProperty(globalThis, "AudioContext", originalContext);
+    else Reflect.deleteProperty(globalThis, "AudioContext");
   }
 });

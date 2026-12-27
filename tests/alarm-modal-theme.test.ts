@@ -87,7 +87,7 @@ test("modal, dial, minute selector, extra schedules and file input preserve exis
   uses(block(".sleep-dial-time input"), "background", "input", "#fff");
   uses(block(".alarm-extra-card"), "background", "surface", "#f9fbf7");
   uses(block(".alarm-extra-name"), "background", "input", "#fff");
-  uses(block(".alarm-file-picker input"), "background", "input", "#fff");
+  uses(block(".alarm-file-trigger-face"), "background", "input", "#fff");
   uses(block(".alarm-stop-recording"), "background", "surface", "#f6f9f3");
   uses(
     block(".alarm-panel .sleep-safety-note"),
@@ -134,11 +134,51 @@ test("repeated days, digital and analog choices use Aurora selection; status/err
   );
 });
 
-test("alarm volume range retains a native slider with a 44px touch target", () => {
+test("alarm volume retains a 44px semantic range with high-contrast Aurora track and thumb", () => {
   const volume = block('.alarm-volume input[type="range"]');
   assert.match(volume, /min-height:\s*44px/);
-  assert.doesNotMatch(volume, /appearance:\s*none/);
-  assert.match(block(".alarm-volume input"), /accent-color:\s*var\(--green\)/);
+  assert.match(volume, /(?:^|;)\s*appearance:\s*none;/);
+  assert.match(volume, /-webkit-appearance:\s*none;/);
+  assert.match(
+    block('.alarm-volume input[type="range"]::-webkit-slider-runnable-track'),
+    /--alarm-volume-progress/,
+  );
+  const webkitThumb = block(
+    '.alarm-volume input[type="range"]::-webkit-slider-thumb',
+  );
+  assert.match(webkitThumb, /width:\s*24px/);
+  assert.match(webkitThumb, /height:\s*24px/);
+  assert.match(
+    block('.alarm-volume input[type="range"]::-moz-range-track'),
+    /background:/,
+  );
+  assert.match(
+    block('.alarm-volume input[type="range"]::-moz-range-progress'),
+    /--alarm-panel-accent/,
+  );
+  assert.match(
+    block('.alarm-volume input[type="range"]::-moz-range-thumb'),
+    /width:\s*24px/,
+  );
+  // Measured Aurora colors: the inactive rail boundary, selected rail and
+  // thumb edge must retain non-text contrast (>=3:1).
+  assert.ok(contrast(token("border"), token("background")) >= 3);
+  assert.ok(contrast(token("accent"), "#53627d") >= 3);
+  assert.ok(contrast("#1b2338", token("accent")) >= 3);
+  assert.ok(contrast(token("title"), "#53627d") >= 3);
+});
+
+test("file chooser uses a Russian label face and a keyboard-focusable native input", () => {
+  const face = block(".alarm-file-trigger-face");
+  assert.match(face, /min-height:\s*44px/);
+  const file = block('.alarm-file-trigger input[type="file"]');
+  assert.match(file, /opacity:\s*0;/);
+  assert.match(file, /pointer-events:\s*none;/);
+  assert.doesNotMatch(file, /display:\s*none|visibility:\s*hidden/);
+  assert.match(
+    css,
+    /\.alarm-file-trigger\s+input\[type="file"\]:focus-visible\s*\+\s*\.alarm-file-trigger-face\s*\{[^}]*outline:\s*3px solid/,
+  );
 });
 
 test("Aurora radio cards provide touch targets, wrapping, visible checked and forced-color focus states", () => {

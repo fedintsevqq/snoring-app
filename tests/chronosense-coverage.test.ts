@@ -506,3 +506,36 @@ for (const [input, expected] of [
     ]),
   );
 }
+
+test("ChronoSense never exports default diary negatives or trusts superseded fatigue and caffeine flags", () => {
+  const report = buildMorningSleepReport(
+    makeNight(),
+    journal({ rested: 3, caffeine: false, alcohol: false, congestion: false }),
+  );
+  assert.deepEqual(report.diary, {
+    alcohol: null,
+    caffeine: null,
+    congestion: null,
+    position: "unknown",
+    rested: null,
+  });
+  const overridden = buildMorningSleepReport(
+    makeNight(),
+    journal({
+      rested: 2,
+      caffeine: true,
+      observationsV1: {
+        version: 1,
+        recordingId: "synthetic-night",
+        updatedAt: start + 1,
+        answers: { rested: null, caffeine: false },
+      },
+    }),
+  );
+  assert.equal(overridden.diary?.rested, null);
+  assert.equal(overridden.diary?.caffeine, false);
+  assert.doesNotMatch(
+    overridden.recommendations.join(" "),
+    /слабое утреннее восстановление|отмечайте время кофеина/,
+  );
+});

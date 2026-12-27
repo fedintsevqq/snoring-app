@@ -1714,6 +1714,54 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
           (await mobileNav().getByRole("button").count()) === 5,
           "Five tabs",
         );
+        if (profile.osClass === "iOS class") {
+          const geometry = await mobileNav().evaluate((nav) => {
+            const style = getComputedStyle(nav);
+            const frame = nav.getBoundingClientRect();
+            const buttons = [...nav.querySelectorAll(":scope > button")].map(
+              (button) => {
+                const rect = button.getBoundingClientRect();
+                const hit = document.elementFromPoint(
+                  rect.left + rect.width / 2,
+                  rect.top + rect.height / 2,
+                );
+                return {
+                  left: rect.left,
+                  right: rect.right,
+                  hit: hit === button || button.contains(hit),
+                };
+              },
+            );
+            return {
+              transform: style.transform,
+              backdrop:
+                style.getPropertyValue("backdrop-filter") ||
+                style.getPropertyValue("-webkit-backdrop-filter") ||
+                "none",
+              left: frame.left,
+              right: frame.right,
+              viewport: document.documentElement.clientWidth,
+              buttons,
+            };
+          });
+          check(
+            geometry.transform === "none" &&
+              geometry.backdrop === "none" &&
+              geometry.left >= -1 &&
+              geometry.right <= geometry.viewport + 1 &&
+              geometry.buttons.length === 5 &&
+              geometry.buttons.every(
+                (button, index) =>
+                  button.hit &&
+                  button.left >= geometry.left - 1 &&
+                  button.right <= geometry.right + 1 &&
+                  (index === 0 ||
+                    button.left >= geometry.buttons[index - 1].right - 1),
+              ),
+            "iOS native CSS mitigation keeps distinct tab hit targets without blur or transform",
+            geometry,
+          );
+        }
         const tabLayout = await mobileNav().evaluate((nav) =>
           [...nav.querySelectorAll("button")].map((button) => {
             const box = button.getBoundingClientRect();

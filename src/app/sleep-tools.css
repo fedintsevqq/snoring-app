@@ -1545,6 +1545,25 @@
     inset 0 -1px 0 rgba(150, 170, 215, 0.12);
   isolation: isolate;
 }
+/* WKWebView expanded the accessibility hit rectangles of each tab to the
+   ancestor backdrop's blur bounds (overlapping 242px frames in a 390px
+   viewport). Native iOS keeps the tinted glass silhouette, highlights and
+   shadow, but no backdrop sampling or transformed fixed ancestor. This also
+   keeps older iOS releases usable with semantic activation. */
+.native-mobile:not(.native-android) .mobile-glass-tabs {
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  transform: none;
+  isolation: auto;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: linear-gradient(
+    165deg,
+    rgba(42, 52, 80, 0.96),
+    rgba(17, 24, 44, 0.98)
+  );
+}
 .mobile-glass-tab {
   display: flex;
   flex-direction: column;

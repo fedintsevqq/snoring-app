@@ -31,13 +31,14 @@ test("browser QA runs on Linux, Windows and macOS with bounded independent jobs"
 });
 
 test("pinned Playwright and three browsers are installed outside the project lockfile", () => {
+  assert.doesNotMatch(workflow, /\$\{\{\s*runner\.temp/);
   assert.match(
     workflow,
-    /QA_PLAYWRIGHT_ROOT: \$\{\{ runner\.temp \}\}\/responsive-playwright/,
+    /QA_PLAYWRIGHT_ROOT=\$RUNNER_TEMP\/responsive-playwright" >> "\$GITHUB_ENV"/,
   );
   assert.match(
     workflow,
-    /PLAYWRIGHT_MODULE: \$\{\{ runner\.temp \}\}\/responsive-playwright\/node_modules\/playwright/,
+    /PLAYWRIGHT_MODULE=\$RUNNER_TEMP\/responsive-playwright\/node_modules\/playwright" >> "\$GITHUB_ENV"/,
   );
   assert.match(
     workflow,

@@ -17,8 +17,6 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest, macos-latest]
     env:
-      QA_PLAYWRIGHT_ROOT: ${{ runner.temp }}/responsive-playwright
-      PLAYWRIGHT_MODULE: ${{ runner.temp }}/responsive-playwright/node_modules/playwright
       NEXT_TELEMETRY_DISABLED: "1"
     defaults:
       run:
@@ -39,6 +37,10 @@ jobs:
         run: |
           npm run build
           node scripts/fetch-snore-model.mjs --verify-packaged
+      - name: Set isolated tooling paths for subsequent steps
+        run: |
+          echo "QA_PLAYWRIGHT_ROOT=$RUNNER_TEMP/responsive-playwright" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/responsive-playwright/node_modules/playwright" >> "$GITHUB_ENV"
       - name: Install pinned isolated Playwright tooling
         run: npm install --prefix "$QA_PLAYWRIGHT_ROOT" --no-save --package-lock=false --ignore-scripts playwright@1.66.0
       - name: Install browser system dependencies (Linux)

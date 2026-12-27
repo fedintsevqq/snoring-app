@@ -411,13 +411,57 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
           name: el.className?.toString() || el.tagName,
           client: el.clientWidth,
           scroll: el.scrollWidth,
+          ...(el.scrollWidth > el.clientWidth + 1
+            ? {
+                offenders: [...el.querySelectorAll("*")]
+                  .filter(
+                    (child) =>
+                      child instanceof HTMLElement &&
+                      child.getBoundingClientRect().width > 0,
+                  )
+                  .filter((child) => {
+                    for (
+                      let parent = child.parentElement;
+                      parent && parent !== el;
+                      parent = parent.parentElement
+                    ) {
+                      if (
+                        ["auto", "scroll", "hidden", "clip"].includes(
+                          getComputedStyle(parent).overflowX,
+                        )
+                      )
+                        return false;
+                    }
+                    return true;
+                  })
+                  .map((child) => {
+                    const r = child.getBoundingClientRect();
+                    const bound =
+                      el.getBoundingClientRect().left + el.clientWidth;
+                    return {
+                      selector:
+                        child.tagName + "." + child.className.toString(),
+                      excess: Math.round(
+                        Math.max(r.right, r.left + child.scrollWidth) -
+                          bound +
+                          el.scrollLeft,
+                      ),
+                      width: child.clientWidth,
+                      scroll: child.scrollWidth,
+                    };
+                  })
+                  .filter((x) => x.excess > 1)
+                  .sort((a, b) => b.excess - a.excess)
+                  .slice(0, 12),
+              }
+            : {}),
         })),
       };
     });
     check(
-      sizes.viewport === profile.width,
-      name + " CSS viewport width",
-      sizes.viewport,
+      sizes.containers[0]?.client === profile.width,
+      name + " CSS layout viewport width",
+      { layout: sizes.containers[0]?.client, visual: sizes.viewport },
     );
     check(
       sizes.containers.every((x) => x.scroll <= x.client + 1),
@@ -428,7 +472,7 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
   const reachable = async (
     locator,
     name,
-    { initial = false, min = 44 } = {},
+    { initial = false, min = 44, fullyAfterScroll = false } = {},
   ) => {
     await visible(locator, name + " visible");
     await applyTextStress(page, profile.fontScale);
@@ -448,12 +492,43 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       if (!fullyVisible) await capture("initial-cta-clipped");
     }
     await locator.scrollIntoViewIfNeeded();
+    // Bounding boxes alone do not account for a sticky header. A user can
+    // scroll further; emulate a centered scroll only when center is covered,
+    // then require the normal hit test (never force a click).
+    const needsCenter = await locator.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        r.left + r.width / 2,
+        r.top + r.height / 2,
+      );
+      return !hit || (hit !== el && !el.contains(hit));
+    });
+    if (needsCenter)
+      await locator.evaluate((el) =>
+        el.scrollIntoView({
+          block: "center",
+          inline: "nearest",
+          behavior: "instant",
+        }),
+      );
     const rect = await locator.boundingBox();
     check(
       rect && rect.width >= min && rect.height >= min,
       name + " touch target >= " + min,
       rect,
     );
+    if (fullyAfterScroll) {
+      const navLocator = page.locator(".mobile-glass-tabs");
+      const nav = (await navLocator.count())
+        ? await navLocator.boundingBox()
+        : null;
+      const limit = Math.min(profile.height, nav?.y ?? profile.height);
+      check(
+        rect && rect.y >= 0 && rect.y + rect.height <= limit + 1,
+        name + " fully visible after scroll",
+        { rect, limit },
+      );
+    }
     const hit = await locator.evaluate((el) => {
       const r = el.getBoundingClientRect(),
         x = r.left + r.width / 2,
@@ -592,7 +667,30 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       }
     });
     await step("overview-record", async () => {
-      await reachable(primary(), "Start recording CTA", { initial: true });
+      // The persisted-profile confirmation is a normal overlay in the flow,
+      // not the clean launch state. Validate its dismiss target separately.
+      const dismiss = page.getByRole("button", {
+        name: "Закрыть уведомление",
+        exact: true,
+      });
+      await visible(dismiss, "Onboarding confirmation dismiss");
+      await reachable(dismiss, "Onboarding confirmation dismiss", { min: 44 });
+      await capture("onboarding-confirmation");
+      await dismiss.click();
+      await dismiss.waitFor({ state: "hidden" });
+      await page.evaluate(() => {
+        window.scrollTo(0, 0);
+        document.querySelector(".app-shell")?.scrollTo(0, 0);
+      });
+      // landscape and enlarged text may need vertical reflow; the full action
+      // must still fit and receive both center and edge hits after scrolling.
+      const shortOrEnlarged =
+        (profile.height < 500 && profile.width > profile.height) ||
+        (profile.fontScale ?? 1) > 1;
+      await reachable(primary(), "Start recording CTA", {
+        initial: !shortOrEnlarged,
+        fullyAfterScroll: true,
+      });
       await stressAndOverflow("overview");
       await capture("overview");
       if (profile.surface === "native-mock") {
@@ -653,6 +751,37 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       await seedSynthetic(page);
       await page.reload({ waitUntil: "domcontentloaded" });
       await primary().waitFor({ state: "visible" });
+      for (const surface of ["overview", "record"]) {
+        if (surface === "record")
+          await navigate(
+            "record",
+            profile.surface === "native-mock" ? "Запись сна" : "Запись ночи",
+          );
+        const morning = page.getByRole("button", { name: /Утренний чек-ин/ });
+        await reachable(morning, surface + " morning check-in", { min: 44 });
+        const layout = await morning.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          const next = element.nextElementSibling?.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const content = range.getBoundingClientRect();
+          return {
+            gap: next ? next.top - box.bottom : -1,
+            contentFits:
+              content.top >= box.top &&
+              content.bottom <= box.bottom &&
+              content.left >= box.left &&
+              content.right <= box.right,
+            height: box.height,
+          };
+        });
+        check(
+          layout.gap >= 12 && layout.contentFits && layout.height >= 44,
+          surface + " morning check-in clear gap and wrapped content",
+          layout,
+        );
+        await capture(surface + "-morning-check-in");
+      }
       await navigate("nights", "Ночи");
       await count(2, 2);
       const filters = page.getByRole("region", { name: "Фильтры истории" });
@@ -736,6 +865,19 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       await dialog.waitFor({ state: "hidden" });
       check(true, "Night detail closed");
     });
+    // If a detail assertion failed, prevent dependent navigation from being
+    // counted as another defect merely because the modal remains active.
+    if (
+      await page
+        .locator('[role="dialog"][aria-labelledby="detail-title"]')
+        .isVisible()
+    ) {
+      await page.keyboard.press("Escape");
+      await page
+        .locator('[role="dialog"][aria-labelledby="detail-title"]')
+        .waitFor({ state: "hidden" })
+        .catch(() => undefined);
+    }
     await step("trends", async () => {
       await navigate("trends", "Динамика");
       await visible(

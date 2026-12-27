@@ -4,11 +4,13 @@
 
 ## Input and command
 
+Follow [the pinned AST extraction flow](ast-temporal-feature-extraction.md) first: an independent holdout custodian releases only the holdout receipt, not holdout audio/feature files. The fit-phase extractor writes the manifest and train/calibration arrays together in `E:/snore-v7/research/ast-temporal-fit-001/` (WSL2: `/mnt/e/snore-v7/research/ast-temporal-fit-001/`). The commands below consume exactly that output.
+
 Run the independent clinical-reference manifest validator first. It checks declared physiological ground truth and split integrity; validation is not proof of actual consent or clinical data quality. The temporal preparation only accepts referenced, expert-scored PSG/HSAT records with active research authorization, rights clearance, complete annotations and measured clock alignment residual ≤1 second. It rejects weak audio-only/self-reported labels as apnea/hypopnea truth. Participants, households and audio checksums must not cross train/calibration/holdout. Lock splits before window extraction. Use pseudonymous IDs and keep private manifests on the authorized local research volume.
 
 ```powershell
 node node_modules/tsx/dist/cli.mjs scripts/snore-training/clinical-reference-cli.ts validate E:/snore-v7/research/clinical-reference.json
-python scripts/snore-training/prepare_temporal_research.py --clinical E:/snore-v7/research/clinical-reference.json --features E:/snore-v7/research/ast-temporal-features.json --feature-dir E:/snore-v7/research/embeddings
+python scripts/snore-training/prepare_temporal_research.py --clinical E:/snore-v7/research/clinical-reference.json --features E:/snore-v7/research/ast-temporal-fit-001/ast-temporal-features.json --feature-dir E:/snore-v7/research/ast-temporal-fit-001
 ```
 
 The feature manifest `format` is `snorvox-ast-temporal-features-v1`; set `astSha256` to `5ac2c04d5d3fecbaf4a38da9556f54ed7fa3d7df13d31a4d2946e0ea53d1e77c` (exact AST v6.2 ONNX pin). The feature extractor must itself verify the original artifact, frontend preprocessing and exact output tensor; the preparation checks declared provenance and file SHA, not actual inference provenance. No reconstruction of missing data.
@@ -25,7 +27,7 @@ After the preparation command succeeds and only on an authorized local research 
 
 ```bash
 # WSL2, only with a compatible AMD ROCm PyTorch installation
-python scripts/snore-training/train_temporal_research.py --train-research --clinical /mnt/e/snore-v7/research/clinical-reference.json --features /mnt/e/snore-v7/research/ast-temporal-features.json --feature-dir /mnt/e/snore-v7/research/embeddings --output /mnt/e/snore-v7/research/temporal-head-research-001 --device rocm --min-precision 0.90 --max-false-events-per-hour 1 --epochs 15 --batch-size 16
+python scripts/snore-training/train_temporal_research.py --train-research --clinical /mnt/e/snore-v7/research/clinical-reference.json --features /mnt/e/snore-v7/research/ast-temporal-fit-001/ast-temporal-features.json --feature-dir /mnt/e/snore-v7/research/ast-temporal-fit-001 --output /mnt/e/snore-v7/research/temporal-head-research-001 --device rocm --min-precision 0.90 --max-false-events-per-hour 1 --epochs 15 --batch-size 16
 ```
 
 Native Windows CPU mode uses the same arguments with `E:/...` paths and `--device cpu`; a failed HIP/BF16 capability or deterministic operation is not silently downgraded. First run a **synthetic fixture** smoke test with `--device cpu --epochs 1 --batch-size 2` and a new test output. The code only saves a checkpoint if the calibration proxy passes; `REJECTED_CALIBRATION` means no checkpoint written. Before real research, verify both CPU forward/backward and target ROCm/BF16 training and repeatability.

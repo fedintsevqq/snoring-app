@@ -63,12 +63,19 @@ async function main(args: string[]) {
     const manifest = await jsonInput(args[1]);
     const candidate = await jsonInput(args[2]);
     const protocol = await jsonInput(args[3]);
+    const report = evaluateClinicalCandidate(
+      manifest.data,
+      candidate.data,
+      protocol.data,
+    );
+    if (
+      report.provenance &&
+      (report.provenance.clinicalManifestSha256 !== manifest.sha256 ||
+        report.provenance.evaluationProtocolSha256 !== protocol.sha256)
+    )
+      throw new Error("Pooled evaluation input provenance mismatch");
     return {
-      ...evaluateClinicalCandidate(
-        manifest.data,
-        candidate.data,
-        protocol.data,
-      ),
+      ...report,
       inputSha256: {
         manifest: manifest.sha256,
         candidate: candidate.sha256,

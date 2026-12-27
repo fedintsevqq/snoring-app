@@ -3942,14 +3942,15 @@ export default function Home() {
             !Object.keys(journals[latestReady.id]?.morningVitals ?? {})
               .length && (
               <button
-                className="outline-button"
+                className="outline-button morning-check-in"
                 type="button"
-                style={{ whiteSpace: "normal", height: "auto", minHeight: 44 }}
                 onClick={() => setJournalNight(latestReady)}
               >
-                <Sun size={16} />
-                Утренний чек-ин · {dateShort(latestReady.startedAt)} · добавить
-                АД и пульс
+                <Sun size={16} aria-hidden="true" />
+                <span>
+                  Утренний чек-ин · {dateShort(latestReady.startedAt)} ·
+                  добавить АД и пульс
+                </span>
               </button>
             )}
           {page === "overview" && renderOverview()}

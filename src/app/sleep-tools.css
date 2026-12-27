@@ -1926,3 +1926,249 @@
     height: 60px;
   }
 }
+
+/* The morning reminder is an independent action, not part of the greeting.
+   Never let a multiline label touch the following page heading. */
+.outline-button.morning-check-in {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: 9px 14px;
+  margin: 0 0 16px;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.4;
+}
+.morning-check-in > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.morning-check-in > svg {
+  flex: none;
+}
+
+/* Narrow screens and large text must reflow content, not flatten or crop it. */
+@media (max-width: 900px) {
+  .history-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .history-tools .history-search {
+    grid-column: 1 / -1;
+  }
+  .history-tools .history-export,
+  .history-tools .history-reset {
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 44px;
+    padding-block: 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 760px) {
+  .welcome-row > div:first-child,
+  .page-heading > div:first-child,
+  .modal-top > div:first-child,
+  .settings-heading > div:last-child,
+  .vox-heading > div:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .welcome-row h1,
+  .page-heading h1,
+  .welcome-sub,
+  .page-heading p,
+  .modal-top h2,
+  .modal-top p,
+  .settings-heading h2,
+  .settings-heading p,
+  .detail-meta span,
+  .peak-timeline p,
+  .peak-timeline-legend > span,
+  .peak-timeline-axis > span {
+    overflow-wrap: anywhere;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .welcome-actions,
+  .settings-icon {
+    flex: none;
+  }
+  .history-summary,
+  .trend-stats,
+  .overview-aside {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .history-summary > div,
+  .trend-stat,
+  .overview-aside > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .data-actions button,
+  .peak-timeline-toolbar button,
+  .modal-actions > button,
+  .alarm-actions > button,
+  .alarm-start-actions > button {
+    height: auto;
+    min-height: 44px;
+    max-width: 100%;
+    padding-block: 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+  }
+  .peak-timeline-legend > span {
+    flex-wrap: wrap;
+  }
+  .peak-timeline-scroll {
+    max-width: 100%;
+  }
+  .alarm-modal-card,
+  .night-detail-modal,
+  .journal-modal {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .alarm-start-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 360px) {
+  .history-tools,
+  .history-summary,
+  .trend-stats,
+  .overview-aside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .history-tools .history-search,
+  .history-tools .history-export,
+  .history-tools .history-reset {
+    grid-column: auto;
+  }
+  .welcome-actions .today-date {
+    width: 52px;
+  }
+  .peak-timeline-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+/* Compact short portrait and landscape headers; leave all content scrollable. */
+@media (max-width: 320px), (max-height: 480px) {
+  .native-mobile .page-content {
+    padding-top: 10px;
+  }
+  .native-mobile .welcome-row,
+  .native-mobile .page-heading {
+    margin-block: 0 8px;
+  }
+  .native-mobile .welcome-row h1,
+  .native-mobile .page-heading h1 {
+    font-size: 26px;
+  }
+  .native-mobile .mobile-night-card .record-card-top {
+    height: 44px;
+  }
+  .native-mobile .mobile-night-main {
+    padding-top: 8px;
+  }
+  .native-mobile .mobile-night-start-action {
+    gap: 6px;
+  }
+}
+
+/* Measured overflow offenders at 150–200% text: let inline labels determine
+   their height/width within the available card rather than forcing a row. */
+@media (max-width: 760px) {
+  .card-heading,
+  .alarm-extra-heading {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .card-heading > *,
+  .alarm-extra-heading > *,
+  .candidate-range-control select,
+  .legend-label,
+  .signal-legend {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .card-heading > div:first-child,
+  .alarm-extra-heading > div:first-child {
+    flex: 1 1 12rem;
+  }
+  .card-heading .link-button,
+  .alarm-extra-heading .outline-button {
+    height: auto;
+    min-height: 44px;
+    padding-block: 8px;
+    white-space: normal;
+  }
+  .alarm-panel-fieldset,
+  .alarm-extra-schedules {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .welcome-row .welcome-actions {
+    max-width: 42%;
+  }
+  .welcome-row .today-date {
+    width: max-content;
+    min-width: 52px;
+    max-width: 100%;
+    height: auto;
+    min-height: 60px;
+    padding: 5px;
+  }
+  .today-date > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .record-card .record-card-top {
+    height: auto;
+    min-height: 44px;
+    gap: 8px;
+    padding-block: 8px;
+  }
+  .record-title,
+  .record-card-top > .local-pill {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .record-card-top > .local-pill {
+    height: auto;
+    min-height: 32px;
+    white-space: normal;
+  }
+  .night-detail-modal .player-time {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .night-detail-modal .audio-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .night-detail-modal .audio-toggle.button-primary {
+    height: auto;
+    max-width: 100%;
+    padding-block: 8px;
+    white-space: normal;
+  }
+}
+@media (max-width: 360px) {
+  .before-record-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .before-record-grid .surface-card {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}

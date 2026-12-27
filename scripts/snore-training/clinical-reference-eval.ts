@@ -89,13 +89,44 @@ const candidateSchema = z.strictObject({
     )
     .max(100_000),
 });
+const pooledEvent = interval.extend({ kind: z.literal("respiratory") });
+const pooledCandidateSchema = z.strictObject({
+  format: z.literal("snorvox-clinical-pooled-candidate-v1"),
+  candidateSha256: sha256,
+  calibrationFrozenBeforeHoldout: z.literal(true),
+  threshold: z.number().finite().min(0).max(1),
+  provenance: z.strictObject({
+    astSha256: z.literal(
+      "5ac2c04d5d3fecbaf4a38da9556f54ed7fa3d7df13d31a4d2946e0ea53d1e77c",
+    ),
+    astHeadSha256: z.literal(
+      "47aeb0c175efd192342cac9f7997012bd2e8ba3b99b9d0233baaaf0064b68427",
+    ),
+    researchMetadataSha256: sha256,
+    clinicalManifestSha256: sha256,
+    featureManifestSha256: sha256,
+    holdoutReceiptSha256: sha256,
+    evaluationProtocolSha256: sha256,
+    inferenceRuntime: z.literal("torch-cpu-fp32"),
+    torchVersion: z.string().min(1).max(100),
+  }),
+  recordings: z
+    .array(
+      z.strictObject({
+        recordingId: id,
+        analyzed: z.array(interval).min(1).max(10_000),
+        events: z.array(pooledEvent).max(10_000),
+      }),
+    )
+    .max(100_000),
+});
 const protocolSchema = z.strictObject({
   toleranceSeconds: z.number().finite().min(0).max(30),
   negativeWindowSeconds: z.number().finite().min(1).max(120),
 });
 
 type Span = z.infer<typeof interval>;
-type Event = z.infer<typeof event>;
+type Event = z.infer<typeof event> | z.infer<typeof pooledEvent>;
 type Gold = z.infer<typeof gold>;
 type Manifest = z.infer<typeof manifestSchema>;
 type Partition = z.infer<typeof split>;
@@ -322,7 +353,10 @@ export function evaluateClinicalCandidate(
   protocolInput: unknown,
 ) {
   const manifest = validateClinicalManifest(manifestInput);
-  const candidate = candidateSchema.parse(candidateInput);
+  const candidate = z
+    .discriminatedUnion("format", [candidateSchema, pooledCandidateSchema])
+    .parse(candidateInput);
+  const pooled = candidate.format === "snorvox-clinical-pooled-candidate-v1";
   const protocol = protocolSchema.parse(protocolInput);
   const holdout = manifest.recordings.filter(
     (r): r is Gold => r.kind === "reference" && r.split === "holdout",
@@ -349,7 +383,18 @@ export function evaluateClinicalCandidate(
     )
       throw new Error("Insufficient candidate analysis coverage");
     const predicted = prediction.events.filter((e) => containedBy(e, scorable));
-    const tp = matchedCount(rev.events, predicted, protocol.toleranceSeconds);
+    const matchingReference: Event[] = pooled
+      ? rev.events.map((e) => ({
+          start: e.start,
+          end: e.end,
+          kind: "respiratory" as const,
+        }))
+      : rev.events;
+    const tp = matchedCount(
+      matchingReference,
+      predicted,
+      protocol.toleranceSeconds,
+    );
     const counts: Counts = {
       ...empty(),
       tp,
@@ -387,7 +432,7 @@ export function evaluateClinicalCandidate(
       recordingId: reference.recordingId,
       participantId: reference.participantId,
       modality: rev.modality,
-      referenceAhi: referenceAhi(reference),
+      referenceAhi: pooled ? null : referenceAhi(reference),
       ...metrics(counts),
     };
   });
@@ -402,6 +447,8 @@ export function evaluateClinicalCandidate(
   return {
     format: "snorvox-clinical-research-eval-v1",
     candidateSha256: candidate.candidateSha256,
+    eventMode: pooled ? "pooled-respiratory" : "typed-reference",
+    ...(pooled ? { provenance: candidate.provenance } : {}),
     threshold: candidate.threshold,
     protocol,
     aggregate: metrics(sumCounts(rows)),

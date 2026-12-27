@@ -62,6 +62,66 @@ private final class ActiveNight {
 class ExamplePlugin: Plugin {
     private lazy var healthReader = HealthKitNightReader()
 
+    @MainActor private lazy var wakeScheduler = IOSWakeScheduler()
+
+    // Tauri invokes camelCase selectors from the snake_case Rust commands.
+    // No action is invoked automatically; ordinary builds and simulators
+    // have no wake capability marker and cannot schedule or request permissions.
+    @MainActor private func wakeArgs<T: Decodable>(_ invoke: Invoke, _ type: T.Type, keys: Set<String>) throws -> T {
+        try NativeWakePolicy.decodeBridge(invoke.getRawArgs(), type, keys: keys)
+    }
+
+    @MainActor private func wakeReject(_ invoke: Invoke, _ error: Error) {
+        // Never leak native errors or permission details through IPC.
+        let code = (error as? NativeWakeError)?.rawValue ?? (error is DecodingError ? "invalidConfiguration" : "failed")
+        invoke.reject("Wake alarm action could not be completed.", code: code)
+    }
+
+    @objc public func wakeAlarmStatus(_ invoke: Invoke) {
+        Task { @MainActor in
+            do {
+                let request = try self.wakeArgs(invoke, NativeWakeStatusRequest.self, keys: ["id", "time", "repeatDays"])
+                invoke.resolve(await self.wakeScheduler.status(try request.plan()))
+            } catch { self.wakeReject(invoke, error) }
+        }
+    }
+
+    @objc public func wakeAlarmRequestAuthorization(_ invoke: Invoke) {
+        Task { @MainActor in
+            do {
+                let request = try self.wakeArgs(invoke, NativeWakeConfirmation.self, keys: ["confirmed"])
+                invoke.resolve(try await self.wakeScheduler.requestPermission(confirmed: request.confirmed))
+            } catch { self.wakeReject(invoke, error) }
+        }
+    }
+
+    @objc public func wakeAlarmSchedule(_ invoke: Invoke) {
+        Task { @MainActor in
+            do {
+                let request = try self.wakeArgs(invoke, NativeWakeRequest.self, keys: ["id", "time", "repeatDays", "confirmed"])
+                invoke.resolve(try await self.wakeScheduler.schedule(request))
+            } catch { self.wakeReject(invoke, error) }
+        }
+    }
+
+    @objc public func wakeAlarmCancel(_ invoke: Invoke) {
+        Task { @MainActor in
+            do {
+                let request = try self.wakeArgs(invoke, NativeWakeCancelRequest.self, keys: ["id", "confirmed"])
+                invoke.resolve(try await self.wakeScheduler.cancel(request))
+            } catch { self.wakeReject(invoke, error) }
+        }
+    }
+
+    @objc public func wakeAlarmList(_ invoke: Invoke) {
+        Task { @MainActor in
+            do {
+                _ = try self.wakeArgs(invoke, NativeWakeListRequest.self, keys: [])
+                invoke.resolve(await self.wakeScheduler.list())
+            } catch { self.wakeReject(invoke, error) }
+        }
+    }
+
     @objc public func healthStatus(_ invoke: Invoke) {
         DispatchQueue.main.async {
             invoke.resolve(["state": HealthKitNightReader.available ? "available" : "unavailable"] as [String: Any?])

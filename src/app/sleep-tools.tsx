@@ -15,6 +15,12 @@ import {
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { createAsyncLock } from "@/lib/async-lock";
+import {
+  ALARM_MELODIES,
+  alarmGain,
+  createAlarmMelodyBuffer,
+} from "@/lib/alarm-melodies";
+import { SleepScheduleDial } from "./sleep-schedule-dial";
 import { usesMacNativeServices } from "@/lib/desktop-platform";
 import { isTopmostModalEscape, useModalFocus } from "./modal-focus";
 import type {
@@ -28,14 +34,6 @@ import {
   type MotionSensorStatus,
 } from "@/lib/acoustic-motion";
 
-const toneSequences: Partial<Record<AlarmSound, number[]>> = {
-  "soft-chime": [523, 659, 784, 659],
-  "wood-bird": [784, 988, 880, 659],
-  "warm-bell": [392, 523, 659, 523],
-  ocean: [392, 440, 523, 440],
-  rain: [659, 587, 523, 587],
-  piano: [523, 659, 784, 1047],
-};
 const weekDays = [
   { label: "Пн", value: 1 },
   { label: "Вт", value: 2 },
@@ -62,148 +60,11 @@ function nextAlarmAt(time: string, repeatDays: number[], from = new Date()) {
   return from.getTime() + 24 * 60 * 60 * 1000;
 }
 
-function ClockPicker({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const [stage, setStage] = useState<"hour" | "minute">("hour");
-  const [hours, minutes] = value.split(":").map(Number);
-  const pm = hours >= 12;
-  const displayHour = hours % 12 || 12;
-  const handAngle = stage === "hour" ? displayHour * 30 : minutes * 6;
-  const clockValues =
-    stage === "hour"
-      ? Array.from({ length: 12 }, (_, i) => i + 1)
-      : Array.from({ length: 12 }, (_, i) => i * 5);
-  const selectValue = (selected: number) => {
-    if (stage === "hour") {
-      const hour24 = (selected % 12) + (pm ? 12 : 0);
-      onChange(
-        `${String(hour24).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`,
-      );
-      setStage("minute");
-    } else {
-      onChange(
-        `${String(hours).padStart(2, "0")}:${String(selected).padStart(2, "0")}`,
-      );
-      setStage("hour");
-    }
-  };
-  return (
-    <div className="alarm-clock-picker">
-      <div className="alarm-clock-digital">
-        <button
-          type="button"
-          className={stage === "hour" ? "selected" : ""}
-          aria-pressed={stage === "hour"}
-          onClick={() => setStage("hour")}
-          aria-label="Выбрать час"
-        >
-          {String(displayHour).padStart(2, "0")}
-        </button>
-        <span>:</span>
-        <button
-          type="button"
-          className={stage === "minute" ? "selected" : ""}
-          aria-pressed={stage === "minute"}
-          onClick={() => setStage("minute")}
-          aria-label="Выбрать минуты"
-        >
-          {String(minutes).padStart(2, "0")}
-        </button>
-        <div className="alarm-period">
-          <button
-            type="button"
-            className={!pm ? "selected" : ""}
-            aria-pressed={!pm}
-            onClick={() =>
-              onChange(
-                `${String(hours % 12).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`,
-              )
-            }
-          >
-            AM
-          </button>
-          <button
-            type="button"
-            className={pm ? "selected" : ""}
-            aria-pressed={pm}
-            onClick={() =>
-              onChange(
-                `${String((hours % 12) + 12).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`,
-              )
-            }
-          >
-            PM
-          </button>
-        </div>
-      </div>
-      <div
-        className="alarm-clock-face"
-        role="group"
-        aria-label={stage === "hour" ? "Выбор часа" : "Выбор минут"}
-      >
-        <div
-          className="alarm-clock-hand"
-          style={{
-            transform: `translate(-50%, -100%) rotate(${handAngle}deg)`,
-          }}
-        />
-        <div className="alarm-clock-center" />
-        {clockValues.map((item, index) => {
-          const angle = (index / 12) * Math.PI * 2 - Math.PI / 2;
-          const active =
-            stage === "hour" ? item === displayHour : item === minutes;
-          return (
-            <button
-              type="button"
-              key={item}
-              className={active ? "selected" : ""}
-              aria-pressed={active}
-              style={{
-                left: `${50 + Math.cos(angle) * 39}%`,
-                top: `${50 + Math.sin(angle) * 39}%`,
-              }}
-              onClick={() => selectValue(item)}
-              aria-label={stage === "hour" ? `${item} часов` : `${item} минут`}
-            >
-              {stage === "minute" ? String(item).padStart(2, "0") : item}
-            </button>
-          );
-        })}
-      </div>
-      {stage === "minute" && (
-        <label className="alarm-precise-minute">
-          Точная минута
-          <select
-            aria-label="Точная минута будильника"
-            value={minutes}
-            onChange={(event) =>
-              onChange(
-                `${String(hours).padStart(2, "0")}:${String(Number(event.target.value)).padStart(2, "0")}`,
-              )
-            }
-          >
-            {Array.from({ length: 60 }, (_, minute) => (
-              <option key={minute} value={minute}>
-                {String(minute).padStart(2, "0")}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <p className="alarm-clock-hint">Нажмите на час, затем на минуты</p>
-    </div>
-  );
-}
-
 export function AlarmPanel({
   settings,
   recordingActive,
   recordingInProgress = recordingActive,
+  plannerOnly = false,
   currentLevel,
   audioMeterAvailable,
   motionSensorStatus,
@@ -219,6 +80,7 @@ export function AlarmPanel({
   settings: AlarmSettings;
   recordingActive: boolean;
   recordingInProgress?: boolean;
+  plannerOnly?: boolean;
   currentLevel: number;
   audioMeterAvailable: boolean;
   motionSensorStatus: MotionSensorStatus;
@@ -243,6 +105,8 @@ export function AlarmPanel({
   const [saving, setSaving] = useState(false);
   const [customAudioReading, setCustomAudioReading] = useState(false);
   const [ringing, setRinging] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const previewRequested = useRef(false);
   const [scheduleRevision, setScheduleRevision] = useState(0);
   const [scheduleMessage, setScheduleMessage] = useState("");
   const levelRef = useRef(currentLevel);
@@ -255,7 +119,6 @@ export function AlarmPanel({
     context: AudioContext;
     source: AudioScheduledSourceNode;
     gain: GainNode;
-    interval?: number;
     previewTimeout?: number;
   } | null>(null);
   const snoozeUntilRef = useRef(
@@ -300,29 +163,36 @@ export function AlarmPanel({
   }, [currentLevel, motionEvents]);
   const stopSound = useCallback(() => {
     soundRequestRef.current += 1;
+    previewRequested.current = false;
+    setPreviewing(false);
     const player = soundRef.current;
     if (!player) return;
     soundRef.current = null;
-    if (player.interval !== undefined) window.clearInterval(player.interval);
     if (player.previewTimeout !== undefined)
       window.clearTimeout(player.previewTimeout);
     const now = player.context.currentTime;
-    player.gain.gain.cancelScheduledValues(now);
-    player.gain.gain.setTargetAtTime(0, now, 0.25);
     try {
-      player.source.stop(now + 1.2);
+      player.gain.gain.cancelScheduledValues(now);
+      player.gain.gain.setTargetAtTime(0, now, 0.045);
+      player.source.stop(now + 0.2);
     } catch {
-      // The sound may already have stopped.
+      // Already stopped or a closed context. Do not retain connected nodes.
+      player.source.disconnect();
+      player.gain.disconnect();
     }
   }, []);
 
   const playSound = useCallback(
     async (preview = false, config = settings) => {
+      if (!preview && plannerOnly) return;
       stopSound();
       const requestId = soundRequestRef.current;
+      if (preview) {
+        previewRequested.current = true;
+        setPreviewing(true);
+      }
       let pendingSource: AudioScheduledSourceNode | undefined;
       let pendingGain: GainNode | undefined;
-      let pendingInterval: number | undefined;
       try {
         const context = audioContextRef.current ?? new AudioContext();
         audioContextRef.current = context;
@@ -330,8 +200,7 @@ export function AlarmPanel({
         if (requestId !== soundRequestRef.current) return;
         const gain = context.createGain();
         pendingGain = gain;
-        let source: AudioScheduledSourceNode | undefined;
-        let interval: number | undefined;
+        let source: AudioBufferSourceNode | undefined;
         let selectedTone = config.sound;
         if (config.sound === "custom" && config.customAudioData) {
           try {
@@ -340,14 +209,12 @@ export function AlarmPanel({
             const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
             const buffer = await context.decodeAudioData(bytes.buffer);
             if (requestId !== soundRequestRef.current) {
-              pendingGain.disconnect();
+              gain.disconnect();
               pendingGain = undefined;
               return;
             }
-            const playerSource = context.createBufferSource();
-            playerSource.buffer = buffer;
-            playerSource.loop = true;
-            source = playerSource;
+            source = context.createBufferSource();
+            source.buffer = buffer;
           } catch {
             selectedTone = "soft-chime";
             if (requestId === soundRequestRef.current)
@@ -362,56 +229,55 @@ export function AlarmPanel({
           }
         }
         if (!source) {
-          const oscillator = context.createOscillator();
-          const tones =
-            toneSequences[selectedTone] ?? toneSequences["soft-chime"]!;
-          oscillator.type = selectedTone === "warm-bell" ? "triangle" : "sine";
-          oscillator.frequency.value = tones[0];
-          let index = 0;
-          interval = window.setInterval(
-            () => {
-              index = (index + 1) % tones.length;
-              oscillator.frequency.setTargetAtTime(
-                tones[index],
-                context.currentTime,
-                0.18,
-              );
-            },
-            selectedTone === "wood-bird" ? 650 : 1_150,
-          );
-          source = oscillator;
+          const buffer = createAlarmMelodyBuffer(context, selectedTone);
+          source = context.createBufferSource();
+          source.buffer = buffer;
         }
         pendingSource = source;
-        pendingInterval = interval;
+        source.loop = true;
         source.connect(gain);
         gain.connect(context.destination);
         const now = context.currentTime;
         gain.gain.setValueAtTime(0, now);
         gain.gain.linearRampToValueAtTime(
-          Math.max(0.01, Math.min(1, config.volume)),
-          now + Math.max(0.5, config.fadeSeconds),
+          alarmGain(config.volume),
+          now + (preview ? 1 : Math.max(0.5, config.fadeSeconds)),
         );
-        source.onended = () => {
-          source.disconnect();
-          gain.disconnect();
-        };
-        source.start();
         const player: NonNullable<typeof soundRef.current> = {
           context,
           source,
           gain,
-          interval,
         };
+        source.onended = () => {
+          source.disconnect();
+          gain.disconnect();
+          if (soundRef.current !== player) return;
+          soundRef.current = null;
+          if (player.previewTimeout !== undefined)
+            window.clearTimeout(player.previewTimeout);
+          previewRequested.current = false;
+          setPreviewing(false);
+        };
+        source.start();
         soundRef.current = player;
+        if (preview) {
+          const duration = Math.min(
+            30,
+            ALARM_MELODIES.find((melody) => melody.id === selectedTone)
+              ?.durationSeconds ?? 12,
+          );
+          // Bound playback in audio time as well as wall time: a suspended or
+          // throttled WebView must not leave the preview looping indefinitely.
+          source.stop(now + duration);
+          player.previewTimeout = window.setTimeout(
+            stopSound,
+            duration * 1_000,
+          );
+        }
         pendingSource = undefined;
         pendingGain = undefined;
-        pendingInterval = undefined;
-        if (preview) {
-          player.previewTimeout = window.setTimeout(stopSound, 5_000);
-        }
       } catch {
-        if (pendingInterval !== undefined)
-          window.clearInterval(pendingInterval);
+        if (soundRef.current?.source === pendingSource) soundRef.current = null;
         try {
           pendingSource?.stop();
         } catch {
@@ -419,14 +285,23 @@ export function AlarmPanel({
         }
         pendingSource?.disconnect();
         pendingGain?.disconnect();
-        if (requestId === soundRequestRef.current)
+        if (requestId === soundRequestRef.current) {
+          previewRequested.current = false;
+          setPreviewing(false);
           setScheduleMessage(
             "Не удалось воспроизвести будильник. Проверьте вывод звука на устройстве.",
           );
+        }
       }
     },
-    [settings, stopSound],
+    [settings, stopSound, plannerOnly],
   );
+  useEffect(() => {
+    if (!open) return;
+    return () => {
+      if (previewRequested.current) stopSound();
+    };
+  }, [open, stopSound]);
 
   const scheduleConfig = JSON.stringify({
     enabled: settings.enabled,
@@ -474,6 +349,7 @@ export function AlarmPanel({
   );
 
   useEffect(() => {
+    if (plannerOnly) return;
     const scheduledSchedules = schedules.map((schedule) => {
       let targetAt = occurrenceTargetsRef.current.get(schedule.scheduleKey);
       if (targetAt === undefined) {
@@ -640,6 +516,7 @@ export function AlarmPanel({
     motionSensorStatus,
     recordingActive,
     recordingInProgress,
+    plannerOnly,
     ringing,
     scheduleRevision,
     schedules,
@@ -668,9 +545,10 @@ export function AlarmPanel({
     setDraft((current) => {
       const extraSchedules = current.extraSchedules ?? [];
       let number = 2;
+      const labelPrefix = plannerOnly ? "Расписание" : "Будильник";
       while (
         extraSchedules.some(
-          (schedule) => schedule.label === `Будильник ${number}`,
+          (schedule) => schedule.label === `${labelPrefix} ${number}`,
         )
       )
         number += 1;
@@ -680,12 +558,12 @@ export function AlarmPanel({
           ...extraSchedules,
           {
             id: crypto.randomUUID(),
-            label: `Будильник ${number}`,
-            enabled: true,
+            label: `${labelPrefix} ${number}`,
+            enabled: !plannerOnly,
             time: "08:00",
             bedtime: current.bedtime,
             repeatDays: [1, 2, 3, 4, 5],
-            wakeWindowMinutes: current.wakeWindowMinutes,
+            wakeWindowMinutes: plannerOnly ? 0 : current.wakeWindowMinutes,
           },
         ],
       };
@@ -696,6 +574,11 @@ export function AlarmPanel({
     if (saving || customAudioReading) return false;
     const validClockTime = (time: string) =>
       /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
+    if (!validClockTime(draft.time)) {
+      setSaved(false);
+      setScheduleMessage("Укажите корректное время подъёма.");
+      return false;
+    }
     if (
       (draft.extraSchedules ?? []).some(
         (schedule) => !validClockTime(schedule.time),
@@ -721,7 +604,7 @@ export function AlarmPanel({
     }
     setSaving(true);
     try {
-      if (draft.enabled) {
+      if (draft.enabled && !plannerOnly) {
         try {
           audioContextRef.current ??= new AudioContext();
           if (audioContextRef.current.state === "suspended")
@@ -769,7 +652,10 @@ export function AlarmPanel({
 
   const saveAndStart = async () => {
     const ok = await save();
-    if (ok) onStartRecording();
+    if (ok) {
+      stopSound();
+      onStartRecording();
+    }
   };
 
   const dismissRingingAlarm = useCallback(() => {
@@ -869,52 +755,43 @@ export function AlarmPanel({
               <Bell size={18} />
             </div>
             <div>
-              <h2 id="alarm-title">Будильник</h2>
+              <h2 id="alarm-title">{plannerOnly ? "План сна" : "Будильник"}</h2>
               <p>
-                Локальный будильник с настраиваемым звуком и мягким нарастанием
-                громкости.
+                {plannerOnly
+                  ? "Сохраните время сна и выберите мелодию для предпрослушивания."
+                  : "Режим сна, умное пробуждение и мягкое нарастание громкости."}
               </p>
             </div>
           </div>
-          <label className="alarm-enabled">
-            <input
-              type="checkbox"
-              checked={draft.enabled}
-              onChange={(event) => {
-                const enabled = event.target.checked;
-                setDraft((current) => ({ ...current, enabled }));
-              }}
-            />
-            Включить будильник{" "}
-            {macNativeServices ? "на этом Mac" : "на этом устройстве"}
-          </label>
-          <div className="alarm-time-grid">
-            <div>
-              <span className="alarm-field-title">Время подъёма</span>
-              <ClockPicker
-                value={draft.time}
-                onChange={(time) =>
-                  setDraft((current) => ({ ...current, time }))
-                }
-              />
-            </div>
-            <label className="settings-control">
-              Время отхода ко сну
+          {plannerOnly ? (
+            <p className="sleep-plan-notice" role="note">
+              <b>Только план сна.</b> В этой мобильной версии звуковой будильник
+              не срабатывает. Поставьте будильник в системном приложении
+              телефона. Расписание сохраняется на устройстве, мелодии можно
+              прослушать здесь.
+            </p>
+          ) : (
+            <label className="alarm-enabled">
               <input
-                aria-label="Время отхода ко сну"
-                type="time"
-                value={draft.bedtime}
+                type="checkbox"
+                checked={draft.enabled}
                 onChange={(event) => {
-                  const bedtime = event.target.value;
-                  setDraft((current) => ({ ...current, bedtime }));
+                  const enabled = event.target.checked;
+                  setDraft((current) => ({ ...current, enabled }));
                 }}
               />
-              <small className="alarm-field-hint">
-                Для планирования режима; приложение не будет диагностировать
-                фазы сна.
-              </small>
+              Включить будильник{" "}
+              {macNativeServices ? "на этом Mac" : "на этом устройстве"}
             </label>
-          </div>
+          )}
+          <SleepScheduleDial
+            bedtime={draft.bedtime}
+            time={draft.time}
+            disabled={saving}
+            onChange={(schedule) =>
+              setDraft((current) => ({ ...current, ...schedule }))
+            }
+          />
           <div className="alarm-repeat">
             <span className="alarm-field-title">Повторять</span>
             <div
@@ -980,18 +857,20 @@ export function AlarmPanel({
             {(draft.extraSchedules ?? []).map((schedule) => (
               <div className="alarm-extra-card" key={schedule.id}>
                 <div className="alarm-extra-card-top">
-                  <label className="alarm-extra-toggle">
-                    <input
-                      type="checkbox"
-                      checked={schedule.enabled}
-                      onChange={(event) =>
-                        updateExtraSchedule(schedule.id, {
-                          enabled: event.target.checked,
-                        })
-                      }
-                    />
-                    <span>Активен</span>
-                  </label>
+                  {!plannerOnly && (
+                    <label className="alarm-extra-toggle">
+                      <input
+                        type="checkbox"
+                        checked={schedule.enabled}
+                        onChange={(event) =>
+                          updateExtraSchedule(schedule.id, {
+                            enabled: event.target.checked,
+                          })
+                        }
+                      />
+                      <span>Активен</span>
+                    </label>
+                  )}
                   <input
                     aria-label={`Название ${schedule.label}`}
                     className="alarm-extra-name"
@@ -1091,64 +970,72 @@ export function AlarmPanel({
                 onChange={(event) => {
                   customAudioReadRef.current += 1;
                   setCustomAudioReading(false);
+                  if (!ringing) stopSound();
                   const sound = event.target.value as AlarmSound;
                   setDraft((current) => ({ ...current, sound }));
                 }}
               >
-                <option value="soft-chime">Мягкие колокольчики</option>
-                <option value="wood-bird">Лесные переливы</option>
-                <option value="warm-bell">Тёплый звон</option>
-                <option value="ocean">Прибой</option>
-                <option value="rain">Дождь и ветер</option>
-                <option value="piano">Утреннее пиано</option>
+                {ALARM_MELODIES.map((melody) => (
+                  <option key={melody.id} value={melody.id}>
+                    {melody.label}
+                  </option>
+                ))}
                 {draft.customAudioData && (
                   <option value="custom">
                     Моя аудиозапись — {draft.customAudioName || "файл"}
                   </option>
                 )}
               </select>
-            </label>
-            <label className="settings-control">
-              Плавное нарастание
-              <select
-                aria-label="Плавное нарастание громкости"
-                value={draft.fadeSeconds}
-                onChange={(event) => {
-                  const fadeSeconds = Number(event.target.value);
-                  setDraft((current) => ({ ...current, fadeSeconds }));
-                }}
-              >
-                <option value={5}>5 секунд</option>
-                <option value={15}>15 секунд</option>
-                <option value={30}>30 секунд</option>
-                <option value={60}>60 секунд</option>
-              </select>
-            </label>
-            <label className="settings-control">
-              Умное пробуждение до выбранного времени
-              <select
-                aria-label="Окно умного пробуждения"
-                value={draft.wakeWindowMinutes}
-                onChange={(event) => {
-                  const wakeWindowMinutes = Number(event.target.value);
-                  setDraft((current) => ({ ...current, wakeWindowMinutes }));
-                }}
-              >
-                <option value={0}>Выключено — в заданное время</option>
-                <option value={10}>В течение последних 10 минут</option>
-                <option value={20}>В течение последних 20 минут</option>
-                <option value={30}>В течение последних 30 минут</option>
-              </select>
-              <small className="alarm-field-hint">
-                Экспериментально: динамики подают тихий высокочастотный сигнал,
-                микрофон отслеживает отражения. Два всплеска движения за минуту
-                в выбранном окне могут запустить будильник. Если датчик не
-                удаётся откалибровать, используется резервный тихий интервал;
-                иначе без признаков активности — заданное время. Это не
-                распознавание фаз; если сигнал слышен или мешает, выключите
-                режим.
+              <small className="alarm-melody-description">
+                {ALARM_MELODIES.find((melody) => melody.id === draft.sound)
+                  ?.description ?? "Ваш локальный аудиофайл"}
               </small>
             </label>
+            {!plannerOnly && (
+              <label className="settings-control">
+                Плавное нарастание
+                <select
+                  aria-label="Плавное нарастание громкости"
+                  value={draft.fadeSeconds}
+                  onChange={(event) => {
+                    const fadeSeconds = Number(event.target.value);
+                    setDraft((current) => ({ ...current, fadeSeconds }));
+                  }}
+                >
+                  <option value={5}>5 секунд</option>
+                  <option value={15}>15 секунд</option>
+                  <option value={30}>30 секунд</option>
+                  <option value={60}>60 секунд</option>
+                </select>
+              </label>
+            )}
+            {!plannerOnly && (
+              <label className="settings-control">
+                Умное пробуждение до выбранного времени
+                <select
+                  aria-label="Окно умного пробуждения"
+                  value={draft.wakeWindowMinutes}
+                  onChange={(event) => {
+                    const wakeWindowMinutes = Number(event.target.value);
+                    setDraft((current) => ({ ...current, wakeWindowMinutes }));
+                  }}
+                >
+                  <option value={0}>Выключено — в заданное время</option>
+                  <option value={10}>В течение последних 10 минут</option>
+                  <option value={20}>В течение последних 20 минут</option>
+                  <option value={30}>В течение последних 30 минут</option>
+                </select>
+                <small className="alarm-field-hint">
+                  Экспериментально: динамики подают тихий высокочастотный
+                  сигнал, микрофон отслеживает отражения. Два всплеска движения
+                  за минуту в выбранном окне могут запустить будильник. Если
+                  датчик не удаётся откалибровать, используется резервный тихий
+                  интервал; иначе без признаков активности — заданное время. Это
+                  не распознавание фаз; если сигнал слышен или мешает, выключите
+                  режим.
+                </small>
+              </label>
+            )}
           </div>
           <label className="alarm-file-picker">
             <span>Своя мелодия (MP3, M4A, WAV; до 15 МБ)</span>
@@ -1158,6 +1045,7 @@ export function AlarmPanel({
               accept="audio/mpeg,audio/mp3,audio/mp4,audio/wav,audio/*"
               onChange={(event) => {
                 const file = event.target.files?.[0];
+                if (file && !ringing) stopSound();
                 if (!file) return;
                 const requestId = ++customAudioReadRef.current;
                 setScheduleMessage("");
@@ -1241,48 +1129,71 @@ export function AlarmPanel({
             </span>
             <input
               type="range"
-              min="0.1"
+              min="0"
               max="1"
               step="0.05"
               value={draft.volume}
-              onChange={(event) =>
-                setDraft((current) => ({
-                  ...current,
-                  volume: Number(event.target.value),
-                }))
-              }
+              onChange={(event) => {
+                const volume = Number(event.target.value);
+                setDraft((current) => ({ ...current, volume }));
+                if (previewRequested.current) {
+                  const player = soundRef.current;
+                  if (!player) {
+                    stopSound();
+                    return;
+                  }
+                  try {
+                    const now = player.context.currentTime;
+                    player.gain.gain.cancelScheduledValues(now);
+                    if (volume === 0) player.gain.gain.setValueAtTime(0, now);
+                    else
+                      player.gain.gain.setTargetAtTime(
+                        alarmGain(volume),
+                        now,
+                        0.06,
+                      );
+                  } catch {
+                    stopSound();
+                  }
+                }
+              }}
             />
           </label>
-          <label className="alarm-stop-recording">
-            <input
-              type="checkbox"
-              checked={draft.stopRecordingAtAlarm}
-              onChange={(event) =>
-                setDraft((current) => ({
-                  ...current,
-                  stopRecordingAtAlarm: event.target.checked,
-                }))
-              }
-            />
-            <span>
-              <b>Завершать запись, когда будильник сработает</b>
-              <small>
-                Отключите, если нужно оставить микрофон включённым после
-                подъёма.
-              </small>
-            </span>
-          </label>
-          <p className="sleep-safety-note">
-            Датчик движения — экспериментальная оценка активности по отражённому
-            звуковому сигналу, а не определение лёгкой/глубокой стадии или REM.
-            Движение партнёра или питомца может повлиять на результат. Если
-            датчик не откалибруется, будет использован резервный акустический
-            интервал; если активности не обнаружится — фиксированное время.
-            Приложение должно оставаться открытым, а Mac — бодрствовать; после
-            закрытия приложения или выключения устройства будильник не
-            гарантирован.
-          </p>
-          {recordingActive &&
+          {!plannerOnly && (
+            <label className="alarm-stop-recording">
+              <input
+                type="checkbox"
+                checked={draft.stopRecordingAtAlarm}
+                onChange={(event) =>
+                  setDraft((current) => ({
+                    ...current,
+                    stopRecordingAtAlarm: event.target.checked,
+                  }))
+                }
+              />
+              <span>
+                <b>Завершать запись, когда будильник сработает</b>
+                <small>
+                  Отключите, если нужно оставить микрофон включённым после
+                  подъёма.
+                </small>
+              </span>
+            </label>
+          )}
+          {!plannerOnly && (
+            <p className="sleep-safety-note">
+              Датчик движения — экспериментальная оценка активности по
+              отражённому звуковому сигналу, а не определение лёгкой/глубокой
+              стадии или REM. Движение партнёра или питомца может повлиять на
+              результат. Если датчик не откалибруется, будет использован
+              резервный акустический интервал; если активности не обнаружится —
+              фиксированное время. Приложение должно оставаться открытым, а
+              устройство — бодрствовать; после закрытия приложения или
+              выключения устройства будильник не гарантирован.
+            </p>
+          )}
+          {!plannerOnly &&
+            recordingActive &&
             ((settings.enabled && settings.wakeWindowMinutes > 0) ||
               settings.extraSchedules?.some(
                 (schedule) =>
@@ -1292,17 +1203,15 @@ export function AlarmPanel({
                 {motionSensorStatus === "ready"
                   ? "Датчик движения работает локально; ждём возможный момент пробуждения в заданном окне."
                   : motionSensorStatus === "calibrating"
-                    ? "Проверяем сигнал движения. Для лучшего результата расположите Mac рядом с кроватью, направив к ней микрофон и динамики."
+                    ? "Проверяем сигнал движения. Для лучшего результата расположите устройство рядом с кроватью, направив к ней микрофон и динамики."
                     : "Датчик движения недоступен; резервный режим или фиксированное время."}
               </p>
             )}
-          {(settings.enabled ||
-            settings.extraSchedules?.some((schedule) => schedule.enabled)) &&
-            scheduleMessage && (
-              <p className="alarm-status" role="status">
-                {scheduleMessage}
-              </p>
-            )}
+          {scheduleMessage && (
+            <p className="alarm-status" role="status">
+              {scheduleMessage}
+            </p>
+          )}
           {ringing ? (
             <div className="alarm-actions">
               <button className="button-primary small" onClick={stopAlarm}>
@@ -1316,9 +1225,20 @@ export function AlarmPanel({
             <div className="alarm-actions">
               <button
                 className="outline-button"
-                onClick={() => void playSound(true, draft)}
+                type="button"
+                onClick={() =>
+                  previewing ? stopSound() : void playSound(true, draft)
+                }
               >
-                <Play size={14} /> Прослушать
+                {previewing ? (
+                  <>
+                    <Pause size={14} /> Остановить прослушивание
+                  </>
+                ) : (
+                  <>
+                    <Play size={14} /> Прослушать
+                  </>
+                )}
               </button>
               <button
                 className={`button-primary small ${isSaved ? "is-saved" : ""}`}
@@ -1326,17 +1246,26 @@ export function AlarmPanel({
                 onClick={() => void save()}
               >
                 {isSaved ? <Check size={14} /> : <Bell size={14} />}
-                {isSaved ? "Будильник сохранён" : "Сохранить будильник"}
+                {plannerOnly
+                  ? isSaved
+                    ? "План сна сохранён"
+                    : "Сохранить план сна"
+                  : isSaved
+                    ? "Будильник сохранён"
+                    : "Сохранить будильник"}
               </button>
             </div>
           )}
-          {startAfterSave && !ringing && (
+          {!plannerOnly && startAfterSave && !ringing && (
             <div className="alarm-start-actions">
               <button
                 type="button"
                 className="outline-button"
                 disabled={saving || customAudioReading}
-                onClick={onStartRecording}
+                onClick={() => {
+                  stopSound();
+                  onStartRecording();
+                }}
               >
                 Продолжить без изменения будильника
               </button>

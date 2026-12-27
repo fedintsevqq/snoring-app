@@ -1,3 +1,4 @@
+import { isBuiltInAlarmSound, type BuiltInAlarmSound } from "./alarm-melodies";
 import { resetPrivateBetaParticipantId } from "./private-beta-participant";
 import {
   HEALTH_SOURCES,
@@ -156,14 +157,7 @@ export type UserProfile = {
   knownConditions: string;
   setupComplete: boolean;
 };
-export type AlarmSound =
-  | "soft-chime"
-  | "wood-bird"
-  | "warm-bell"
-  | "ocean"
-  | "rain"
-  | "piano"
-  | "custom";
+export type AlarmSound = BuiltInAlarmSound | "custom";
 export type AlarmSchedule = {
   id: string;
   label: string;
@@ -1577,15 +1571,6 @@ export async function saveJournal(
     };
   });
 }
-const alarmSounds: AlarmSound[] = [
-  "soft-chime",
-  "wood-bird",
-  "warm-bell",
-  "ocean",
-  "rain",
-  "piano",
-  "custom",
-];
 const wakeWindows = [0, 10, 20, 30];
 const fadeDurations = [5, 15, 30, 60];
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -1710,9 +1695,10 @@ function mergeAlarmSettings(
     /^data:[^,\s]+;base64,[A-Za-z0-9+/]+={0,2}$/i.test(alarm.customAudioData)
       ? alarm.customAudioData
       : undefined;
-  const sound = alarmSounds.includes(alarm.sound as AlarmSound)
-    ? (alarm.sound as AlarmSound)
-    : DEFAULT_SETTINGS.alarm.sound;
+  const sound =
+    alarm.sound === "custom" || isBuiltInAlarmSound(alarm.sound)
+      ? alarm.sound
+      : DEFAULT_SETTINGS.alarm.sound;
   const normalizedAlarm = { ...alarm };
   delete normalizedAlarm.customAudioData;
   delete normalizedAlarm.customAudioName;

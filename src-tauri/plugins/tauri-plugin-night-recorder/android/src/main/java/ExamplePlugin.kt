@@ -28,6 +28,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -48,6 +49,24 @@ class DiscardArgs {
     var sessionId: String = ""
 }
 
+@InvokeArg
+class WakeAlarmStatusArgs {
+    var id: String? = null
+    var time: String? = null
+    var repeatDays: List<Int>? = null
+}
+@InvokeArg
+class WakeAlarmScheduleArgs {
+    var id: String? = null
+    var time: String? = null
+    var repeatDays: List<Int>? = null
+    var confirmed: Boolean? = null
+}
+@InvokeArg
+class WakeAlarmConfirmArgs { var confirmed: Boolean? = null }
+@InvokeArg
+class WakeAlarmCancelArgs { var id: String? = null; var confirmed: Boolean? = null }
+
 @TauriPlugin(permissions = [
     Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
     Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notification")
@@ -55,6 +74,44 @@ class DiscardArgs {
 class ExamplePlugin(private val activity: Activity) : Plugin(activity) {
     private val context = activity.applicationContext
     private val storage = NightStorage(File(context.noBackupFilesDir, "night-recorder"))
+
+    // Explicit shared IPC contract. All ordinary Android builds remain disabled;
+    // do not query permissions, create channels or schedule from these commands.
+    private fun wakeUnavailable(list: Boolean = false) = JSObject().apply {
+        put("mode", "unavailable")
+        put("authorization", "unavailable")
+        put("state", "unavailable")
+        // Unknown/unsupported pending count is omitted (not fabricated as zero).
+        if (list) put("alarms", JSONArray())
+    }
+    private fun wakeAction(invoke: Invoke, list: Boolean = false, validate: () -> Unit) {
+        try { validate(); invoke.resolve(wakeUnavailable(list)) }
+        catch (e: Exception) {
+            val code = if (e.message == "confirmationRequired") "confirmationRequired" else "invalidConfiguration"
+            invoke.reject(code)
+        }
+    }
+    @Command
+    fun wakeAlarmStatus(invoke: Invoke) = wakeAction(invoke) {
+        val a = invoke.parseArgs(WakeAlarmStatusArgs::class.java)
+        WakeAlarmBridgePolicy.optionalRule(a.id,a.time,a.repeatDays)
+    }
+    @Command
+    fun wakeAlarmRequestAuthorization(invoke: Invoke) = wakeAction(invoke) {
+        WakeAlarmBridgePolicy.confirm(invoke.parseArgs(WakeAlarmConfirmArgs::class.java).confirmed)
+    }
+    @Command
+    fun wakeAlarmSchedule(invoke: Invoke) = wakeAction(invoke) {
+        val a=invoke.parseArgs(WakeAlarmScheduleArgs::class.java)
+        WakeAlarmBridgePolicy.confirm(a.confirmed);WakeAlarmBridgePolicy.rule(a.id,a.time,a.repeatDays)
+    }
+    @Command
+    fun wakeAlarmCancel(invoke: Invoke) = wakeAction(invoke) {
+        val a=invoke.parseArgs(WakeAlarmCancelArgs::class.java)
+        WakeAlarmBridgePolicy.confirm(a.confirmed);WakeAlarmBridgePolicy.canonicalId(a.id)
+    }
+    @Command
+    fun wakeAlarmList(invoke: Invoke) = wakeAction(invoke,true) {}
 
     private val healthConnectReader = lazy { HealthConnectReader(activity) }
 

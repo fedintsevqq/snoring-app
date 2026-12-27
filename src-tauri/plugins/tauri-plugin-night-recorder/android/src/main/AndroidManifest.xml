@@ -3,8 +3,11 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Dormant until explicit native wake-alarm authorization; no prompt here. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- Read permissions only; requested by the explicit selected-night action. -->
     <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
     <uses-permission android:name="android.permission.health.READ_OXYGEN_SATURATION" />
@@ -29,6 +32,8 @@
                 <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
             </intent-filter>
         </activity-alias>
+        <receiver android:name=".WakeAlarmReceiver" android:enabled="false" android:exported="false" />
+        <service android:name=".WakeAlarmPlaybackService" android:enabled="false" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <service android:name=".NightRecorderService"
             android:exported="false"
             android:foregroundServiceType="microphone" />

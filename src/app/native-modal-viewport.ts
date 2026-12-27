@@ -109,8 +109,12 @@ export function bindNativeModalViewport(
   if (
     !view ||
     !root ||
-    !dialog.matches(".journal-modal, .night-detail-modal") ||
-    !backdrop?.classList.contains("modal-backdrop") ||
+    !(
+      (dialog.matches(".journal-modal, .night-detail-modal") &&
+        backdrop?.classList.contains("modal-backdrop")) ||
+      (dialog.matches(".alarm-modal-card") &&
+        backdrop?.classList.contains("alarm-modal-backdrop"))
+    ) ||
     !view.visualViewport
   )
     return () => {};

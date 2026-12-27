@@ -34,4 +34,24 @@ impl<R: Runtime> NightRecorder<R> {
     pub async fn read_health_connect(&self, _payload: HealthNightRequest) -> crate::Result<HealthNightResult> {
         Ok(HealthNightResult::unavailable())
     }
+
+    pub async fn wake_alarm_status(&self, _payload: WakeAlarmStatusRequest) -> crate::Result<WakeAlarmStatus> {
+        Ok(WakeAlarmStatus::unavailable())
+    }
+
+    pub async fn wake_alarm_request_authorization(&self, _payload: WakeAlarmConfirmation) -> crate::Result<WakeAlarmStatus> {
+        Ok(WakeAlarmStatus::unavailable())
+    }
+
+    pub async fn wake_alarm_schedule(&self, _payload: WakeAlarmScheduleRequest) -> crate::Result<WakeAlarmStatus> {
+        Ok(WakeAlarmStatus::unavailable())
+    }
+
+    pub async fn wake_alarm_cancel(&self, _payload: WakeAlarmCancelRequest) -> crate::Result<WakeAlarmStatus> {
+        Ok(WakeAlarmStatus::unavailable())
+    }
+
+    pub async fn wake_alarm_list(&self, _payload: WakeAlarmListRequest) -> crate::Result<WakeAlarmList> {
+        Ok(WakeAlarmList::unavailable())
+    }
 }

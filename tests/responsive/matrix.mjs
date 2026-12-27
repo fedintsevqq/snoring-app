@@ -594,6 +594,209 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
     if (title) await visible(heading(title), title + " heading");
     await stressAndOverflow(id);
   }
+  // All alarm changes occur inside the fresh synthetic browser context.
+  // Desktop alarm remains disabled; mobile planner has no scheduler.
+  async function exerciseSleepPlanner() {
+    const mobile = profile.surface === "native-mock";
+    const dialog = page.getByRole("dialog", {
+      name: mobile ? "План сна" : "Будильник",
+      exact: true,
+    });
+    const open = async () => {
+      const launch = mobile
+        ? page.getByRole("button", { name: /План сна ·/ })
+        : primary();
+      await reachable(launch, "Sleep planner entry", { min: 44 });
+      await launch.click();
+      await visible(dialog, "Sleep planner dialog");
+    };
+    const bed = dialog.getByLabel("Время отхода ко сну", { exact: true });
+    const wake = dialog.getByLabel("Время подъёма", { exact: true });
+    const bedHandle = dialog.getByRole("slider", {
+      name: "Перетащить время отбоя",
+      exact: true,
+    });
+    const wakeHandle = dialog.getByRole("slider", {
+      name: "Перетащить время подъёма",
+      exact: true,
+    });
+    const duration = () =>
+      dialog.locator(".sleep-dial-center strong").innerText();
+    const values = async () => [
+      await bed.inputValue(),
+      await wake.inputValue(),
+    ];
+    const checkValues = async (expected, name) => {
+      const actual = await values();
+      const handles = [
+        await bedHandle.getAttribute("aria-valuetext"),
+        await wakeHandle.getAttribute("aria-valuetext"),
+      ];
+      check(
+        actual.join("/") === expected.join("/") &&
+          handles.join("/") === expected.join("/"),
+        name,
+        { actual, handles, expected },
+      );
+    };
+    const close = async () => {
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      check(true, "Escape closes sleep planner without starting recording");
+    };
+    await open();
+    await stressAndOverflow("sleep planner");
+    if (mobile) {
+      await visible(
+        dialog.getByText(
+          /В этой мобильной версии звуковой будильник не срабатывает/,
+        ),
+        "Mobile planner does not promise a working alarm",
+      );
+      check(
+        (await dialog.getByLabel(/Включить будильник/).count()) === 0,
+        "No mobile scheduler activation control",
+      );
+      check(
+        (await dialog
+          .getByRole("button", { name: /начать запись/i })
+          .count()) === 0,
+        "Mobile planner cannot start recording",
+      );
+    } else {
+      const enabled = dialog.getByRole("checkbox", {
+        name: /Включить будильник/,
+      });
+      await visible(enabled, "Desktop alarm enable control");
+      check(
+        !(await enabled.isChecked()),
+        "Synthetic desktop alarm disabled; never enable scheduler",
+      );
+      if (await enabled.isChecked())
+        throw new Error("Synthetic alarm unexpectedly enabled; refusing save");
+    }
+    const original = await values();
+    await reachable(bed, "Bedtime field", { min: 44 });
+    await bed.fill("23:55");
+    await reachable(wake, "Wake time field", { min: 44 });
+    await wake.fill("07:30");
+    await checkValues(
+      ["23:55", "07:30"],
+      "Exact time inputs synchronize independent handles",
+    );
+    check(
+      (await duration()) === "7 ч 35 мин",
+      "Cross-midnight planned duration",
+    );
+    await bedHandle.focus();
+    await page.keyboard.press("ArrowRight");
+    await checkValues(
+      ["00:00", "07:30"],
+      "Bed handle keyboard wraps midnight independently",
+    );
+    await wakeHandle.focus();
+    await page.keyboard.press("PageUp");
+    await checkValues(
+      ["00:00", "07:45"],
+      "Wake handle keyboard advances 15 min independently",
+    );
+    const pointerProfile = ["desktop-1440x900", "iphone-12-390x844"].includes(
+      profile.id,
+    );
+    if (pointerProfile) {
+      await bed.fill("23:55");
+      const graph = dialog.locator(".sleep-dial-graph");
+      await graph.evaluate((el) =>
+        el.scrollIntoView({
+          block: "center",
+          inline: "nearest",
+          behavior: "instant",
+        }),
+      );
+      const point = async (minute) => {
+        const rect = await graph.boundingBox();
+        if (!rect) throw new Error("Sleep dial not visible");
+        const angle = (minute / 1440) * Math.PI * 2;
+        return {
+          x: rect.x + rect.width / 2 + Math.sin(angle) * rect.width * 0.35,
+          y: rect.y + rect.height / 2 - Math.cos(angle) * rect.height * 0.35,
+        };
+      };
+      const box = await bedHandle.boundingBox();
+      if (!box) throw new Error("Bed handle not visible");
+      const target = await point(10);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(target.x, target.y, { steps: 6 });
+      await page.mouse.up();
+      await checkValues(
+        ["00:10", "07:45"],
+        "Actual pointer drag crosses midnight, wake unchanged",
+      );
+      const oldDuration = await duration();
+      const arcStart = await point(120),
+        arcEnd = await point(135);
+      await page.mouse.move(arcStart.x, arcStart.y);
+      await page.mouse.down();
+      await page.mouse.move(arcEnd.x, arcEnd.y, { steps: 6 });
+      await page.mouse.up();
+      await checkValues(
+        ["00:25", "08:00"],
+        "Actual arc drag moves both endpoints",
+      );
+      check(
+        (await duration()) === oldDuration,
+        "Pointer arc preserves planned duration",
+      );
+    }
+    const before = await values();
+    const beforeDuration = await duration();
+    const later = dialog.getByRole("button", {
+      name: "Сдвинуть весь интервал на 15 минут позже",
+      exact: true,
+    });
+    await reachable(later, "Shift entire sleep schedule", { min: 44 });
+    await later.click();
+    const add15 = (time) => {
+      const [h, m] = time.split(":").map(Number);
+      const n = (h * 60 + m + 15) % 1440;
+      return `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
+    };
+    await checkValues(before.map(add15), "Shift control moves both endpoints");
+    check(
+      (await duration()) === beforeDuration,
+      "Shift preserves planned duration",
+    );
+    await capture("sleep-planner-dial");
+    await close();
+    await open();
+    await checkValues(original, "Cancel discards modified schedule");
+    await bed.fill("23:20");
+    await wake.fill("07:10");
+    const save = dialog.getByRole("button", {
+      name: mobile ? "Сохранить план сна" : "Сохранить будильник",
+      exact: true,
+    });
+    await reachable(save, "Save synthetic schedule only", { min: 44 });
+    await save.click();
+    await visible(
+      dialog.getByRole("button", {
+        name: mobile ? "План сна сохранён" : "Будильник сохранён",
+        exact: true,
+      }),
+      "Local save confirmed",
+    );
+    await close();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await primary().waitFor({ state: "visible" });
+    await open();
+    await checkValues(
+      ["23:20", "07:10"],
+      "Saved synthetic schedule persists across reload",
+    );
+    await stressAndOverflow("saved sleep planner");
+    await close();
+  }
   const count = async (a, b) => {
     const expected = "Показано " + a + " из " + b;
     await page
@@ -699,40 +902,50 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
           (await mobileNav().getByRole("button").count()) === 5,
           "Five tabs",
         );
-        await navigate("record", "Запись сна");
-        await reachable(primary(), "Record page start CTA");
-        // Never click native recording action. Its IPC is independently denylisted.
-      } else {
-        // Web CTA opens AlarmPanel, never press its start-after-alarm action.
-        await primary().click();
-        const dialog = page.getByRole("dialog", { name: "Будильник" });
-        await visible(dialog, "Alarm preparation dialog");
-        await stressAndOverflow("alarm");
-        const time = dialog.getByLabel("Время отхода ко сну");
-        await reachable(time, "Bedtime field", { min: 32 });
-        await time.fill("22:30");
-        check((await time.inputValue()) === "22:30", "Bedtime edit accepted");
-        await dialog.getByRole("button", { name: "Выбрать час" }).click();
-        await dialog
-          .getByRole("button", { name: "7 часов", exact: true })
-          .click();
-        await dialog
-          .getByRole("button", { name: "15 минут", exact: true })
-          .click();
-        check(
-          (
-            await dialog
-              .getByRole("button", { name: "Выбрать минуты" })
-              .innerText()
-          ).includes("15"),
-          "Clock selector changed",
+        const tabLayout = await mobileNav().evaluate((nav) =>
+          [...nav.querySelectorAll("button")].map((button) => {
+            const box = button.getBoundingClientRect();
+            const label = button.querySelector("span");
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const lines = [...range.getClientRects()];
+            return {
+              label: label.textContent,
+              lines: lines.length,
+              width: box.width,
+              height: box.height,
+              fits: lines.every(
+                (rect) =>
+                  rect.left >= box.left - 1 &&
+                  rect.right <= box.right + 1 &&
+                  rect.top >= box.top - 1 &&
+                  rect.bottom <= box.bottom + 1,
+              ),
+            };
+          }),
         );
-        await page.keyboard.press("Escape");
-        await dialog.waitFor({ state: "hidden" });
-        check(true, "Escape dismissed AlarmPanel without recording");
-        await navigate("record", "Запись ночи");
-        await reachable(primary(), "Record page start CTA");
+        check(
+          tabLayout.every(
+            (tab) => tab.width >= 44 && tab.height >= 44 && tab.fits,
+          ),
+          "Full tab labels fit accessible touch targets",
+          tabLayout,
+        );
+        if (profile.width >= 320 && profile.width <= 360 && !profile.fontScale)
+          check(
+            tabLayout.every((tab) => tab.lines === 1),
+            "Standard phone tab labels are single line",
+            tabLayout,
+          );
+        if (profile.width <= 360) await capture("mobile-tab-labels");
       }
+      await exerciseSleepPlanner();
+      await navigate(
+        "record",
+        profile.surface === "native-mock" ? "Запись сна" : "Запись ночи",
+      );
+      await reachable(primary(), "Record page start CTA");
+      // Recording is never activated on either surface.
     });
     await step("empty-history", async () => {
       await navigate("nights", "Ночи");

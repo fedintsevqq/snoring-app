@@ -570,8 +570,8 @@ test("alarm save keeps unrelated settings merged from another tab while it was p
     });
     await screen.findByRole("button", { name: "Будильник сохранён" });
     assert.equal(
-      screen.getByRole("button", { name: "Выбрать час" }).textContent,
-      "06",
+      (screen.getByLabelText("Время подъёма") as HTMLInputElement).value,
+      "06:45",
       "a successful local save must not roll back an unrelated concurrent update from another tab",
     );
   } finally {
@@ -615,18 +615,20 @@ test("alarm controls stay locked during a save and expose later draft changes", 
     });
     assert.equal(continueWithoutChanges.matches(":disabled"), true);
     assert.equal(
-      screen.getByRole("button", { name: "AM" }).getAttribute("aria-pressed"),
-      "true",
-    );
-    assert.equal(
-      screen.getByRole("button", { name: "PM" }).getAttribute("aria-pressed"),
-      "false",
+      screen.getByLabelText("Время подъёма").matches(":disabled"),
+      true,
     );
     assert.equal(
       screen
-        .getByRole("button", { name: "7 часов" })
-        .getAttribute("aria-pressed"),
-      "true",
+        .getByRole("slider", { name: "Перетащить время подъёма" })
+        .matches(":disabled"),
+      true,
+    );
+    assert.equal(
+      screen
+        .getByRole("slider", { name: "Перетащить время подъёма" })
+        .getAttribute("aria-valuetext"),
+      "07:01",
     );
     const closeButton = screen.getByRole("button", {
       name: "Закрыть настройки будильника",
@@ -776,14 +778,13 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
     );
     assert.ok(screen.getByRole("button", { name: /Остановить/ }));
     assert.ok(screen.getByRole("button", { name: /Ещё 5 минут/ }));
-    await user.click(screen.getByRole("button", { name: "Выбрать минуты" }));
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Точная минута будильника" }),
-      "13",
-    );
+    const { fireEvent } = await import("@testing-library/react");
+    fireEvent.change(screen.getByLabelText("Время подъёма"), {
+      target: { value: "07:13" },
+    });
     assert.equal(
-      screen.getByRole("button", { name: "Выбрать минуты" }).textContent,
-      "13",
+      (screen.getByLabelText("Время подъёма") as HTMLInputElement).value,
+      "07:13",
     );
     await user.click(
       screen.getByRole("button", { name: "Закрыть настройки будильника" }),
@@ -794,8 +795,8 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
     );
     await screen.findByRole("dialog", { name: "Будильник" });
     assert.equal(
-      screen.getByRole("button", { name: "Выбрать минуты" }).textContent,
-      "01",
+      (screen.getByLabelText("Время подъёма") as HTMLInputElement).value,
+      "07:01",
       "closing without saving should discard the edited alarm time",
     );
     await user.selectOptions(screen.getByLabelText("Звук будильника"), "rain");
@@ -870,11 +871,9 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
       upload,
       new dom.window.File(["second"], "second.mp3", { type: "audio/mpeg" }),
     );
-    await user.click(screen.getByRole("button", { name: "Выбрать минуты" }));
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Точная минута будильника" }),
-      "23",
-    );
+    fireEvent.change(screen.getByLabelText("Время подъёма"), {
+      target: { value: "07:23" },
+    });
     assert.equal(readers.length, 2);
     readers[0].result = "data:audio/mpeg;base64,Zmlyc3Q=";
     readers[1].result = "data:audio/mpeg;base64,c2Vjb25k";
@@ -892,8 +891,8 @@ test("a scheduled alarm opens its hidden panel so it can be stopped or snoozed",
     });
     assert.ok(screen.getByText("Выбрано: second.mp3"));
     assert.equal(
-      screen.getByRole("button", { name: "Выбрать минуты" }).textContent,
-      "23",
+      (screen.getByLabelText("Время подъёма") as HTMLInputElement).value,
+      "07:23",
       "finishing asynchronous file reading must not overwrite newer alarm edits",
     );
 
@@ -1859,7 +1858,7 @@ test("an unreadable saved custom alarm sound falls back to a tone instead of sta
     globalThis,
     "AudioContext",
   );
-  let oscillatorStarts = 0;
+  let bufferStarts = 0;
   class MockAudioContext {
     state = "running";
     currentTime = 0;
@@ -1879,18 +1878,22 @@ test("an unreadable saved custom alarm sound falls back to a tone instead of sta
         disconnect() {},
       } as unknown as GainNode;
     }
-    createOscillator() {
+    createBuffer(_channels: number, length: number) {
+      const samples = new Float32Array(length);
+      return { getChannelData: () => samples } as unknown as AudioBuffer;
+    }
+    createBufferSource() {
       return {
-        type: "sine",
-        frequency: { value: 0, setTargetAtTime() {} },
+        buffer: null,
+        loop: false,
         connect() {},
         disconnect() {},
         start() {
-          oscillatorStarts += 1;
+          bufferStarts += 1;
         },
         stop() {},
         onended: null,
-      } as unknown as OscillatorNode;
+      } as unknown as AudioBufferSourceNode;
     }
     async resume() {}
     async close() {}
@@ -1932,7 +1935,7 @@ test("an unreadable saved custom alarm sound falls back to a tone instead of sta
     await screen.findByText(
       "Своя мелодия недоступна. Включён резервный сигнал будильника.",
     );
-    await waitFor(() => assert.equal(oscillatorStarts, 1));
+    await waitFor(() => assert.equal(bufferStarts, 1));
   } finally {
     view.unmount();
     if (originalAudioContext)
@@ -2382,5 +2385,352 @@ test("motion updates preserve the wake timer and its latest movement signal", as
       configurable: true,
       value: clear,
     });
+  }
+});
+
+test("24-hour dial edits independent endpoints by keyboard across midnight and preserves exact planned duration", async () => {
+  const { render, screen, fireEvent } = await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const view = render(
+    <AlarmPanel
+      settings={{ ...initialSettings, bedtime: "23:55", time: "07:00" }}
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => true}
+    />,
+  );
+  try {
+    const bed = screen.getByRole("slider", { name: "Перетащить время отбоя" });
+    const wake = screen.getByRole("slider", {
+      name: "Перетащить время подъёма",
+    });
+    assert.equal(bed.getAttribute("aria-valuetext"), "23:55");
+    fireEvent.keyDown(bed, { key: "ArrowRight" });
+    assert.equal(bed.getAttribute("aria-valuetext"), "00:00");
+    assert.equal(wake.getAttribute("aria-valuetext"), "07:00");
+    fireEvent.keyDown(wake, { key: "PageUp" });
+    assert.equal(wake.getAttribute("aria-valuetext"), "07:15");
+    assert.equal(
+      (screen.getByLabelText("Время отхода ко сну") as HTMLInputElement).value,
+      "00:00",
+    );
+    assert.equal(
+      (screen.getByLabelText("Время подъёма") as HTMLInputElement).value,
+      "07:15",
+    );
+    assert.ok(screen.getByText("7 ч 15 мин"));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Сдвинуть весь интервал на 15 минут позже",
+      }),
+    );
+    assert.equal(bed.getAttribute("aria-valuetext"), "00:15");
+    assert.equal(wake.getAttribute("aria-valuetext"), "07:30");
+    assert.ok(screen.getByText("7 ч 15 мин"));
+  } finally {
+    view.unmount();
+  }
+});
+
+test("dial pointer movement independently adjusts bedtime, shifts arc and cancels without losing time", async () => {
+  const { render, screen, fireEvent } = await import("@testing-library/react");
+  const { SleepScheduleDial } = await import("../src/app/sleep-schedule-dial");
+  function Harness() {
+    const [schedule, setSchedule] = useState({
+      bedtime: "23:00",
+      time: "07:01",
+    });
+    return <SleepScheduleDial {...schedule} onChange={setSchedule} />;
+  }
+  const view = render(<Harness />);
+  try {
+    const graph = view.container.querySelector(
+      ".sleep-dial-graph",
+    ) as HTMLDivElement;
+    graph.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      width: 320,
+      height: 320,
+      right: 320,
+      bottom: 320,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const bed = screen.getByRole("slider", { name: "Перетащить время отбоя" });
+    const wake = screen.getByRole("slider", {
+      name: "Перетащить время подъёма",
+    });
+    const point = {
+      pointerId: 1,
+      pointerType: "touch",
+      isPrimary: true,
+      button: 0,
+    };
+    fireEvent.pointerDown(bed, { ...point, clientX: 131, clientY: 52 });
+    fireEvent.pointerMove(graph, { ...point, clientX: 160, clientY: 48 });
+    fireEvent.pointerUp(graph, { ...point, clientX: 160, clientY: 48 });
+    assert.equal(bed.getAttribute("aria-valuetext"), "00:00");
+    assert.equal(wake.getAttribute("aria-valuetext"), "07:01");
+    const arc = view.container.querySelector(".sleep-dial-range-hit")!;
+    fireEvent.pointerDown(arc, { ...point, clientX: 272, clientY: 160 });
+    fireEvent.pointerMove(graph, { ...point, clientX: 160, clientY: 272 });
+    assert.equal(bed.getAttribute("aria-valuetext"), "06:00");
+    assert.equal(wake.getAttribute("aria-valuetext"), "13:01");
+    fireEvent.pointerCancel(graph, point);
+    assert.equal(bed.getAttribute("aria-valuetext"), "00:00");
+    assert.equal(wake.getAttribute("aria-valuetext"), "07:01");
+  } finally {
+    view.unmount();
+  }
+});
+
+test("mobile plan does not schedule an alarm even with persisted enabled settings and saves times only", async () => {
+  const { render, screen, fireEvent, act } =
+    await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const originalInterval = window.setInterval;
+  let scheduled = 0;
+  window.setInterval = (() => {
+    scheduled += 1;
+    return 100;
+  }) as unknown as typeof window.setInterval;
+  let saved: AlarmSettings | undefined;
+  let ringCalls = 0;
+  const view = render(
+    <AlarmPanel
+      settings={initialSettings}
+      plannerOnly
+      recordingActive={true}
+      currentLevel={0}
+      audioMeterAvailable={true}
+      motionSensorStatus="ready"
+      motionEvents={[Date.now()]}
+      open
+      startAfterSave={true}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => {
+        ringCalls += 1;
+      }}
+      onRinging={() => {
+        ringCalls += 1;
+      }}
+      onSave={async (value) => {
+        saved = value;
+        return true;
+      }}
+    />,
+  );
+  try {
+    assert.ok(screen.getByRole("dialog", { name: "План сна" }));
+    assert.match(
+      screen.getByRole("note").textContent ?? "",
+      /звуковой будильник не срабатывает/,
+    );
+    assert.equal(
+      screen.queryByRole("checkbox", { name: /Включить будильник/ }),
+      null,
+    );
+    assert.equal(
+      screen.queryByRole("button", { name: /начать запись/i }),
+      null,
+    );
+    assert.equal(screen.queryByLabelText("Окно умного пробуждения"), null);
+    assert.equal(scheduled, 0);
+    fireEvent.change(screen.getByLabelText("Время подъёма"), {
+      target: { value: "07:45" },
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Сохранить план сна" }),
+      );
+    });
+    assert.equal(saved?.time, "07:45");
+    assert.equal(
+      saved?.enabled,
+      true,
+      "do not erase a persisted alarm preference or silently activate it",
+    );
+    assert.equal(ringCalls, 0);
+    assert.equal(scheduled, 0);
+  } finally {
+    view.unmount();
+    window.setInterval = originalInterval;
+  }
+});
+
+test("original melody preview starts one looping source, uses fast fade, respects exact mute and stops", async () => {
+  const originalAudioContext = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "AudioContext",
+  );
+  let starts = 0;
+  const stopTimes: number[] = [];
+  const timers = new Map<number, { callback: () => void; delay: number }>();
+  const originalSetTimeout = window.setTimeout;
+  const originalClearTimeout = window.clearTimeout;
+  let sequence = -100;
+  window.setTimeout = ((
+    callback: TimerHandler,
+    delay?: number,
+    ...args: unknown[]
+  ) => {
+    if (
+      typeof callback === "function" &&
+      delay !== undefined &&
+      delay >= 12_000 &&
+      delay <= 30_000
+    ) {
+      const id = --sequence;
+      timers.set(id, { callback: () => callback(...args), delay });
+      return id;
+    }
+    return originalSetTimeout(callback, delay, ...args);
+  }) as unknown as typeof window.setTimeout;
+  window.clearTimeout = ((id?: number) => {
+    if (id !== undefined && timers.delete(id)) return;
+    originalClearTimeout(id);
+  }) as unknown as typeof window.clearTimeout;
+  let loop = false;
+  const ramps: Array<[number, number]> = [];
+  class MockAudioContext {
+    state = "running";
+    currentTime = 10;
+    destination = {};
+    createBuffer(_channels: number, length: number, rate: number) {
+      const samples = new Float32Array(length);
+      assert.equal(rate, 24000);
+      return { getChannelData: () => samples } as unknown as AudioBuffer;
+    }
+    createBufferSource() {
+      return {
+        buffer: null,
+        loop: false,
+        connect() {},
+        disconnect() {},
+        onended: null,
+        start(this: { loop: boolean }) {
+          starts += 1;
+          loop = this.loop;
+        },
+        stop(when: number) {
+          stopTimes.push(when);
+        },
+      } as unknown as AudioBufferSourceNode;
+    }
+    createGain() {
+      return {
+        gain: {
+          setValueAtTime() {},
+          linearRampToValueAtTime(value: number, target: number) {
+            ramps.push([value, target]);
+          },
+          cancelScheduledValues() {},
+          setTargetAtTime() {},
+        },
+        connect() {},
+        disconnect() {},
+      } as unknown as GainNode;
+    }
+    async close() {}
+  }
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    value: MockAudioContext,
+  });
+  const { render, screen, fireEvent, act } =
+    await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  const { ALARM_MELODIES } = await import("../src/lib/alarm-melodies");
+  const duration = ALARM_MELODIES.find(
+    (melody) => melody.id === "aurora",
+  )!.durationSeconds;
+  const view = render(
+    <AlarmPanel
+      settings={{
+        ...initialSettings,
+        enabled: false,
+        sound: "aurora",
+        volume: 0,
+        fadeSeconds: 60,
+      }}
+      recordingActive={false}
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus="unavailable"
+      motionEvents={[]}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => undefined}
+      onRinging={() => undefined}
+      onSave={async () => true}
+    />,
+  );
+  try {
+    assert.equal(
+      (screen.getByLabelText("Звук будильника") as HTMLSelectElement).value,
+      "aurora",
+    );
+    assert.equal(starts, 0, "opening with a selected melody must not autoplay");
+    fireEvent.change(screen.getByLabelText("Звук будильника"), {
+      target: { value: "piano" },
+    });
+    fireEvent.change(screen.getByLabelText("Звук будильника"), {
+      target: { value: "aurora" },
+    });
+    assert.equal(starts, 0, "selecting a melody must not autoplay");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Прослушать" }));
+    });
+    assert.equal(starts, 1);
+    assert.deepEqual(
+      [...timers.values()].map(({ delay }) => delay),
+      [duration * 1000],
+    );
+    assert.deepEqual(
+      stopTimes,
+      [10 + duration],
+      "the WebAudio source must enforce a full-loop stop even if JS timers are throttled",
+    );
+    assert.equal(loop, true);
+    assert.deepEqual(ramps, [[0, 11]]);
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Остановить прослушивание" }),
+      );
+    });
+    assert.deepEqual(stopTimes, [10 + duration, 10.2]);
+    assert.equal(timers.size, 0);
+    assert.ok(screen.getByRole("button", { name: "Прослушать" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Прослушать" }));
+    });
+    assert.equal(starts, 2);
+    assert.equal(timers.size, 1);
+    await act(async () => {
+      [...timers.values()][0].callback();
+    });
+    assert.equal(timers.size, 0);
+    assert.ok(screen.getByRole("button", { name: "Прослушать" }));
+  } finally {
+    view.unmount();
+    window.setTimeout = originalSetTimeout;
+    window.clearTimeout = originalClearTimeout;
+    if (originalAudioContext)
+      Object.defineProperty(globalThis, "AudioContext", originalAudioContext);
+    else Reflect.deleteProperty(globalThis, "AudioContext");
   }
 });

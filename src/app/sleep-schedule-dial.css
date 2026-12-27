@@ -1,0 +1,331 @@
+/* Aurora day ring: independent, token-based design, no platform assets. */
+.sleep-schedule-dial {
+  min-width: 0;
+  max-width: 100%;
+  margin: 18px 0;
+  padding: clamp(12px, 3vw, 22px);
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--alarm-panel-border, #dfe8df);
+  border-radius: 22px;
+  background: var(--alarm-panel-surface, #f8faf6);
+  color: var(--alarm-panel-text, #304c3b);
+}
+.sleep-dial-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.sleep-dial-header p {
+  margin: 0;
+  font-weight: 750;
+  font-size: 15px;
+  color: var(--alarm-panel-title, #273e30);
+  overflow-wrap: anywhere;
+}
+.sleep-dial-header > span {
+  font-size: 12px;
+  color: var(--alarm-panel-muted, #586c60);
+}
+.sleep-dial-times {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.sleep-dial-time {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 9px;
+  background: var(--alarm-panel-input, #fff);
+  border: 1px solid var(--alarm-panel-border, #dce5d9);
+  border-radius: 14px;
+}
+.sleep-dial-time > span {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--alarm-panel-text, #304c3b);
+  overflow-wrap: anywhere;
+}
+.sleep-dial-time > span > svg {
+  flex: none;
+  color: var(--alarm-panel-accent, #496c54);
+}
+.sleep-dial-time input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  font: inherit;
+  font-size: clamp(16px, 4vw, 24px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 4px;
+  background: var(--alarm-panel-input, #fff);
+  color: var(--alarm-panel-title, #273e30);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color-scheme: var(--alarm-panel-color-scheme, light);
+  appearance: none;
+  -webkit-appearance: none;
+}
+.sleep-dial-graph {
+  box-sizing: border-box;
+  position: relative;
+  width: min(100%, 340px);
+  aspect-ratio: 1;
+  margin: 1px auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sleep-dial-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.sleep-dial-track {
+  stroke: var(--alarm-panel-border, #d6e0d5);
+  stroke-width: 13;
+  opacity: 0.8;
+}
+.sleep-dial-mark {
+  stroke: var(--alarm-panel-muted, #586c60);
+  stroke-width: 1;
+  opacity: 0.66;
+}
+.sleep-dial-mark.is-major {
+  opacity: 1;
+  stroke-width: 2;
+}
+.sleep-dial-range-hit {
+  stroke: transparent;
+  stroke-width: 48;
+  cursor: grab;
+  pointer-events: stroke;
+  touch-action: none;
+}
+.sleep-dial-range-hit:active {
+  cursor: grabbing;
+}
+.sleep-dial-range {
+  stroke-width: 22;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.sleep-dial-hour {
+  fill: var(--alarm-panel-text, #304c3b);
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 750;
+  pointer-events: none;
+}
+.sleep-dial-handle {
+  display: grid;
+  position: absolute;
+  place-items: center;
+  translate: -50% -50%;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 2px solid #0e2331;
+  border-radius: 50%;
+  color: #0c1930;
+  cursor: grab;
+  z-index: 1;
+  box-shadow: 0 3px 12px #080f2650;
+  touch-action: none;
+  transition: box-shadow 120ms ease;
+}
+.sleep-dial-handle:active {
+  cursor: grabbing;
+  box-shadow: 0 0 0 4px #a5bfff40;
+}
+.sleep-dial-handle.is-bed {
+  background: #b6baff;
+}
+.sleep-dial-handle.is-wake {
+  background: #8de8d6;
+}
+.sleep-dial-handle:disabled {
+  cursor: not-allowed;
+}
+.sleep-dial-sky {
+  position: absolute;
+  inset: 32%;
+  display: grid;
+  justify-items: center;
+  align-content: space-around;
+  pointer-events: none;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 34% 0%, #8992ff23, transparent 70%);
+  color: var(--alarm-panel-muted, #586c60);
+}
+.sleep-dial-moon {
+  color: var(--alarm-panel-accent, #496c54);
+}
+.sleep-dial-sun {
+  color: var(--alarm-panel-muted, #586c60);
+}
+.sleep-dial-sky i {
+  position: absolute;
+  border-radius: 50%;
+  width: 3px;
+  height: 3px;
+  background: currentColor;
+  opacity: 0.8;
+}
+.sleep-dial-sky i:nth-of-type(1) {
+  top: 16%;
+  left: 20%;
+}
+.sleep-dial-sky i:nth-of-type(2) {
+  top: 39%;
+  right: 20%;
+}
+.sleep-dial-sky i:nth-of-type(3) {
+  top: 12%;
+  right: 30%;
+}
+.sleep-dial-center {
+  display: grid;
+  gap: 2px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.sleep-dial-center > strong {
+  color: var(--alarm-panel-title, #273e30);
+  font-size: 26px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.sleep-dial-center > small {
+  color: var(--alarm-panel-muted, #586c60);
+  font-size: 12px;
+}
+.sleep-dial-shift {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-inline: auto;
+}
+.sleep-dial-shift > span {
+  font-size: 11px;
+  color: var(--alarm-panel-muted, #586c60);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.sleep-dial-shift button {
+  min-height: 44px;
+  min-width: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--alarm-panel-border, #dce5d9);
+  border-radius: 10px;
+  color: var(--alarm-panel-text, #304c3b);
+  background: var(--alarm-panel-input, #fff);
+  overflow-wrap: anywhere;
+}
+.sleep-dial-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--alarm-panel-muted, #586c60);
+}
+.sleep-plan-notice {
+  padding: 12px;
+  border: 1px solid var(--alarm-panel-border, #dce5d9);
+  border-radius: 12px;
+  line-height: 1.55;
+  color: var(--alarm-panel-text, #304c3b);
+  background: var(--alarm-panel-raised, #edf2e9);
+  overflow-wrap: anywhere;
+}
+.alarm-melody-description {
+  color: var(--alarm-panel-muted, #586c60);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 380px) {
+  .sleep-schedule-dial {
+    padding: 10px;
+    gap: 8px;
+  }
+  .sleep-dial-times {
+    gap: 6px;
+  }
+  .sleep-dial-time {
+    padding: 5px;
+  }
+  .sleep-dial-time input {
+    font-size: 16px;
+  }
+}
+@media (max-width: 300px) {
+  .sleep-dial-times {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sleep-dial-shift {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .sleep-dial-shift > span {
+    grid-row: 1;
+    grid-column: 1 / -1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sleep-dial-handle {
+    transition: none;
+  }
+}
+/* Native iOS keyboard viewport; use the existing bounded geometry binding. */
+.native-mobile .alarm-modal-backdrop[data-native-viewport="true"] {
+  inset: auto;
+  top: var(--native-modal-top, 0px);
+  left: var(--native-modal-left, 0px);
+  width: var(--native-modal-width, 100vw);
+  height: var(--native-modal-height, 100dvh);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  padding-block: max(10px, env(safe-area-inset-top, 0px))
+    max(10px, env(safe-area-inset-bottom, 0px));
+}
+.native-mobile
+  .alarm-modal-backdrop[data-native-viewport="true"][data-native-keyboard="true"] {
+  padding-top: max(
+    10px,
+    env(safe-area-inset-top, 0px),
+    min(64px, calc(var(--native-modal-height) / 4))
+  );
+  padding-bottom: 10px;
+}
+.native-mobile
+  .alarm-modal-backdrop[data-native-viewport="true"]
+  > .alarm-modal-card {
+  min-height: 0;
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}

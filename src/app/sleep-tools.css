@@ -1498,6 +1498,23 @@
   overflow-wrap: anywhere;
   text-align: center;
 }
+/* Keep full Russian labels legible on compact phones. Longer labels get
+   progressively wider tracks; every target remains at least 44 CSS px.
+   Do not force nowrap: enlarged accessibility text can wrap naturally. */
+@media (max-width: 360px) {
+  .mobile-glass-tabs {
+    width: calc(100% - 12px);
+    padding: 3px;
+    gap: 1px;
+    grid-template-columns:
+      minmax(44px, 0.94fr) minmax(44px, 0.84fr) minmax(44px, 0.94fr)
+      minmax(44px, 1.08fr) minmax(44px, 1.2fr);
+  }
+  .mobile-glass-tab > span {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
 .mobile-glass-tab.is-active {
   color: #adebff;
   border-color: rgba(179, 205, 255, 0.24);

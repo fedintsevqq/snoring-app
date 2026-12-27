@@ -374,3 +374,26 @@ test("actual scoped CSS hides marked branches without touching the active dialog
     dom.window.close();
   }
 });
+
+test("iOS sleep planner uses the same visual viewport containment when keyboard appears", async () => {
+  const f = fixture();
+  f.dialog.className = "alarm-modal-card";
+  f.backdrop.className = "alarm-modal-backdrop";
+  const { bindNativeModalViewport } = await api();
+  const unbind = bindNativeModalViewport(f.dialog, f.view);
+  try {
+    assert.equal(f.backdrop.getAttribute("data-native-viewport"), "true");
+    f.input.focus();
+    Object.assign(f.metrics, { height: 514, offsetTop: 140 });
+    f.event("resize");
+    f.flush();
+    assert.equal(f.backdrop.getAttribute("data-native-keyboard"), "true");
+    assert.equal(
+      f.backdrop.style.getPropertyValue("--native-modal-height"),
+      "514px",
+    );
+  } finally {
+    unbind();
+    f.dom.window.close();
+  }
+});

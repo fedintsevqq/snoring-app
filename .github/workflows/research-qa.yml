@@ -1,0 +1,87 @@
+name: Synthetic research CPU QA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONHASHSEED: "0"
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      CUDA_VISIBLE_DEVICES: ""
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require authorized repository branch
+        run: |
+          test "$GITHUB_REPOSITORY" = "fedintsevqq/snoring-app"
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/feat/mobile-local) ;;
+            *) exit 1 ;;
+          esac
+      - name: Check out source without persisted credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+      - name: Set up pinned Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+      - name: Run locked TypeScript research tests
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run test:research
+      - name: Set up pinned Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.11.18"
+          architecture: x64
+      - name: Install official CPU-only test dependencies
+        run: |
+          python -m pip --isolated install --only-binary=:all: --index-url https://pypi.org/simple numpy==2.2.6
+          python -m pip --isolated install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.9.1+cpu'
+          python -m pip check
+      - name: Run all synthetic Python research tests (no skipped CPU checks)
+        run: |
+          python - <<'PY'
+          import sys
+          import unittest
+          import numpy
+          import torch
+
+          assert sys.version_info[:3] == (3, 11, 18)
+          assert numpy.__version__ == "2.2.6"
+          assert str(torch.__version__) == "2.9.1+cpu"
+          assert torch.version.cuda is None and torch.version.hip is None
+          assert not torch.cuda.is_available()
+
+          suite = unittest.defaultTestLoader.discover("tests/research", pattern="test_*.py")
+          def ids(node):
+              for test in node:
+                  if isinstance(test, unittest.TestSuite):
+                      yield from ids(test)
+                  else:
+                      yield test.id()
+          required = {
+              "test_train_temporal_research.TrainerPolicies.test_cpu_head_forward_backward_synthetic",
+              "test_infer_temporal_holdout.HoldoutAdapterTests.test_real_cpu_checkpoint_roundtrip_when_torch_available",
+          }
+          if not required.issubset(set(ids(suite))):
+              raise SystemExit("Required real CPU smoke tests were not discovered")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped:
+              raise SystemExit("Synthetic research test failure or unexpected skip")
+          PY

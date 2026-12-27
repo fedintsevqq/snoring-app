@@ -1034,8 +1034,8 @@ test("saving a profile preserves alarm settings changed in another tab", async (
     await user.click(screen.getByRole("button", { name: /Подъём в 06:15/ }));
     await screen.findByRole("dialog", { name: "Будильник" });
     assert.equal(
-      screen.getByRole("button", { name: "Выбрать минуты" }).textContent,
-      "15",
+      (screen.getByLabelText("Время подъёма") as HTMLInputElement).value,
+      "06:15",
       "the current tab should reflect alarm settings merged from another tab",
     );
   } finally {
@@ -1101,8 +1101,10 @@ test("settings and local-storage actions show a visible success result", async (
         name: "Включить будильник на этом устройстве",
       }),
     );
-    await user.click(screen.getByRole("button", { name: "8 часов" }));
-    await user.click(screen.getByRole("button", { name: "25 минут" }));
+    const { fireEvent } = await import("@testing-library/react");
+    fireEvent.change(screen.getByLabelText("Время подъёма"), {
+      target: { value: "08:25" },
+    });
     await user.selectOptions(
       screen.getByLabelText("Звук будильника"),
       "wood-bird",

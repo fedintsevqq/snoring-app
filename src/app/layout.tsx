@@ -3,6 +3,7 @@ import "./globals.css";
 import "./theme.css";
 import "./snore-detection.css";
 import "./sleep-tools.css";
+import "./sleep-schedule-dial.css";
 import "./security-tools.css";
 import "./feedback-tools.css";
 import "./aurora-icons.css";

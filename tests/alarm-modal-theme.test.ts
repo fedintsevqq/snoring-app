@@ -6,10 +6,12 @@ const theme = readFileSync(
   new URL("../src/app/theme.css", import.meta.url),
   "utf8",
 );
-const css = readFileSync(
-  new URL("../src/app/sleep-tools.css", import.meta.url),
-  "utf8",
-);
+const css =
+  readFileSync(new URL("../src/app/sleep-tools.css", import.meta.url), "utf8") +
+  readFileSync(
+    new URL("../src/app/sleep-schedule-dial.css", import.meta.url),
+    "utf8",
+  );
 const dark =
   theme.match(/:root\s*\{[^}]*color-scheme:\s*dark;[^}]*\}/)?.[0] ?? "";
 function token(name: string) {
@@ -80,10 +82,9 @@ test("modal, dial, minute selector, extra schedules and file input preserve exis
     "background",
     "linear-gradient(155deg,#fff 0%,#f6f7f0 100%)",
   );
-  uses(block(".alarm-clock-picker"), "background", "surface", "#f8faf6");
-  assert.match(block(".alarm-clock-face"), /--alarm-panel-dial-outer/);
-  assert.match(block(".alarm-clock-face"), /#fff\)\s*0 51%/);
-  uses(block(".alarm-precise-minute select"), "background", "input", "#fff");
+  uses(block(".sleep-schedule-dial"), "background", "surface", "#f8faf6");
+  assert.match(block(".sleep-dial-track"), /--alarm-panel-border/);
+  uses(block(".sleep-dial-time input"), "background", "input", "#fff");
   uses(block(".alarm-extra-card"), "background", "surface", "#f9fbf7");
   uses(block(".alarm-extra-name"), "background", "input", "#fff");
   uses(block(".alarm-file-picker input"), "background", "input", "#fff");
@@ -101,13 +102,17 @@ test("modal, dial, minute selector, extra schedules and file input preserve exis
 });
 
 test("repeated days, digital and analog choices use Aurora selection; status/error/disabled/focus remain visible", () => {
-  for (const [selector, light] of [
-    [".alarm-clock-digital > button.selected", "#e3eddf"],
-    [".alarm-period button.selected", "#e3eddf"],
-    [".alarm-clock-face button.selected", "#547a5e"],
-    [".alarm-day-picker button.selected", "#4f7959"],
-  ])
-    uses(block(selector), "background", "selected", light);
+  uses(
+    block(".alarm-day-picker button.selected"),
+    "background",
+    "selected",
+    "#4f7959",
+  );
+  const handles = block(".sleep-dial-handle");
+  assert.match(handles, /min-width:\s*44px/);
+  assert.match(handles, /min-height:\s*44px/);
+  assert.ok(contrast("#0c1930", "#b6baff") >= 4.5);
+  assert.ok(contrast("#0c1930", "#8de8d6") >= 4.5);
   assert.match(
     block(".alarm-panel .button-primary.is-saved"),
     /--alarm-panel-selected/,

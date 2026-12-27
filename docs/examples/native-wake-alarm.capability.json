@@ -1,0 +1,13 @@
+{
+  "identifier": "mobile-wake-alarm-physical-qa",
+  "description": "Optional owner-approved physical alarm QA only; not part of base capabilities",
+  "platforms": ["iOS", "android"],
+  "windows": ["main"],
+  "permissions": [
+    "night-recorder:allow-wake-alarm-status",
+    "night-recorder:allow-wake-alarm-list",
+    "night-recorder:allow-wake-alarm-request-authorization",
+    "night-recorder:allow-wake-alarm-schedule",
+    "night-recorder:allow-wake-alarm-cancel"
+  ]
+}

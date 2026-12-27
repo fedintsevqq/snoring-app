@@ -67,4 +67,24 @@ impl<R: Runtime> NightRecorder<R> {
         #[cfg(not(target_os = "android"))]
         { let _ = payload; Ok(HealthNightResult::unavailable()) }
     }
+
+    pub async fn wake_alarm_status(&self, payload: WakeAlarmStatusRequest) -> crate::Result<WakeAlarmStatus> {
+        self.0.run_mobile_plugin_async("wakeAlarmStatus", payload).await.map_err(Into::into)
+    }
+
+    pub async fn wake_alarm_request_authorization(&self, payload: WakeAlarmConfirmation) -> crate::Result<WakeAlarmStatus> {
+        self.0.run_mobile_plugin_async("wakeAlarmRequestAuthorization", payload).await.map_err(Into::into)
+    }
+
+    pub async fn wake_alarm_schedule(&self, payload: WakeAlarmScheduleRequest) -> crate::Result<WakeAlarmStatus> {
+        self.0.run_mobile_plugin_async("wakeAlarmSchedule", payload).await.map_err(Into::into)
+    }
+
+    pub async fn wake_alarm_cancel(&self, payload: WakeAlarmCancelRequest) -> crate::Result<WakeAlarmStatus> {
+        self.0.run_mobile_plugin_async("wakeAlarmCancel", payload).await.map_err(Into::into)
+    }
+
+    pub async fn wake_alarm_list(&self, payload: WakeAlarmListRequest) -> crate::Result<WakeAlarmList> {
+        self.0.run_mobile_plugin_async("wakeAlarmList", payload).await.map_err(Into::into)
+    }
 }

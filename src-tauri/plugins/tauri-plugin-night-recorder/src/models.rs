@@ -80,3 +80,97 @@ impl HealthNightResult {
         Self { state: "unavailable".into(), samples: vec![], truncated: false, failed_kinds: vec![] }
     }
 }
+
+// Optional alarm IPC. Fields are deliberately separate from recording settings.
+fn present_wake_field<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
+where D: serde::Deserializer<'de>, T: Deserialize<'de> {
+    T::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WakeAlarmStatusRequest {
+    #[serde(default, deserialize_with = "present_wake_field", skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, deserialize_with = "present_wake_field", skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    #[serde(default, deserialize_with = "present_wake_field", skip_serializing_if = "Option::is_none")]
+    pub repeat_days: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WakeAlarmConfirmation { pub confirmed: bool }
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WakeAlarmScheduleRequest {
+    pub id: String,
+    pub time: String,
+    pub repeat_days: Vec<u8>,
+    pub confirmed: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WakeAlarmCancelRequest { pub id: String, pub confirmed: bool }
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WakeAlarmListRequest {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WakeAlarmMode { AlarmKit, LegacyReminder, AndroidExactAlarm, Unavailable }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WakeAlarmAuthorization { NotDetermined, Authorized, Denied, Insufficient, Unavailable }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WakeAlarmState { Idle, Scheduled, ReminderScheduled, Conflict, Failed, PermissionRequired, Cancelled, Unavailable }
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WakeAlarmStatus {
+    pub mode: WakeAlarmMode,
+    pub authorization: WakeAlarmAuthorization,
+    pub state: WakeAlarmState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_count: Option<u32>,
+}
+impl WakeAlarmStatus {
+    pub fn unavailable() -> Self {
+        Self { mode: WakeAlarmMode::Unavailable, authorization: WakeAlarmAuthorization::Unavailable,
+            state: WakeAlarmState::Unavailable, pending_count: None }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WakeAlarmEntry {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repeat_days: Option<Vec<u8>>,
+    pub state: WakeAlarmState,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WakeAlarmList {
+    pub mode: WakeAlarmMode,
+    pub authorization: WakeAlarmAuthorization,
+    pub state: WakeAlarmState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_count: Option<u32>,
+    pub alarms: Vec<WakeAlarmEntry>,
+}
+impl WakeAlarmList {
+    pub fn unavailable() -> Self {
+        Self { mode: WakeAlarmMode::Unavailable, authorization: WakeAlarmAuthorization::Unavailable,
+            state: WakeAlarmState::Unavailable, pending_count: None, alarms: vec![] }
+    }
+}

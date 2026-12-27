@@ -2443,44 +2443,40 @@ export default function Home() {
             journals={journals}
             onOpenNight={(night) => void openNight(night)}
           />
-          {!nativeMobile && (
-            <button
-              type="button"
-              className="overview-alarm-card"
-              onClick={() => setShowAlarmPanel(true)}
-            >
-              <span className="overview-alarm-icon">
-                <BellRing size={20} />
-              </span>
-              <span className="overview-alarm-copy">
-                <b>
-                  {enabledAlarmSchedules.length > 1
+          <button
+            type="button"
+            className="overview-alarm-card"
+            onClick={() => setShowAlarmPanel(true)}
+          >
+            <span className="overview-alarm-icon">
+              <BellRing size={20} />
+            </span>
+            <span className="overview-alarm-copy">
+              <b>
+                {nativeMobile
+                  ? `План сна · ${settings.alarm.bedtime}–${settings.alarm.time}`
+                  : enabledAlarmSchedules.length > 1
                     ? `Расписания: ${enabledAlarmSchedules.map((schedule) => schedule.time).join(" · ")}`
                     : settings.alarm.enabled
                       ? `Подъём в ${settings.alarm.time}`
                       : firstEnabledExtraAlarm
                         ? `${firstEnabledExtraAlarm.label}: ${firstEnabledExtraAlarm.time}`
                         : "Настроить будильник"}
-                </b>
-                <small>
-                  {enabledAlarmSchedules.length > 1
+              </b>
+              <small>
+                {nativeMobile
+                  ? "Планирование и мелодии · будильник телефона отдельно"
+                  : enabledAlarmSchedules.length > 1
                     ? `${enabledAlarmSchedules.length} активных расписания · ближайший запуск зависит от выбранного дня`
                     : settings.alarm.enabled
                       ? `Отбой в ${settings.alarm.bedtime || "23:00"} · дни повтора настроены`
                       : firstEnabledExtraAlarm
                         ? `Отбой в ${firstEnabledExtraAlarm.bedtime} · расписание активно`
                         : "Время, дни повтора, звук и режим засыпания"}
-                </small>
-              </span>
-              <ChevronRight size={18} />
-            </button>
-          )}
-          {nativeMobile && (
-            <p className="record-support">
-              Для пробуждения используйте системный будильник телефона. В
-              мобильной alpha-версии он ещё не встроен.
-            </p>
-          )}
+              </small>
+            </span>
+            <ChevronRight size={18} />
+          </button>
           <div className="week-card">
             <div className="card-heading">
               <div>
@@ -2590,6 +2586,20 @@ export default function Home() {
           subtitle="Аудио остаётся на устройстве. Локальный анализ запускается после сохранения."
         />
         {renderRecordCard()}
+        <button
+          type="button"
+          className="record-alarm-shortcut"
+          onClick={() => setShowAlarmPanel(true)}
+        >
+          <Clock3 size={15} />
+          <span>
+            <b>
+              План сна · {settings.alarm.bedtime}–{settings.alarm.time}
+            </b>
+            <small>Планирование; используйте будильник телефона</small>
+          </span>
+          <ChevronRight size={15} />
+        </button>
         <button
           type="button"
           className="outline-button"
@@ -3980,9 +3990,10 @@ export default function Home() {
           {page === "trends" && renderTrends()}
           {page === "journal" && renderJournal()}
           {page === "settings" && renderSettings()}
-          {settingsLoaded && !nativeMobile && (
+          {settingsLoaded && (
             <AlarmPanel
               settings={settings.alarm}
+              plannerOnly={nativeMobile}
               recordingActive={mode === "recording" && !paused}
               recordingInProgress={mode === "recording"}
               currentLevel={level}

@@ -1028,9 +1028,28 @@
   color: var(--alarm-panel-error-text, #8a4237);
   background: var(--alarm-panel-error-background, #fff0ed);
 }
+/* Keep both actions readable when the preview label grows from «Прослушать»
+   to «Остановить прослушивание», including enlarged text and older WebViews. */
 .alarm-panel .alarm-actions > button {
+  min-width: min(100%, 12em);
+  max-width: 100%;
+  height: auto;
+  padding-block: 8px;
   white-space: normal;
   overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.alarm-panel .alarm-actions > button svg {
+  flex: none;
+}
+@media (max-width: 540px) {
+  .alarm-panel .alarm-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .alarm-panel .alarm-actions > button {
+    width: 100%;
+  }
 }
 .alarm-panel .alarm-actions > .outline-button {
   min-height: var(--alarm-panel-touch-target, 39px);

@@ -1231,7 +1231,57 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
           { start, warning, newDecodes, startup },
         );
       }
-      if (await stop.isVisible()) await stop.click();
+      if (await stop.isVisible()) {
+        // The long active-preview label must never squeeze Save into a narrow
+        // column of broken words, especially on 280/360px and enlarged text.
+        await applyTextStress(page, profile.fontScale);
+        const footer = await dialog.locator(".alarm-actions").evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const buttons = [...el.querySelectorAll(":scope > button")].map(
+            (button) => {
+              const rect = button.getBoundingClientRect();
+              const font = parseFloat(getComputedStyle(button).fontSize);
+              return {
+                label: button.textContent?.trim(),
+                width: rect.width,
+                height: rect.height,
+                left: rect.left,
+                right: rect.right,
+                top: rect.top,
+                bottom: rect.bottom,
+                minimum: Math.min(box.width, 12 * font),
+              };
+            },
+          );
+          return {
+            width: box.width,
+            left: box.left,
+            right: box.right,
+            buttons,
+          };
+        });
+        const [previewButton, saveButton] = footer.buttons;
+        check(
+          footer.buttons.length === 2 &&
+            footer.buttons.every(
+              (button) =>
+                button.width >= button.minimum - 1 &&
+                button.height >= 44 - 1 &&
+                button.left >= footer.left - 1 &&
+                button.right <= footer.right + 1,
+            ) &&
+            (profile.width <= 540
+              ? previewButton.bottom <= saveButton.top + 1 &&
+                footer.buttons.every(
+                  (button) => Math.abs(button.width - footer.width) <= 1,
+                )
+              : previewButton.right <= saveButton.left + 1 ||
+                previewButton.bottom <= saveButton.top + 1),
+          id + " active preview footer keeps both action targets readable",
+          footer,
+        );
+        await stop.click();
+      }
       await visible(play, id + " stop returns to idle");
       const ended = await audioState();
       check(

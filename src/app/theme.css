@@ -2866,6 +2866,11 @@ button,
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .breadcrumb .breadcrumb-context,
+  .breadcrumb .breadcrumb-divider,
+  .topbar .top-date {
+    display: none;
+  }
   .topbar {
     padding-inline: 10px;
   }
@@ -3380,5 +3385,38 @@ button {
     color: #bbc8e2;
     text-align: left;
     font-size: 11px;
+  }
+}
+
+.breadcrumb .breadcrumb-context {
+  padding: 0;
+  color: inherit;
+}
+
+/* Night list title must stay legible on the dark surface and wrap on a phone. */
+.night-info b {
+  color: #e8edff;
+}
+@media (max-width: 480px) {
+  .night-row {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) repeat(3, 44px);
+    align-items: center;
+  }
+  .night-info {
+    grid-column: 2 / -1;
+  }
+  .night-info b {
+    white-space: normal;
+  }
+  .night-row .night-status {
+    grid-column: 1 / 3;
+    max-width: none;
+  }
+  .night-row .journal-icon-button,
+  .night-row .play-button,
+  .night-row .delete-button {
+    min-width: 44px;
+    min-height: 44px;
   }
 }

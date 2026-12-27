@@ -32,3 +32,6 @@ pub struct DiscardRequest {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Empty {}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct PrintReportRequest { pub html: String }

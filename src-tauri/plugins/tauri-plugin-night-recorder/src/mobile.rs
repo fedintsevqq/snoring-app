@@ -40,4 +40,5 @@ impl<R: Runtime> NightRecorder<R> {
     pub fn discard(&self, payload: DiscardRequest) -> crate::Result<Empty> {
         self.0.run_mobile_plugin("discard", payload).map_err(Into::into)
     }
+    pub fn print_report(&self, payload: PrintReportRequest) -> crate::Result<Empty> { self.0.run_mobile_plugin("printReport", payload).map_err(Into::into) }
 }

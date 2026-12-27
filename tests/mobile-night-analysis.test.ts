@@ -69,6 +69,8 @@ test("mobile PCM chunk splits preserve overlapping windows and approved linear h
   assert.equal(whole.status, "ready");
   assert.equal(split.status, "ready");
   assert.equal(split.coverage, 1);
+  assert.deepEqual(split.samples, whole.samples);
+  assert.deepEqual(split.samples[0], { second: 0, rms: 0.5, peak: 0.5 });
   assert.deepEqual(split.snoreEvents, whole.snoreEvents);
   assert.equal(whole.snoreEvents.length, 1);
   assert.equal(whole.snoreEvents[0].model, "approved-snore-head-v4");

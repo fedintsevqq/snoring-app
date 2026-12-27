@@ -1,7 +1,13 @@
 {
   "identifier": "mobile-night-recorder",
-  "description": "Native local recording in the main mobile window only",
+  "description": "Native recording and explicitly selected file exports from main mobile window",
   "platforms": ["android", "iOS"],
   "windows": ["main"],
-  "permissions": ["night-recorder:default"]
+  "permissions": [
+    "night-recorder:default",
+    "dialog:allow-save",
+    "fs:allow-open",
+    "fs:allow-write",
+    "core:resources:allow-close"
+  ]
 }

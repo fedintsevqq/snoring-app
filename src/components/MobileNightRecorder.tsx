@@ -1,8 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { Moon } from "lucide-react";
 import { MobileNightAnalysisPanel } from "./MobileNightAnalysisPanel";
 import type { Recording } from "@/lib/recordings";
 import {
+  describeMobileNightError,
   importNativeNight,
   nativeNightBridge,
   type NativeNightStatus,
@@ -100,12 +102,7 @@ export function MobileNightRecorder({
           );
       }
     } catch (error) {
-      if (live.current)
-        setMessage(
-          error instanceof Error
-            ? error.message
-            : "Не удалось выполнить операцию. Проверьте состояние записи.",
-        );
+      if (live.current) setMessage(describeMobileNightError(error));
     } finally {
       try {
         const current = await nativeNightBridge.status();
@@ -121,97 +118,126 @@ export function MobileNightRecorder({
     status &&
     (status.state === "stopped" || status.state === "error") &&
     status.chunks > 0;
+  const canStart =
+    status?.state === "idle" ||
+    (status?.state === "error" && !status.sessionId);
+  const recording = status?.state === "recording";
   return (
-    <section className="record-card" aria-label="Локальная мобильная запись">
+    <section
+      className={`record-card mobile-night-card ${recording ? "is-recording" : ""}`}
+      aria-label="Локальная мобильная запись"
+    >
       <div className="record-card-top">
         <div className="record-title">Мобильная запись (alpha)</div>
         <span className="local-pill">Локально</span>
       </div>
-      <div className="record-state">
-        {busy
-          ? "Выполняется операция"
-          : status?.state === "recording"
-            ? "Идёт запись звука"
-            : recoverable
-              ? "Есть фрагменты для восстановления"
-              : status?.state === "error"
-                ? "Запись прервана"
-                : status?.state === "idle"
-                  ? "Готово к записи"
-                  : "Проверка службы записи"}
-      </div>
-      <p className="record-support">
-        Записывается звук с микрофона. Анализ храпа и дыхания после сохранения в
-        мобильной alpha-версии запускается вручную. Запись не заменяет
-        медицинское обследование.
-      </p>
-      {status?.state === "recording" && (
-        <p>
-          Сохранено фрагментов: {status.chunks}. Длительность по службе:{" "}
-          {Math.floor(status.durationMs / 60000)} мин.
+      <div className="record-main mobile-night-main">
+        {canStart ? (
+          <>
+            <button
+              type="button"
+              className="record-visual record-moon-cta"
+              aria-label="Начать запись"
+              disabled={busy}
+              onClick={() => void perform("start")}
+            >
+              <span className="visual-orbit orbit-one" />
+              <span className="visual-orbit orbit-two" />
+              <span className="visual-core">
+                <Moon size={34} fill="currentColor" strokeWidth={1.4} />
+              </span>
+            </button>
+            <span className="mobile-night-start-label" aria-hidden="true">
+              Начать запись
+            </span>
+          </>
+        ) : recording ? (
+          <div className="record-visual active" aria-hidden="true">
+            <span className="visual-orbit orbit-one" />
+            <span className="visual-orbit orbit-two" />
+            <span className="visual-core">
+              <Moon size={34} fill="currentColor" strokeWidth={1.4} />
+            </span>
+          </div>
+        ) : null}
+        <div className="record-state">
+          {busy
+            ? "Выполняется операция"
+            : status?.state === "recording"
+              ? "Идёт запись звука"
+              : recoverable
+                ? "Есть фрагменты для восстановления"
+                : status?.state === "error"
+                  ? "Запись прервана"
+                  : status?.state === "idle"
+                    ? "Готово к записи"
+                    : "Проверка службы записи"}
+        </div>
+        <p className="record-support">
+          Записывается звук с микрофона. Анализ храпа и дыхания после сохранения
+          в мобильной alpha-версии запускается вручную. Запись не заменяет
+          медицинское обследование.
         </p>
-      )}
-      {status?.error && <p role="alert">{status.error}</p>}
-      {message && <p role="status">{message}</p>}
-      <div className="record-buttons">
-        {(status?.state === "idle" ||
-          (status?.state === "error" && !status.sessionId)) && (
-          <button
-            type="button"
-            className="outline-button"
-            disabled={busy}
-            onClick={() => void perform("start")}
-          >
-            Начать запись
-          </button>
-        )}
         {status?.state === "recording" && (
-          <button
-            type="button"
-            className="button-stop"
-            disabled={busy}
-            onClick={() => void perform("stop")}
-          >
-            Остановить и сохранить
-          </button>
+          <p>
+            Сохранено фрагментов: {status.chunks}. Длительность по службе:{" "}
+            {Math.floor(status.durationMs / 60000)} мин.{" "}
+            {Math.floor((status.durationMs % 60000) / 1000)} сек.
+          </p>
         )}
-        {status?.sessionId &&
-          status.chunks === 0 &&
-          (status.state === "stopped" || status.state === "error") && (
+        {status?.error && (
+          <p role="alert">{describeMobileNightError(status.error)}</p>
+        )}
+        {message && <p role="status">{message}</p>}
+        <div className="record-buttons">
+          {status?.state === "recording" && (
+            <button
+              type="button"
+              className="button-stop"
+              disabled={busy}
+              onClick={() => void perform("stop")}
+            >
+              Остановить и сохранить
+            </button>
+          )}
+          {status?.sessionId &&
+            status.chunks === 0 &&
+            (status.state === "stopped" || status.state === "error") && (
+              <button
+                type="button"
+                className="outline-button"
+                disabled={busy}
+                onClick={() => void perform("discard-empty")}
+              >
+                Очистить пустую сессию
+              </button>
+            )}
+          {recoverable && (
             <button
               type="button"
               className="outline-button"
               disabled={busy}
-              onClick={() => void perform("discard-empty")}
+              onClick={() => void perform("import")}
             >
-              Очистить пустую сессию
+              Восстановить и сохранить
             </button>
           )}
-        {recoverable && (
-          <button
-            type="button"
-            className="outline-button"
-            disabled={busy}
-            onClick={() => void perform("import")}
-          >
-            Восстановить и сохранить
-          </button>
+        </div>
+        <p className="record-support">
+          При прерывании сохранённые фрагменты можно восстановить. Полнота
+          записи не гарантируется. После сохранения запись доступна в истории.
+        </p>
+        {lastImported && status?.state !== "recording" && (
+          <MobileNightAnalysisPanel
+            night={lastImported}
+            threshold={threshold}
+            onUpdated={async (row) => {
+              setLastImported(row);
+              await onImported();
+            }}
+          />
         )}
       </div>
-      <p className="record-support">
-        При прерывании сохранённые фрагменты можно восстановить. Полнота записи
-        не гарантируется. После сохранения запись доступна в истории.
-      </p>
-      {lastImported && status?.state !== "recording" && (
-        <MobileNightAnalysisPanel
-          night={lastImported}
-          threshold={threshold}
-          onUpdated={async (row) => {
-            setLastImported(row);
-            await onImported();
-          }}
-        />
-      )}
     </section>
   );
 }

@@ -9,6 +9,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Base64
 import android.view.View
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.print.PrintAttributes
+import android.print.PrintJob
+import android.print.PrintManager
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import app.tauri.annotation.Command
@@ -33,6 +38,9 @@ class ReadChunkArgs {
 }
 
 @InvokeArg
+class PrintReportArgs { var html: String = "" }
+
+@InvokeArg
 class DiscardArgs {
     var sessionId: String = ""
 }
@@ -44,6 +52,40 @@ class DiscardArgs {
 class ExamplePlugin(private val activity: Activity) : Plugin(activity) {
     private val context = activity.applicationContext
     private val storage = NightStorage(File(context.noBackupFilesDir, "night-recorder"))
+
+    private var reportView: WebView? = null
+    private var reportJob: PrintJob? = null
+    @Command
+    fun printReport(invoke: Invoke) {
+        val args = try { invoke.parseArgs(PrintReportArgs::class.java) } catch (_: Exception) { invoke.reject("Invalid print report"); return }
+        if (args.html.toByteArray(Charsets.UTF_8).size > 1024 * 1024) { invoke.reject("Report exceeds size limit"); return }
+        activity.runOnUiThread {
+            if (!visible()) { invoke.reject("Open application before printing"); return@runOnUiThread }
+            val current = reportJob
+            if (reportView != null && (current == null || (!current.isCompleted && !current.isCancelled && !current.isFailed))) { invoke.reject("Print dialog already open"); return@runOnUiThread }
+            reportView?.destroy()
+            val view = WebView(activity)
+            reportView = view; reportJob = null
+            view.settings.javaScriptEnabled = false
+            view.settings.blockNetworkLoads = true
+            view.settings.allowFileAccess = false
+            view.settings.allowContentAccess = false
+            var completed = false
+            view.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(web: WebView, url: String?) {
+                    if (completed) return
+                    completed = true
+                    try {
+                        val manager = activity.getSystemService(Context.PRINT_SERVICE) as PrintManager
+                        reportJob = manager.print("XrapaNet report", web.createPrintDocumentAdapter("XrapaNet report"), PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build())
+                        invoke.resolve(JSObject())
+                    } catch (_: Exception) { reportView = null; view.destroy(); invoke.reject("System print dialog failed") }
+                }
+            }
+            activity.window.decorView.postDelayed({ if (!completed) { completed = true; reportView = null; view.destroy(); invoke.reject("System print dialog timed out") } }, 15000)
+            view.loadDataWithBaseURL(null, args.html, "text/html", "UTF-8", null)
+        }
+    }
 
     @Command
     fun start(invoke: Invoke) {

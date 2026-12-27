@@ -1,12 +1,14 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   commitNativeImport,
+  commitNativeSoundSamples,
   commitNativeNightAnalysis,
   countNativeImportParts,
   getNativeImportPart,
   getRecording,
   saveNativeImportPart,
   type Recording,
+  type SoundSample,
 } from "./recordings";
 
 export function isNativeMobile(
@@ -20,6 +22,35 @@ export function isNativeMobile(
     (/Android|iPhone|iPad|iPod/i.test(userAgent) ||
       (/MacIntel/i.test(platform) && touchPoints > 1))
   );
+}
+export function describeMobileNightError(
+  error: unknown,
+  fallback = "Произошла ошибка мобильной записи. Сохранённые фрагменты остаются на устройстве.",
+): string {
+  const value =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  if (/microphone[ _]permission[ _](denied|revoked)/i.test(value))
+    return "Нет доступа к микрофону. Разрешите его в системных настройках приложения и повторите запись.";
+  if (/notification[ _]permission[ _]denied/i.test(value))
+    return "Разрешите уведомления приложения: они нужны для безопасной остановки фоновой записи.";
+  if (/already in progress|night_recorder_busy/i.test(value))
+    return "Запуск уже выполняется. Дождитесь завершения операции.";
+  if (/open the app before|foreground/i.test(value))
+    return "Откройте приложение перед началом записи.";
+  if (/previous native recording|pending/i.test(value))
+    return "Сначала сохраните или освободите предыдущую запись.";
+  if (
+    /interrupted|discontinuous|buffers were lost|no native microphone audio/i.test(
+      value,
+    )
+  )
+    return "Запись прервана. Сохранённые фрагменты можно восстановить.";
+  if (/[а-яё]/i.test(value)) return value;
+  return fallback;
 }
 export type NativeNightStatus = {
   sessionId: string | null;
@@ -50,6 +81,37 @@ export const nativeNightBridge: NightBridge = {
 const BYTE_RATE = 32000;
 const MAX_CHUNK_BYTES = BYTE_RATE * 60 + 44;
 const MAX_WAV_DATA = 0xffffffff - 36;
+
+// Envelope is calculated from stored original PCM independently of ML. It does not
+// alter the samples, inference input, thresholds or medical interpretation.
+export class PcmSoundEnvelope {
+  readonly values: SoundSample[] = [];
+  private count = 0;
+  private energy = 0;
+  private peak = 0;
+  add(pcm: Uint8Array) {
+    if (pcm.byteLength % 2) throw new Error("Неверный PCM16");
+    const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+    for (let i = 0; i < pcm.byteLength; i += 2) {
+      const sample = view.getInt16(i, true) / 32768;
+      this.energy += sample * sample;
+      this.peak = Math.max(this.peak, Math.abs(sample));
+      if (++this.count === 16000) this.flush();
+    }
+  }
+  flush() {
+    if (!this.count) return;
+    this.values.push({
+      second: this.values.length,
+      rms: Math.min(1, Math.sqrt(this.energy / this.count)),
+      peak: this.peak,
+    });
+    this.count = 0;
+    this.energy = 0;
+    this.peak = 0;
+  }
+}
+
 const fourCC = (a: Uint8Array, from: number) =>
   String.fromCharCode(...a.subarray(from, from + 4));
 
@@ -150,9 +212,11 @@ export async function importNativeNight(
     const sessionId = status.sessionId!;
     const prior = await getRecording(id);
     let total = 0;
+    const envelope = new PcmSoundEnvelope();
     for (let i = 0; i < status.chunks; i++) {
       const pcm = decodeNativeChunk(await bridge.read(sessionId, i));
       total += pcm.byteLength;
+      envelope.add(pcm);
       if (total > MAX_WAV_DATA)
         throw new Error("Night is too large for RIFF WAV");
       const stored = await getNativeImportPart(id, i + 1);
@@ -175,6 +239,7 @@ export async function importNativeNight(
     }
     if ((await countNativeImportParts(id)) !== status.chunks + (prior ? 1 : 0))
       throw new Error("Unexpected stored parts; native copy retained");
+    envelope.flush();
     const duration = total / BYTE_RATE;
     const complete =
       status.state === "stopped" &&
@@ -193,7 +258,7 @@ export async function importNativeNight(
           size: total + 44,
           status: complete ? "ready" : "interrupted",
           mimeType: "audio/wav",
-          samples: [],
+          samples: envelope.values,
           audioClockDiscontinuous: true,
           snoreAnalysisStatus: "unavailable",
           note: "Локальная мобильная запись (alpha). Время начала приблизительное; анализ запускается вручную.",
@@ -278,6 +343,29 @@ export async function* readNativeNightPcm(
   if (remaining !== 0)
     throw new Error("Размер записи не совпадает с сохранёнными фрагментами");
 }
+/** Backfill waveform for pre-envelope native sessions without rerunning inference. */
+export async function fillNativeSoundSamples(
+  row: Recording,
+  signal: AbortSignal,
+): Promise<Recording | null> {
+  if (
+    !row.id.startsWith("native-night-") ||
+    row.samples.length ||
+    row.status === "recording" ||
+    row.mimeType !== "audio/wav"
+  )
+    return null;
+  const envelope = new PcmSoundEnvelope();
+  for await (const pcm of readNativeNightPcm(row, signal)) {
+    if (signal.aborted) return null;
+    envelope.add(pcm);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+  if (signal.aborted) return null;
+  envelope.flush();
+  await commitNativeSoundSamples(row, envelope.values, signal);
+  return (await getRecording(row.id)) ?? null;
+}
 const analyses = new Set<string>();
 export async function analyzeStoredNativeNight(
   id: string,
@@ -331,6 +419,7 @@ export async function analyzeStoredNativeNight(
         respiratoryAcousticEvents: result.respiratoryAcousticEvents,
         snoreReviewCandidates: result.snoreReviewCandidates,
         cardioRms: result.cardioRms,
+        samples: result.samples,
         rhythmModelAvailable: result.rhythmModelAvailable,
         snoreAnalysisModelVersion: result.modelVersion,
         snoreAnalysisStatus:

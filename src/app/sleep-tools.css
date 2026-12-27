@@ -38,6 +38,22 @@
   color: #263a2f;
 }
 
+/* WKWebView date inputs have an intrinsic minimum width on iOS. */
+.profile-onboarding .journal-fields,
+.profile-onboarding .journal-fields > label,
+.profile-settings .profile-grid > label {
+  min-width: 0;
+}
+.profile-onboarding input[type="date"],
+.profile-settings input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  display: block;
+}
+
 .profile-metric,
 .sleep-safety-note {
   margin: 12px 0;
@@ -993,4 +1009,378 @@
   .alarm-clock-picker {
     max-width: 280px;
   }
+}
+
+/* Mobile recording has no live waveform; keep its single action prominent. */
+.record-card.mobile-night-card,
+.record-main.mobile-night-main {
+  min-height: 0;
+}
+.mobile-night-main {
+  gap: 12px;
+  padding: 20px 16px 24px;
+}
+.mobile-night-main .record-buttons {
+  justify-content: center;
+  width: 100%;
+  margin-top: 8px;
+}
+.mobile-night-main .record-buttons > button {
+  width: 100%;
+}
+
+.mobile-night-start-label {
+  font-weight: 700;
+  color: #e2e8ff;
+}
+.mobile-night-main .record-visual {
+  margin: 8px 0 0;
+}
+
+/* Native selects size to their longest option in WKWebView unless constrained. */
+.mobile-analysis-card,
+.mobile-analysis-card label,
+.mobile-analysis-card > div {
+  min-width: 0;
+  max-width: 100%;
+}
+.mobile-analysis-card select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 8px;
+  margin-top: 6px;
+  border: 1px solid #343d56;
+  border-radius: 12px;
+  background: #111727;
+  color: #e8edff;
+}
+
+.peak-timeline {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid #343d56;
+  border-radius: 14px;
+  background: #111727;
+  color: #e8edff;
+}
+.peak-timeline p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #aab7d2;
+}
+.peak-timeline-overview {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 56px;
+  min-width: 0;
+}
+.peak-timeline-overview > span {
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: 2px 2px 0 0;
+  background: #76cfdc;
+}
+.peak-timeline-overview > span.is-snore {
+  background: #b6a4ff;
+}
+.peak-timeline-scroll-hint,
+.peak-timeline-current {
+  margin: 0;
+}
+.peak-timeline-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.peak-timeline-bars {
+  display: grid;
+  grid-template-columns: repeat(var(--bin-count), minmax(0, 1fr));
+  min-width: max(100%, calc(var(--bin-count) * 14px));
+  gap: 2px;
+  align-items: end;
+  min-height: 108px;
+  padding: 5px 0;
+}
+.peak-timeline-bin {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+  height: 108px;
+  background: transparent;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+}
+.peak-timeline-bin > span {
+  width: 100%;
+  background: #76cfdc;
+  border-radius: 3px 3px 0 0;
+}
+.peak-timeline-bin.is-snore > span {
+  background: #b6a4ff;
+}
+.peak-timeline-bin.is-snore > i {
+  position: absolute;
+  top: 0;
+  height: 6px;
+  width: 6px;
+  border-radius: 50%;
+  background: #dbcfff;
+}
+.peak-timeline-bin.is-selected,
+.peak-timeline-bin.is-current {
+  border-color: #b6a4ff;
+}
+.peak-timeline-bin:disabled {
+  opacity: 0.35;
+}
+.peak-timeline-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #aab7d2;
+}
+.peak-timeline-list {
+  display: grid;
+  gap: 8px;
+}
+.peak-timeline-list button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 44px;
+  padding: 9px;
+  border: 1px solid #343d56;
+  border-radius: 10px;
+  text-align: left;
+  color: #e8edff;
+  background: #171e31;
+}
+.peak-timeline-list button[aria-pressed="true"] {
+  border-color: #b6a4ff;
+}
+.playback-gain-control {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  font-size: 12px;
+  color: #aab7d2;
+}
+.playback-gain-control select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  min-height: 44px;
+  background: #111727;
+  color: #e8edff;
+  border: 1px solid #343d56;
+  border-radius: 12px;
+  padding: 8px;
+}
+@media (pointer: coarse) {
+  .peak-timeline-bin {
+    min-width: 44px;
+  }
+  .peak-timeline-bars {
+    grid-template-columns: repeat(var(--bin-count), minmax(44px, 1fr));
+    min-width: max(100%, calc(var(--bin-count) * 46px));
+  }
+}
+
+/* On iOS keep scrolling content inside the safe webview viewport instead of
+   letting WKWebView scroll body content behind the system status bar. */
+.app-shell.native-mobile {
+  height: 100dvh;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: none;
+}
+
+/* Medical safety copy must be high contrast in the night skin. */
+.night-detail-modal .sleep-safety-note,
+.night-detail-modal .detail-note {
+  background: #171d2e;
+  color: #e8edff;
+  border: 1px solid #343d56;
+}
+.night-detail-modal .detail-note span {
+  color: #d3ddf2;
+}
+
+/* Tauri WebView approximation of the iOS 26 floating Liquid Glass tab bar.
+   Navigation is a separate controls layer, never obscures scrolling content. */
+.native-mobile .main-area {
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+}
+.native-mobile .page-content {
+  padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+}
+.native-mobile .topbar .breadcrumb-context,
+.native-mobile .topbar .breadcrumb-divider,
+.native-mobile .topbar .top-date {
+  display: none;
+}
+.native-mobile .topbar {
+  justify-content: space-between;
+}
+.mobile-glass-tabs {
+  position: fixed;
+  z-index: 45;
+  left: 50%;
+  bottom: calc(9px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  width: min(calc(100% - 24px), 540px);
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 5px;
+  gap: 2px;
+  border: 1px solid rgba(220, 230, 255, 0.25);
+  border-radius: 30px;
+  background: linear-gradient(
+    165deg,
+    rgba(42, 52, 80, 0.82),
+    rgba(17, 24, 44, 0.88)
+  );
+  -webkit-backdrop-filter: blur(26px) saturate(155%);
+  backdrop-filter: blur(26px) saturate(155%);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.43),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(150, 170, 215, 0.12);
+  isolation: isolate;
+}
+.mobile-glass-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 54px;
+  padding: 5px 2px;
+  border: 1px solid transparent;
+  border-radius: 24px;
+  background: transparent;
+  color: #e0e8f7;
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+.mobile-glass-tab.is-active {
+  color: #adebff;
+  border-color: rgba(179, 205, 255, 0.24);
+  background: linear-gradient(
+    155deg,
+    rgba(144, 153, 242, 0.23),
+    rgba(92, 173, 207, 0.15)
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    0 4px 14px rgba(0, 0, 0, 0.18);
+}
+.mobile-glass-tab:focus-visible {
+  outline: 2px solid #a2edff;
+  outline-offset: -2px;
+}
+.mobile-history-segment {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 4px;
+  background: #111827;
+  border: 1px solid #343d56;
+  border-radius: 16px;
+  max-width: 420px;
+  margin-bottom: 16px;
+}
+.mobile-history-segment button {
+  min-height: 44px;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  color: #c1cde3;
+  font-weight: 650;
+}
+.mobile-history-segment button[aria-current="page"] {
+  background: #2b3455;
+  color: #eff5ff;
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .mobile-glass-tabs {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: #171f33;
+    border-color: #9daac2;
+  }
+}
+.journal-factor-icon {
+  flex: 0 0 auto;
+}
+.journal-flag {
+  gap: 8px;
+  text-align: left;
+  white-space: normal;
+}
+.journal-flag > span {
+  flex: 1;
+  min-width: 0;
+}
+.journal-factor-check {
+  flex: 0 0 auto;
+  color: #80e5db;
+}
+.journal-flag.checked {
+  font-weight: 700;
+}
+.journal-tags > span {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.journal-tags .journal-factor-icon {
+  width: 14px;
+  height: 14px;
+}
+@media (max-width: 540px) {
+  .journal-flags,
+  .evening-factor-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+  .journal-flags .journal-flag,
+  .evening-factor-list .journal-flag {
+    min-width: 0;
+    width: 100%;
+    height: auto;
+    min-height: 52px;
+    padding: 8px;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Keep native WKWebView time controls within their two grid cells. */
+.vitals-time-input {
+  -webkit-appearance: none;
+  appearance: none;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.vitals-time-input::-webkit-date-and-time-value {
+  min-width: 0;
+  text-align: left;
 }

@@ -21,3 +21,9 @@ pub(crate) async fn read_chunk<R: Runtime>(app: AppHandle<R>, payload: ReadChunk
 pub(crate) async fn discard<R: Runtime>(app: AppHandle<R>, payload: DiscardRequest) -> Result<Empty> {
     app.night_recorder().discard(payload)
 }
+
+#[command]
+pub(crate) async fn print_report<R: Runtime>(app: AppHandle<R>, payload: PrintReportRequest) -> Result<Empty> {
+    if payload.html.len() > 1024 * 1024 { return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Report exceeds size limit").into()); }
+    app.night_recorder().print_report(payload)
+}

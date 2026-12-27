@@ -85,11 +85,9 @@ export function reconcileSettingsAfterSave(
   latestDraft: AppSettings,
   includeProfile: boolean,
   persistedBeforeSave: AppSettings,
+  draftAtSubmit = submittedSettings,
 ): AppSettings {
-  const editsMadeDuringSave = settingsPatchBetween(
-    submittedSettings,
-    latestDraft,
-  );
+  const editsMadeDuringSave = settingsPatchBetween(draftAtSubmit, latestDraft);
   const visibleSettings = applySettingsPatch(
     savedSettings,
     editsMadeDuringSave,

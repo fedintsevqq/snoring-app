@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Printer } from "lucide-react";
+import { printLocalMobileReport } from "@/lib/mobile-print-report";
+import { isNativeMobile } from "@/lib/mobile-night-recorder";
 import { Disclosure } from "./Disclosure";
 import type { NightJournal, Recording } from "@/lib/recordings";
 import { meanPressure, type Vitals } from "@/lib/bp-correlation";
@@ -449,12 +451,14 @@ export function CardioReport({
         .reverse(),
     [from, to, history.rows],
   );
-  function print() {
+  async function print() {
     if (printing) return;
     setPrintError("");
     flushSync(() => setPrinting(true));
     try {
-      window.print();
+      if (isNativeMobile())
+        await printLocalMobileReport("body > .doctor-report");
+      else window.print();
     } catch {
       setPrintError(
         "Не удалось открыть диалог печати. Проверьте доступность системной печати или откройте отчёт в браузере.",

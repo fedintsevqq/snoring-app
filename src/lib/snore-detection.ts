@@ -645,14 +645,19 @@ export class AstSnoreHysteresisTracker {
 // requestAnimationFrame, поэтому счётчик интерфейса здесь не подходит.
 export class SecondRms {
   readonly values: number[] = [];
+  readonly peaks: number[] = [];
+  private peak = 0;
   private energy = 0;
   private count = 0;
 
   add(samples: Float32Array) {
     for (const sample of samples) {
       this.energy += sample * sample;
+      this.peak = Math.max(this.peak, Math.abs(sample));
       if (++this.count === YAMNET_RATE) {
         this.values.push(Math.min(1, Math.sqrt(this.energy / YAMNET_RATE)));
+        this.peaks.push(Math.min(1, this.peak));
+        this.peak = 0;
         this.energy = 0;
         this.count = 0;
       }

@@ -3,6 +3,7 @@ import type {
   RespiratoryAcousticEvent,
   SnoreReviewCandidate,
   SnoreAnalysisStatus,
+  SoundSample,
 } from "./recordings";
 import {
   AstSnoreHysteresisTracker,
@@ -62,6 +63,7 @@ export type MobileNightAnalysis = {
   respiratoryAcousticEvents: RespiratoryAcousticEvent[];
   snoreReviewCandidates: SnoreReviewCandidate[];
   cardioRms: number[];
+  samples: SoundSample[];
   modelVersion?: string;
   rhythmModelAvailable: boolean;
   coverage: number;
@@ -72,6 +74,7 @@ const resultEmpty = (): MobileNightAnalysis => ({
   respiratoryAcousticEvents: [],
   snoreReviewCandidates: [],
   cardioRms: [],
+  samples: [],
   rhythmModelAvailable: false,
   coverage: 0,
   status: "unavailable",
@@ -385,6 +388,11 @@ export async function analyzeMobileNight(
     respiratoryAcousticEvents: sort(respMap.values()),
     snoreReviewCandidates: sort(reviews.values()),
     cardioRms: rms.values,
+    samples: rms.values.map((value, index) => ({
+      second: index,
+      rms: value,
+      peak: rms.peaks[index],
+    })),
     modelVersion: headArtifact.modelVersion,
     rhythmModelAvailable: rhythm !== null,
     coverage,

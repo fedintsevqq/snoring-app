@@ -7,6 +7,7 @@ import WebKit
 
 private struct ChunkArgs: Decodable { let sessionId: String; let index: Int }
 private struct SessionArgs: Decodable { let sessionId: String }
+private struct PrintReportArgs: Decodable { let html: String }
 
 // The engine's tap must not block on disk or build an unbounded async queue.
 // A lost buffer closes admission permanently; the existing prefix is stopped and recovered.
@@ -411,6 +412,37 @@ class ExamplePlugin: Plugin {
                 } catch { invoke.reject("Native recording chunk is invalid or unavailable.") }
             }
         } catch { invoke.reject("Invalid native recording chunk arguments.") }
+    }
+
+    @objc public func printReport(_ invoke: Invoke) {
+        do {
+            let args = try invoke.parseArgs(PrintReportArgs.self)
+            guard args.html.utf8.count <= 1024 * 1024 else { invoke.reject("Report exceeds size limit"); return }
+            DispatchQueue.main.async {
+                guard UIApplication.shared.applicationState == .active,
+                      UIPrintInteractionController.isPrintingAvailable,
+                      let view = self.manager.viewController?.view else { invoke.reject("System printing unavailable"); return }
+                let controller = UIPrintInteractionController.shared
+                let info = UIPrintInfo(dictionary: nil)
+                info.jobName = "XrapaNet report"
+                info.outputType = .general
+                controller.printInfo = info
+                let formatter = UIMarkupTextPrintFormatter(markupText: args.html)
+                formatter.perPageContentInsets = UIEdgeInsets(top: 18, left: 18, bottom: 18, right: 18)
+                controller.printFormatter = formatter
+                let completion: UIPrintInteractionController.CompletionHandler = { _, _, error in
+                    controller.printFormatter = nil
+                    if error != nil { invoke.reject("System print dialog failed") }
+                    else { invoke.resolve([String: Any?]()) }
+                }
+                let presented: Bool
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    let source = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+                    presented = controller.present(from: source, in: view, animated: true, completionHandler: completion)
+                } else { presented = controller.present(animated: true, completionHandler: completion) }
+                if !presented { controller.printFormatter = nil; invoke.reject("System print dialog unavailable") }
+            }
+        } catch { invoke.reject("Invalid print report") }
     }
 
     @objc public func discard(_ invoke: Invoke) {

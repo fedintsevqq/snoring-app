@@ -35,7 +35,7 @@ impl<R: Runtime, T: Manager<R>> crate::NightRecorderExt<R> for T {
 /// Initializes the plugin.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
   Builder::new("night-recorder")
-    .invoke_handler(tauri::generate_handler![commands::start, commands::status, commands::stop, commands::read_chunk, commands::discard])
+    .invoke_handler(tauri::generate_handler![commands::start, commands::status, commands::stop, commands::read_chunk, commands::discard, commands::print_report])
     .setup(|app, api| {
       #[cfg(mobile)]
       let night_recorder = mobile::init(app, api)?;

@@ -15,6 +15,8 @@ const fieldStyle = {
   display: "block",
   width: "100%",
   minWidth: 0,
+  maxWidth: "100%",
+  boxSizing: "border-box" as const,
   marginBlock: 6,
   background: "#0d1322",
   color: "#e8edff",
@@ -118,6 +120,7 @@ export function VitalsFields({
                 onChange={({ currentTarget }) =>
                   update(key, currentTarget.value || undefined)
                 }
+                className="vitals-time-input"
                 style={{ ...fieldStyle, colorScheme: "dark" }}
               />
             </label>

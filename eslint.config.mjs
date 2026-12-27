@@ -1,9 +1,9 @@
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTypeScript from "eslint-config-next/typescript";
 
-// Local QA artifacts are gitignored; they are not application sources.
+// Local QA and native compiler outputs are not application sources.
 const eslintConfig = [
-  { ignores: [".qa/**"] },
+  { ignores: [".qa/**", "src-tauri/target/**", "src-tauri/gen/**"] },
   ...nextVitals,
   ...nextTypeScript,
 ];

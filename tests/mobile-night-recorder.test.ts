@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { indexedDB, IDBKeyRange } from "fake-indexeddb";
 import {
   decodeNativeChunk,
+  PcmSoundEnvelope,
+  describeMobileNightError,
   analyzeStoredNativeNight,
   importNativeNight,
   isNativeMobile,
@@ -154,6 +156,7 @@ const fakeResult = {
   respiratoryAcousticEvents: [],
   snoreReviewCandidates: [],
   cardioRms: [0.01],
+  samples: [],
 };
 test("manual analysis streams raw PCM and preserves audio/notes, marks unknown speakers", async () => {
   const row = await importNativeNight(status, bridge());
@@ -226,4 +229,34 @@ test("cancelled or unavailable analysis leaves recording unchanged; interrupted 
   assert.equal(updated.status, "interrupted");
   assert.equal(updated.snoreAnalysisStatus, "incomplete");
   assert.equal(updated.snoreAnalysisCoverage, undefined);
+});
+
+test("mobile permission failures explain recovery in Russian", () => {
+  for (const value of [
+    "Microphone permission denied.",
+    "microphone_permission_denied",
+    "microphone_permission_revoked",
+  ])
+    assert.match(
+      describeMobileNightError(value),
+      /Разрешите его в системных настройках/,
+    );
+  assert.match(
+    describeMobileNightError("notification_permission_denied"),
+    /уведомления/,
+  );
+});
+
+test("original capture has an amplitude envelope before ML; partial seconds are real", async () => {
+  const row = await importNativeNight(status, bridge());
+  assert.equal(row.samples.length, 1);
+  assert.equal(row.samples[0].second, 0);
+  assert.ok(row.samples[0].peak > 0);
+  const e = new PcmSoundEnvelope();
+  const a = new Uint8Array(32000);
+  const v = new DataView(a.buffer);
+  for (let i = 0; i < 16000; i++) v.setInt16(i * 2, 16384, true);
+  e.add(a);
+  e.flush();
+  assert.deepEqual(e.values, [{ second: 0, rms: 0.5, peak: 0.5 }]);
 });

@@ -2134,6 +2134,26 @@ export function countNativeImportParts(recordingId: string) {
   );
 }
 
+/** Only update the amplitude envelope of a preserved native recording. */
+export function commitNativeSoundSamples(
+  original: Recording,
+  samples: SoundSample[],
+  signal?: AbortSignal,
+) {
+  return updateRecording(original.id, (row) => {
+    if (signal?.aborted) throw new Error("Расчёт графика отменён");
+    if (
+      !row.id.startsWith("native-night-") ||
+      row.status !== original.status ||
+      row.status === "recording" ||
+      row.size !== original.size ||
+      row.duration !== original.duration ||
+      row.mimeType !== "audio/wav"
+    )
+      throw new Error("Запись изменилась");
+    return row.samples.length ? row : { ...row, samples };
+  });
+}
 /** Commit only analysis fields for an imported native night. Never overwrite reviews. */
 export function commitNativeNightAnalysis(
   original: Recording,
@@ -2143,6 +2163,7 @@ export function commitNativeNightAnalysis(
     | "respiratoryAcousticEvents"
     | "snoreReviewCandidates"
     | "cardioRms"
+    | "samples"
     | "rhythmModelAvailable"
     | "snoreAnalysisStatus"
     | "snoreAnalysisCoverage"
@@ -2169,6 +2190,10 @@ export function commitNativeNightAnalysis(
       throw new Error(
         "Запись изменилась или уже содержит результаты. Анализ не был заменён.",
       );
-    return { ...row, ...result };
+    return {
+      ...row,
+      ...result,
+      samples: row.samples.length ? row.samples : result.samples,
+    };
   });
 }

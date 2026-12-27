@@ -20,6 +20,9 @@ rfd = "0.15"
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-night-recorder = { path = "plugins/tauri-plugin-night-recorder" }
+tauri-plugin-dialog = "=2.9.0"
+tauri-plugin-fs = "=2.8.0"
+serde_json = "1"
 
 [features]
 default = ["custom-protocol"]

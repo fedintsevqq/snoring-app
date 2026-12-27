@@ -78,14 +78,15 @@ export function MobileNightAnalysisPanel({
   if (!canAnalyzeNativeNight(night) && !busy && !message) return null;
   return (
     <section
-      className="settings-card"
+      className="settings-card mobile-analysis-card"
       aria-label="Локальный анализ мобильной записи"
     >
       <h3>Локальный анализ записи (alpha)</h3>
       <p>
         Анализ выполняется на устройстве только при открытом приложении.
-        Выберите условия записи. Результаты — акустические признаки, не диагноз
-        апноэ или других заболеваний.
+        Выберите условия записи. При нескольких людях источник не определяется.
+        Результаты — акустические признаки, не диагноз апноэ или других
+        заболеваний.
       </p>
       {night.status === "interrupted" && (
         <p>
@@ -104,9 +105,7 @@ export function MobileNightAnalysisPanel({
             >
               <option value="">Выберите</option>
               <option value="solo">В комнате спал один человек</option>
-              <option value="partner">
-                Несколько человек или неизвестно (источник не определяется)
-              </option>
+              <option value="partner">Несколько или неизвестно</option>
             </select>
           </label>
           <div className="record-buttons">

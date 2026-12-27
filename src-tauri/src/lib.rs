@@ -6,6 +6,8 @@ pub fn run() {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     tauri::Builder::default()
         .plugin(tauri_plugin_night_recorder::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_dialog::init())
         .run(tauri::generate_context!())
         .expect("Failed to start XrapaNet mobile");
 

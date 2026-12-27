@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -46,9 +47,17 @@ import {
   X,
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { saveMobileBlob } from "@/lib/mobile-file-export";
+import { AudioPeakTimeline } from "@/components/AudioPeakTimeline";
+import { MobileTabBar } from "@/components/MobileTabBar";
+import { JournalFactorIcon } from "@/components/JournalFactorIcon";
 import { MobileNightRecorder } from "@/components/MobileNightRecorder";
 import { MobileNightAnalysisPanel } from "@/components/MobileNightAnalysisPanel";
-import { isNativeMobile } from "@/lib/mobile-night-recorder";
+import {
+  isNativeMobile,
+  nativeNightBridge,
+  fillNativeSoundSamples,
+} from "@/lib/mobile-night-recorder";
 import { createAsyncLock } from "@/lib/async-lock";
 import { usesMacNativeServices } from "@/lib/desktop-platform";
 import { createSingleFlight } from "@/lib/single-flight";
@@ -304,6 +313,12 @@ export default function Home() {
     typeof navigator === "undefined" ? undefined : navigator.platform,
   );
   const [page, setPage] = useState<Page>("overview");
+  useEffect(() => {
+    if (nativeMobile)
+      document
+        .getElementById("home")
+        ?.scrollTo({ top: 0, behavior: "instant" });
+  }, [page, nativeMobile]);
   const [mobileMenu, setMobileMenu] = useState(false);
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileSidebarRef = useRef<HTMLElement>(null);
@@ -894,6 +909,7 @@ export default function Home() {
     }
     setSettingsSaveState("saving");
     const persistedBeforeSave = persistedSettingsRef.current;
+    const draftAtSubmit = settingsRef.current;
     try {
       const patch = settingsPatchBetween(persistedBeforeSave, next);
       if (!includeProfile) delete patch.profile;
@@ -905,6 +921,7 @@ export default function Home() {
         settingsRef.current,
         includeProfile,
         persistedBeforeSave,
+        draftAtSubmit,
       );
       settingsRef.current = visibleSettings;
       setSettings(visibleSettings);
@@ -951,7 +968,7 @@ export default function Home() {
   const saveProfile = async (profile: UserProfile) => {
     const saved = await persistSettings(
       {
-        ...settings,
+        ...settingsRef.current,
         profile: { ...profile, setupComplete: true },
       },
       true,
@@ -960,7 +977,7 @@ export default function Home() {
   };
 
   const skipProfileSetup = async () => {
-    const profile = { ...settings.profile, setupComplete: true };
+    const profile = { ...settingsRef.current.profile, setupComplete: true };
     if (profile.birthDate && ageInYears(profile.birthDate) === null)
       profile.birthDate = "";
     if (
@@ -977,7 +994,10 @@ export default function Home() {
         profile.heightCm > 250)
     )
       profile.heightCm = null;
-    const saved = await persistSettings({ ...settings, profile }, true);
+    const saved = await persistSettings(
+      { ...settingsRef.current, profile },
+      true,
+    );
     if (saved) setSetupRequired(false);
   };
 
@@ -1847,6 +1867,22 @@ export default function Home() {
     nativeSuccessText: string,
     browserSuccessText: string,
   ) => {
+    if (nativeMobile) {
+      setNotice({ text: "Выберите файл для сохранения…", tone: "info" });
+      const saved = await saveMobileBlob(
+        blob,
+        fileName,
+        undefined,
+        (progress) => {
+          setNotice({ text: `Сохраняем файл… ${progress}%`, tone: "info" });
+        },
+      );
+      setNotice({
+        text: saved ? nativeSuccessText : "Сохранение отменено.",
+        tone: saved ? "success" : "info",
+      });
+      return saved;
+    }
     if (desktopNativeServices) {
       setNotice({
         text: "Выберите папку для сохранения файла…",
@@ -2366,36 +2402,44 @@ export default function Home() {
       <div className="overview-grid">
         <div className="overview-primary">
           {renderRecordCard()}
-          <button
-            type="button"
-            className="overview-alarm-card"
-            onClick={() => setShowAlarmPanel(true)}
-          >
-            <span className="overview-alarm-icon">
-              <BellRing size={20} />
-            </span>
-            <span className="overview-alarm-copy">
-              <b>
-                {enabledAlarmSchedules.length > 1
-                  ? `Расписания: ${enabledAlarmSchedules.map((schedule) => schedule.time).join(" · ")}`
-                  : settings.alarm.enabled
-                    ? `Подъём в ${settings.alarm.time}`
-                    : firstEnabledExtraAlarm
-                      ? `${firstEnabledExtraAlarm.label}: ${firstEnabledExtraAlarm.time}`
-                      : "Настроить будильник"}
-              </b>
-              <small>
-                {enabledAlarmSchedules.length > 1
-                  ? `${enabledAlarmSchedules.length} активных расписания · ближайший запуск зависит от выбранного дня`
-                  : settings.alarm.enabled
-                    ? `Отбой в ${settings.alarm.bedtime || "23:00"} · дни повтора настроены`
-                    : firstEnabledExtraAlarm
-                      ? `Отбой в ${firstEnabledExtraAlarm.bedtime} · расписание активно`
-                      : "Время, дни повтора, звук и режим засыпания"}
-              </small>
-            </span>
-            <ChevronRight size={18} />
-          </button>
+          {!nativeMobile && (
+            <button
+              type="button"
+              className="overview-alarm-card"
+              onClick={() => setShowAlarmPanel(true)}
+            >
+              <span className="overview-alarm-icon">
+                <BellRing size={20} />
+              </span>
+              <span className="overview-alarm-copy">
+                <b>
+                  {enabledAlarmSchedules.length > 1
+                    ? `Расписания: ${enabledAlarmSchedules.map((schedule) => schedule.time).join(" · ")}`
+                    : settings.alarm.enabled
+                      ? `Подъём в ${settings.alarm.time}`
+                      : firstEnabledExtraAlarm
+                        ? `${firstEnabledExtraAlarm.label}: ${firstEnabledExtraAlarm.time}`
+                        : "Настроить будильник"}
+                </b>
+                <small>
+                  {enabledAlarmSchedules.length > 1
+                    ? `${enabledAlarmSchedules.length} активных расписания · ближайший запуск зависит от выбранного дня`
+                    : settings.alarm.enabled
+                      ? `Отбой в ${settings.alarm.bedtime || "23:00"} · дни повтора настроены`
+                      : firstEnabledExtraAlarm
+                        ? `Отбой в ${firstEnabledExtraAlarm.bedtime} · расписание активно`
+                        : "Время, дни повтора, звук и режим засыпания"}
+                </small>
+              </span>
+              <ChevronRight size={18} />
+            </button>
+          )}
+          {nativeMobile && (
+            <p className="record-support">
+              Для пробуждения используйте системный будильник телефона. В
+              мобильной alpha-версии он ещё не встроен.
+            </p>
+          )}
           <div className="week-card">
             <div className="card-heading">
               <div>
@@ -2610,8 +2654,14 @@ export default function Home() {
                   }))
                 }
               >
-                {eveningContext[key] ? <Check size={14} /> : <Plus size={14} />}
-                {label}
+                <JournalFactorIcon factor={key} /> <span>{label}</span>
+                {eveningContext[key] && (
+                  <Check
+                    size={14}
+                    className="journal-factor-check"
+                    aria-hidden="true"
+                  />
+                )}
               </button>
             ))}
           </div>
@@ -2640,8 +2690,14 @@ export default function Home() {
                       )
                     }
                   >
-                    {selected ? <Check size={14} /> : <Plus size={14} />}
-                    {label}
+                    <JournalFactorIcon factor={id} /> <span>{label}</span>
+                    {selected && (
+                      <Check
+                        size={14}
+                        className="journal-factor-check"
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -3212,33 +3268,44 @@ export default function Home() {
               </div>
               <div>
                 <h2>Микрофон</h2>
-                <p>Выберите источник записи и проверьте разрешения.</p>
+                <p>
+                  {nativeMobile
+                    ? "Микрофон используется только после явного старта записи."
+                    : "Выберите источник записи и проверьте разрешения."}
+                </p>
               </div>
             </div>
-            <div className="settings-control">
-              <label htmlFor="mic-choice">Устройство ввода</label>
-              <div className="select-wrap">
-                <select
-                  id="mic-choice"
-                  disabled={mode !== "idle" || microphoneTestActive}
-                  value={settings.deviceId}
-                  onChange={(event) =>
-                    updateSettingsDraft((current) => ({
-                      ...current,
-                      deviceId: event.target.value,
-                    }))
-                  }
-                >
-                  <option value="">Микрофон по умолчанию</option>
-                  {devices.map((device) => (
-                    <option key={device.deviceId} value={device.deviceId}>
-                      {device.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown size={14} />
+            {nativeMobile ? (
+              <p>
+                Источник выбирает система телефона. Нативная запись: PCM16,
+                моно, 16 кГц, около 115 МБ в час.
+              </p>
+            ) : (
+              <div className="settings-control">
+                <label htmlFor="mic-choice">Устройство ввода</label>
+                <div className="select-wrap">
+                  <select
+                    id="mic-choice"
+                    disabled={mode !== "idle" || microphoneTestActive}
+                    value={settings.deviceId}
+                    onChange={(event) =>
+                      updateSettingsDraft((current) => ({
+                        ...current,
+                        deviceId: event.target.value,
+                      }))
+                    }
+                  >
+                    <option value="">Микрофон по умолчанию</option>
+                    {devices.map((device) => (
+                      <option key={device.deviceId} value={device.deviceId}>
+                        {device.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} />
+                </div>
               </div>
-            </div>
+            )}
             <div className="settings-control">
               <label htmlFor="bedroom-mode">Кто спит в комнате</label>
               <div className="select-wrap">
@@ -3262,10 +3329,10 @@ export default function Home() {
                 <ChevronDown size={14} />
               </div>
               <small>
-                Перед записью убедитесь, что партнёр согласен. Разделение
-                источников экспериментальное; профиль хранится только локально и
-                создаётся лишь при вашем подтверждении. Отсутствие второго
-                кластера не означает, что партнёр не храпел.
+                Перед записью убедитесь, что партнёр согласен.{" "}
+                {nativeMobile
+                  ? "В мобильной версии условие нужно подтвердить при запуске анализа; разделение источников пока недоступно."
+                  : "Разделение источников экспериментальное; профиль хранится только локально и создаётся лишь при вашем подтверждении. Отсутствие второго кластера не означает, что партнёр не храпел."}
               </small>
               <button
                 type="button"
@@ -3290,40 +3357,46 @@ export default function Home() {
                 Удалить локальный профиль источника
               </button>
             </div>
-            <MicrophoneTest
-              deviceId={settings.deviceId}
-              disabled={mode !== "idle"}
-              onDevicesChange={() =>
-                void refreshDevices().catch(() => undefined)
-              }
-              onTestingChange={setMicrophoneTestActive}
-              onNotice={setNotice}
-            />
-            <div className="settings-control quality-control">
-              <label htmlFor="bitrate">Качество аудио</label>
-              <div className="select-wrap">
-                <select
-                  id="bitrate"
-                  value={settings.bitrate}
-                  onChange={(event) =>
-                    updateSettingsDraft((current) => ({
-                      ...current,
-                      bitrate: Number(event.target.value),
-                    }))
+            {!nativeMobile && (
+              <>
+                <MicrophoneTest
+                  deviceId={settings.deviceId}
+                  disabled={mode !== "idle"}
+                  onDevicesChange={() =>
+                    void refreshDevices().catch(() => undefined)
                   }
-                >
-                  <option value={16000}>Экономное · 16 кбит/с</option>
-                  <option value={20000}>Сбалансированное · 20 кбит/с</option>
-                  <option value={32000}>Высокое · 32 кбит/с</option>
-                </select>
-                <ChevronDown size={14} />
-              </div>
-              <small>
-                Ориентировочно{" "}
-                {((settings.bitrate * 3600) / 8 / 1_000_000).toFixed(1)} МБ за 1
-                час. Реальный размер зависит от браузера и кодека.
-              </small>
-            </div>
+                  onTestingChange={setMicrophoneTestActive}
+                  onNotice={setNotice}
+                />
+                <div className="settings-control quality-control">
+                  <label htmlFor="bitrate">Качество аудио</label>
+                  <div className="select-wrap">
+                    <select
+                      id="bitrate"
+                      value={settings.bitrate}
+                      onChange={(event) =>
+                        updateSettingsDraft((current) => ({
+                          ...current,
+                          bitrate: Number(event.target.value),
+                        }))
+                      }
+                    >
+                      <option value={16000}>Экономное · 16 кбит/с</option>
+                      <option value={20000}>
+                        Сбалансированное · 20 кбит/с
+                      </option>
+                      <option value={32000}>Высокое · 32 кбит/с</option>
+                    </select>
+                    <ChevronDown size={14} />
+                  </div>
+                  <small>
+                    Ориентировочно{" "}
+                    {((settings.bitrate * 3600) / 8 / 1_000_000).toFixed(1)} МБ
+                    за 1 час. Реальный размер зависит от браузера и кодека.
+                  </small>
+                </div>
+              </>
+            )}
             <div className="settings-control quality-control">
               <label htmlFor="snore-threshold">
                 Чувствительность детектора храпа
@@ -3373,32 +3446,34 @@ export default function Home() {
                     : "Сохранить настройки"}
             </button>
           </section>
-          <section className="settings-card">
-            <div className="settings-heading">
-              <div className="settings-icon">
-                <Sun size={18} />
+          {!nativeMobile && (
+            <section className="settings-card">
+              <div className="settings-heading">
+                <div className="settings-icon">
+                  <Sun size={18} />
+                </div>
+                <div>
+                  <h2>Во время записи</h2>
+                  <p>ХрапаНет старается не дать устройству уснуть.</p>
+                </div>
               </div>
-              <div>
-                <h2>Во время записи</h2>
-                <p>ХрапаНет старается не дать устройству уснуть.</p>
-              </div>
-            </div>
-            <ToggleRow
-              title="Не давать устройству уснуть"
-              detail={
-                desktopNativeServices
-                  ? "Настольное приложение поддерживает удержание сна устройства, если доступно"
-                  : "Используем Screen Wake Lock, если он доступен в этой среде"
-              }
-              checked={settings.keepAwake}
-              onChange={(value) => {
-                const next = { ...settingsRef.current, keepAwake: value };
-                settingsRef.current = next;
-                setSettings(next);
-                void persistSettings(next);
-              }}
-            />
-          </section>
+              <ToggleRow
+                title="Не давать устройству уснуть"
+                detail={
+                  desktopNativeServices
+                    ? "Настольное приложение поддерживает удержание сна устройства, если доступно"
+                    : "Используем Screen Wake Lock, если он доступен в этой среде"
+                }
+                checked={settings.keepAwake}
+                onChange={(value) => {
+                  const next = { ...settingsRef.current, keepAwake: value };
+                  settingsRef.current = next;
+                  setSettings(next);
+                  void persistSettings(next);
+                }}
+              />
+            </section>
+          )}
           <section className="settings-card storage-settings">
             <div className="settings-heading">
               <div className="settings-icon">
@@ -3406,7 +3481,11 @@ export default function Home() {
               </div>
               <div>
                 <h2>Хранилище устройства</h2>
-                <p>Звук хранится локально в профиле браузера.</p>
+                <p>
+                  {nativeMobile
+                    ? "Звук хранится локально в приложении на устройстве."
+                    : "Звук хранится локально в профиле браузера."}
+                </p>
               </div>
             </div>
             <div className="storage-meter">
@@ -3517,6 +3596,25 @@ export default function Home() {
                         : undefined
                 }
                 onClick={async () => {
+                  if (nativeMobile) {
+                    try {
+                      const state = await nativeNightBridge.status();
+                      if (state.state === "recording" || state.sessionId) {
+                        setNotice({
+                          text: "Сначала остановите запись и сохраните или освободите локальные фрагменты на экране записи.",
+                          tone: "warning",
+                        });
+                        setPage("record");
+                        return;
+                      }
+                    } catch {
+                      setNotice({
+                        text: "Не удалось проверить состояние мобильной записи. Удаление пока недоступно.",
+                        tone: "warning",
+                      });
+                      return;
+                    }
+                  }
                   if (
                     !settingsLoaded ||
                     mode !== "idle" ||
@@ -3688,31 +3786,39 @@ export default function Home() {
     settings: "Настройки",
   };
   return (
-    <main className="app-shell" id="home">
-      <aside
-        ref={mobileSidebarRef}
-        tabIndex={-1}
-        className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}
-        aria-label="Боковая панель"
-      >
-        {renderSidebar()}
-      </aside>
+    <main
+      className={`app-shell ${nativeMobile ? "native-mobile" : ""}`}
+      id="home"
+    >
+      {!nativeMobile && (
+        <aside
+          ref={mobileSidebarRef}
+          tabIndex={-1}
+          className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}
+          aria-label="Боковая панель"
+        >
+          {renderSidebar()}
+        </aside>
+      )}
       <div className="main-area">
         <header className="topbar">
-          <button
-            ref={mobileMenuButtonRef}
-            className="mobile-menu"
-            onClick={() =>
-              mobileMenu ? closeMobileMenu() : setMobileMenu(true)
-            }
-            aria-label={mobileMenu ? "Закрыть меню" : "Открыть меню"}
-            aria-expanded={mobileMenu}
-            aria-controls="primary-navigation"
-          >
-            <Menu size={19} />
-          </button>
+          {!nativeMobile && (
+            <button
+              ref={mobileMenuButtonRef}
+              className="mobile-menu"
+              onClick={() =>
+                mobileMenu ? closeMobileMenu() : setMobileMenu(true)
+              }
+              aria-label={mobileMenu ? "Закрыть меню" : "Открыть меню"}
+              aria-expanded={mobileMenu}
+              aria-controls="primary-navigation"
+            >
+              <Menu size={19} />
+            </button>
+          )}
           <div className="breadcrumb">
-            Моё пространство <span>/</span> <b>{titles[page]}</b>
+            <span className="breadcrumb-context">Моё пространство</span>{" "}
+            <span className="breadcrumb-divider">/</span> <b>{titles[page]}</b>
           </div>
           <div className="topbar-right">
             <span className="privacy-chip">
@@ -3770,11 +3876,32 @@ export default function Home() {
             )}
           {page === "overview" && renderOverview()}
           {page === "record" && renderRecordPage()}
+          {nativeMobile && (page === "nights" || page === "journal") && (
+            <nav
+              className="mobile-history-segment"
+              aria-label="История и дневник"
+            >
+              <button
+                type="button"
+                aria-current={page === "nights" ? "page" : undefined}
+                onClick={() => setPage("nights")}
+              >
+                Ночи
+              </button>
+              <button
+                type="button"
+                aria-current={page === "journal" ? "page" : undefined}
+                onClick={() => setPage("journal")}
+              >
+                Дневник
+              </button>
+            </nav>
+          )}
           {page === "nights" && renderNights()}
           {page === "trends" && renderTrends()}
           {page === "journal" && renderJournal()}
           {page === "settings" && renderSettings()}
-          {settingsLoaded && (
+          {settingsLoaded && !nativeMobile && (
             <AlarmPanel
               settings={settings.alarm}
               recordingActive={mode === "recording" && !paused}
@@ -3804,6 +3931,7 @@ export default function Home() {
           {page === "settings" && <AppFooter persistent={persistent} />}
         </div>
       </div>
+      {nativeMobile && <MobileTabBar page={page} onNavigate={setPage} />}
       {setupRequired && (
         <ProfileSetupDialog
           initial={settings.profile}
@@ -3819,7 +3947,7 @@ export default function Home() {
           onStartRecording={startRecording}
         />
       )}
-      {mobileMenu && (
+      {!nativeMobile && mobileMenu && (
         <button
           aria-label="Закрыть меню"
           className="mobile-backdrop"
@@ -4631,33 +4759,46 @@ function JournalTags({ journal }: { journal: NightJournal }) {
   const evening = vitalsSummary(journal.eveningVitals),
     morning = vitalsSummary(journal.morningVitals);
   const tags = [
-    [evening, "Вечер · " + evening],
-    [morning, "Утро · " + morning],
-    [journal.alcohol, "Алкоголь"],
-    [journal.caffeine, "Кофеин"],
-    [journal.lateMeal, "Поздний ужин"],
-    [journal.congestion, "Насморк"],
-    [journal.nicotine, "Никотин"],
-    [journal.eveningExercise, "Спорт вечером"],
-    [journal.witnessedBreathingPause, "Паузы дыхания"],
-    [journal.gaspingOrChoking, "Удушье во сне"],
-    [journal.daytimeSleepiness, "Дневная сонливость"],
-    [journal.morningHeadache, "Головная боль утром"],
+    [evening, "Вечер · " + evening, "vitals"],
+    [morning, "Утро · " + morning, "vitals"],
+    [journal.alcohol, "Алкоголь", "alcohol"],
+    [journal.caffeine, "Кофеин", "caffeine"],
+    [journal.lateMeal, "Поздний ужин", "lateMeal"],
+    [journal.congestion, "Насморк", "congestion"],
+    [journal.nicotine, "Никотин", "nicotine"],
+    [journal.eveningExercise, "Спорт вечером", "eveningExercise"],
+    [
+      journal.witnessedBreathingPause,
+      "Паузы дыхания",
+      "witnessedBreathingPause",
+    ],
+    [journal.gaspingOrChoking, "Удушье во сне", "gaspingOrChoking"],
+    [journal.daytimeSleepiness, "Дневная сонливость", "daytimeSleepiness"],
+    [journal.morningHeadache, "Головная боль утром", "morningHeadache"],
   ]
     .filter(([active]) => active)
-    .map(([, label]) => label);
+    .map(([, label, factor]) => ({
+      label: String(label),
+      factor: String(factor),
+    }));
   const devices = SLEEP_DEVICE_OPTIONS.filter((device) =>
     (journal.devicesUsed ?? []).includes(device.id),
   );
   return (
     <div className="journal-tags">
       {tags.length || devices.length ? (
-        tags.map((tag) => <span key={String(tag)}>{tag}</span>)
+        tags.map(({ label, factor }, i) => (
+          <span key={`${factor}-${i}`}>
+            <JournalFactorIcon factor={factor} />
+            {label}
+          </span>
+        ))
       ) : (
         <span className="neutral-tag">Без отметок</span>
       )}
       {devices.map((device) => (
         <span className="device-tag" key={device.id}>
+          <JournalFactorIcon factor={device.id} />
           {device.label}
         </span>
       ))}
@@ -4937,11 +5078,75 @@ function NightDetail({
   const [clipEnd, setClipEnd] = useState<number | null>(null);
   const [playbackError, setPlaybackError] = useState("");
   const [playbackLoading, setPlaybackLoading] = useState(false);
+  const [playbackGain, setPlaybackGain] = useState(1);
+  const playbackGraph = useRef<{
+    context: AudioContext;
+    gain: GainNode;
+  } | null>(null);
+  useEffect(
+    () => () => {
+      if (playbackGraph.current)
+        void playbackGraph.current.context.close().catch(() => undefined);
+      playbackGraph.current = null;
+    },
+    [],
+  );
+  const changePlaybackGain = async (value: number) => {
+    if (![1, 2, 4].includes(value) || !audioRef.current) return;
+    if (value === 1 && !playbackGraph.current) return;
+    let context: AudioContext | undefined;
+    try {
+      if (!playbackGraph.current) {
+        context = new AudioContext();
+        await context.resume();
+        const gain = context.createGain();
+        const limiter = context.createDynamicsCompressor();
+        limiter.threshold.value = -6;
+        limiter.knee.value = 0;
+        limiter.ratio.value = 20;
+        limiter.attack.value = 0.003;
+        limiter.release.value = 0.15;
+        gain.connect(limiter);
+        limiter.connect(context.destination);
+        const source = context.createMediaElementSource(audioRef.current);
+        source.connect(gain);
+        playbackGraph.current = { context, gain };
+      }
+      playbackGraph.current.gain.gain.value = value;
+      setPlaybackGain(value);
+      setPlaybackError("");
+    } catch {
+      if (context && !playbackGraph.current)
+        void context.close().catch(() => undefined);
+      setPlaybackError(
+        "Усиление недоступно на этом устройстве. Проверьте системную громкость.",
+      );
+    }
+  };
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [biometricStatus, setBiometricStatus] = useState("");
   const biometricFileRef = useRef<HTMLInputElement>(null);
   const playbackRequestRef = useRef(0);
   const cancelMetadataWaitRef = useRef<(() => void) | null>(null);
+  const nativeEnvelopeEnabled = !!nativeAnalysis;
+  const updateNativeNight = useEffectEvent((row: Recording) =>
+    nativeAnalysis?.onUpdated(row),
+  );
+  useEffect(() => {
+    if (
+      !nativeEnvelopeEnabled ||
+      night.samples.length ||
+      !night.id.startsWith("native-night-")
+    )
+      return;
+    const controller = new AbortController();
+    void fillNativeSoundSamples(night, controller.signal)
+      .then((row) => {
+        if (row && !controller.signal.aborted) void updateNativeNight(row);
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [night, nativeEnvelopeEnabled]);
   const metrics = getNightAudioMetrics(night);
   const morningReport = buildMorningSleepReport(night, journal);
   const [speakerFilter, setSpeakerFilter] = useState<
@@ -4950,28 +5155,19 @@ function NightDetail({
   const [speakerBusy, setSpeakerBusy] = useState(false);
   const [speakerNotice, setSpeakerNotice] = useState("");
   const allSnoreEvents = getValidSnoreEvents(night);
+  const hasAudioAnalysis =
+    night.snoreAnalysisStatus === "ready" ||
+    (night.snoreAnalysisStatus === "incomplete" &&
+      ((night.snoreAnalysisCoverage ?? 0) > 0 ||
+        allSnoreEvents.length > 0 ||
+        !!night.snoreAnalysisModelVersion)) ||
+    (night.snoreAnalysisStatus === undefined && allSnoreEvents.length > 0);
   const visibleEvents = filterSpeakerEvents(allSnoreEvents, speakerFilter);
   const speakerClusters = ([0, 1] as const).filter((clusterId) =>
     allSnoreEvents.some((event) => event.speakerClusterId === clusterId),
   );
   const reviewCandidates = (night.snoreReviewCandidates ?? []).slice(0, 5);
   const respiratoryEvents = getValidRespiratoryAcousticEvents(night);
-  const waveformBuckets = Array.from({ length: 76 }, () => ({
-    sum: 0,
-    peak: 0,
-    count: 0,
-  }));
-  const waveformDuration = Math.max(1, night.duration);
-  for (const sample of getValidSoundSamples(night)) {
-    const index = Math.min(
-      waveformBuckets.length - 1,
-      Math.floor((sample.second / waveformDuration) * waveformBuckets.length),
-    );
-    const bucket = waveformBuckets[index];
-    bucket.sum += sample.rms;
-    bucket.peak = Math.max(bucket.peak, sample.peak);
-    bucket.count += 1;
-  }
   useEffect(
     () => () => {
       playbackRequestRef.current += 1;
@@ -5059,6 +5255,8 @@ function NightDetail({
     try {
       await waitForAudioMetadata(audio);
       if (requestId !== playbackRequestRef.current) return;
+      if (playbackGraph.current?.context.state === "suspended")
+        await playbackGraph.current.context.resume();
       await audio.play();
       if (requestId !== playbackRequestRef.current) {
         audio.pause();
@@ -5096,6 +5294,8 @@ function NightDetail({
       audio.currentTime = from;
       setCurrent(from);
       setClipEnd(to);
+      if (playbackGraph.current?.context.state === "suspended")
+        await playbackGraph.current.context.resume();
       await audio.play();
       if (requestId !== playbackRequestRef.current) {
         audio.pause();
@@ -5278,35 +5478,28 @@ function NightDetail({
               </span>
             </div>
           )}
-          <div className="waveform-box">
-            <div
-              className="waveform"
-              role="img"
-              aria-label="График уровня сигнала микрофона"
-            >
-              {waveformBuckets.map((bucket, index) => {
-                const rms = bucket.count ? bucket.sum / bucket.count : null;
-                const height =
-                  rms === null
-                    ? index % 7 === 0
-                      ? 19
-                      : 7
-                    : Math.max(4, Math.min(100, rms * 900 + bucket.peak * 35));
-                return (
-                  <i
-                    key={index}
-                    className={bucket.count ? "wave-has-data" : "wave-no-data"}
-                    style={{ height: `${height}%` }}
-                  />
-                );
-              })}
-            </div>
-            <div className="wave-axis">
-              <span>{fmt(current)}</span>
-              <span>УРОВЕНЬ СИГНАЛА И ОТМЕТКИ МОДЕЛИ</span>
-              <span>{fmt(length)}</span>
-            </div>
-          </div>
+          {!!url && (
+            <label className="playback-gain-control">
+              Громкость прослушивания (не меняет аудио и анализ)
+              <select
+                aria-label="Усиление прослушивания"
+                value={playbackGain}
+                onChange={(e) =>
+                  void changePlaybackGain(Number(e.target.value))
+                }
+              >
+                <option value={1}>Обычная · 1×</option>
+                <option value={2}>Усилить · 2×</option>
+                <option value={4}>Усилить · 4×</option>
+              </select>
+            </label>
+          )}
+          <AudioPeakTimeline
+            night={night}
+            current={current}
+            enabled={!!url && !playbackLoading}
+            onPlay={(clip) => void playEvent(clip, 0)}
+          />
           {!url && (
             <div className="night-empty-audio">
               <p>
@@ -5331,18 +5524,22 @@ function NightDetail({
           <div>
             <span>Индекс отмеченного времени (0–100%)</span>
             <b>
-              {metrics.candidateSnoreSharePercent === null
+              {!hasAudioAnalysis || metrics.candidateSnoreSharePercent === null
                 ? "—"
                 : `${metrics.candidateSnoreSharePercent.toFixed(2)}%`}
             </b>
           </div>
           <div>
             <span>Метки предполагаемого храпа</span>
-            <b>{metrics.eventCount}</b>
+            <b>{hasAudioAnalysis ? metrics.eventCount : "—"}</b>
           </div>
           <div>
             <span>Метки в час записи</span>
-            <b>{metrics.eventsPerHour?.toFixed(1) ?? "—"}</b>
+            <b>
+              {hasAudioAnalysis
+                ? (metrics.eventsPerHour?.toFixed(1) ?? "—")
+                : "—"}
+            </b>
           </div>
           <div>
             <span>Средний уровень входа</span>
@@ -5378,7 +5575,11 @@ function NightDetail({
           </div>
           <div>
             <span>Суммарная длительность меток</span>
-            <b>{metrics.estimatedEventMinutes.toFixed(1)} мин</b>
+            <b>
+              {hasAudioAnalysis
+                ? `${metrics.estimatedEventMinutes.toFixed(1)} мин`
+                : "—"}
+            </b>
           </div>
         </div>
         <p className="snore-disclaimer">
@@ -5396,7 +5597,13 @@ function NightDetail({
           <div className="snore-results-heading">
             <PrintNightReportButton night={night} journal={journal} />
             <div>
-              <span className="modal-kicker">ЛОКАЛЬНАЯ МОДЕЛЬ · YAMNET</span>
+              <span className="modal-kicker">
+                ЛОКАЛЬНАЯ МОДЕЛЬ ·{" "}
+                {night.snoreAnalysisModelVersion ??
+                  (hasAudioAnalysis
+                    ? "ВЕРСИЯ НЕИЗВЕСТНА"
+                    : "АНАЛИЗ НЕ ВЫПОЛНЕН")}
+              </span>
               <h3>Предполагаемый храп</h3>
             </div>
             <span className="snore-result-count">{visibleEvents.length}</span>
@@ -5956,8 +6163,10 @@ export function JournalEditor({
         setJournal((current) => ({ ...current, [key]: !current[key] }))
       }
     >
-      {journal[key] ? <Check size={14} /> : <Plus size={14} />}
-      {label}
+      <JournalFactorIcon factor={key} /> <span>{label}</span>
+      {journal[key] && (
+        <Check size={14} className="journal-factor-check" aria-hidden="true" />
+      )}
     </button>
   );
   return (
@@ -6086,8 +6295,14 @@ export function JournalEditor({
                       })
                     }
                   >
-                    {selected ? <Check size={14} /> : <Plus size={14} />}
-                    {label}
+                    <JournalFactorIcon factor={id} /> <span>{label}</span>
+                    {selected && (
+                      <Check
+                        size={14}
+                        className="journal-factor-check"
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 );
               })}

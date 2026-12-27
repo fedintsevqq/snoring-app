@@ -1,3 +1,3 @@
 [default]
-description = "Local mobile recording only; user-initiated capture and scoped session operations"
-permissions = ["allow-start", "allow-status", "allow-stop", "allow-read-chunk", "allow-discard"]
+description = "Local mobile recording and user-initiated print dialog"
+permissions = ["allow-start", "allow-status", "allow-stop", "allow-read-chunk", "allow-discard", "allow-print-report"]

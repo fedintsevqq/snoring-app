@@ -1,6 +1,8 @@
 "use client";
 import { createPortal } from "react-dom";
 import { useState } from "react";
+import { printLocalMobileReport } from "@/lib/mobile-print-report";
+import { isNativeMobile } from "@/lib/mobile-night-recorder";
 import type { NightJournal, Recording } from "@/lib/recordings";
 import {
   getValidRespiratoryAcousticEvents,
@@ -50,7 +52,12 @@ export function NightPrintReport({
       <p>
         Режим:{" "}
         {partner ? "С партнёром" : "Один источник / совместный режим не указан"}
-        . Предполагаемые звуки храпа: {events.length}. Покрытие анализа:{" "}
+        . Предполагаемые звуки храпа:{" "}
+        {night.snoreAnalysisStatus === "unavailable" ||
+        (night.snoreAnalysisStatus === undefined && !events.length)
+          ? "нет данных"
+          : events.length}
+        . Покрытие анализа:{" "}
         {night.snoreAnalysisCoverage === undefined
           ? "неизвестно"
           : Math.round(night.snoreAnalysisCoverage * 100) + "%"}
@@ -148,13 +155,17 @@ export function PrintNightReportButton({
 }) {
   const [printing, setPrinting] = useState(false);
   const [error, setError] = useState("");
-  const print = () => {
+  const print = async () => {
     if (printing) return;
     setError("");
     setPrinting(true);
     try {
       // Tauri Wry supports the webview print dialog through window.print() on all desktop OSes.
-      window.print();
+      if (isNativeMobile())
+        await printLocalMobileReport(
+          "body > .night-print-report:not(.doctor-report)",
+        );
+      else window.print();
     } catch {
       setError("Не удалось открыть диалог печати. Попробуйте ещё раз.");
     } finally {

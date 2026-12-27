@@ -1256,10 +1256,15 @@ test("history shows model-marked events and plays only their nearby audio interv
     await user.click(screen.getByRole("button", { name: "Открыть запись" }));
     await screen.findByRole("dialog");
     assert.equal(
-      document.querySelectorAll(".waveform .wave-has-data").length,
+      document.querySelectorAll(".peak-timeline-bin[data-has-signal=true]")
+        .length,
       1,
       "samples beyond the saved duration must not distort the waveform timeline",
     );
+    assert.ok(
+      screen.getByRole("img", { name: "Обзор уровня звука по всей записи" }),
+    );
+    assert.ok(screen.getByText("Вся запись"));
     const clinicSections = [
       "Дневник и акустические признаки",
       "Данные часов и СМАД · нет данных",
@@ -2536,5 +2541,39 @@ test("support clipboard copy rejects stale success and failure while pending", a
     if (clipboardDescriptor)
       Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
     else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+test("mobile bottom navigation goes directly to five sections without starting recording", async () => {
+  const { render, screen, userEvent } = await ui();
+  const { MobileTabBar } = await import("../src/components/MobileTabBar");
+  const chosen: string[] = [];
+  const view = render(
+    React.createElement(MobileTabBar, {
+      page: "journal",
+      onNavigate: (p) => chosen.push(p),
+    }),
+  );
+  try {
+    const nav = screen.getByRole("navigation", {
+      name: "Основная мобильная навигация",
+    });
+    assert.equal(nav.querySelectorAll("button").length, 5);
+    assert.equal(
+      screen
+        .getByRole("button", { name: "История" })
+        .getAttribute("aria-current"),
+      "page",
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Запись" }));
+    assert.deepEqual(chosen, ["record"]);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Настройки" }));
+    assert.deepEqual(chosen, ["record", "settings"]);
+  } finally {
+    view.unmount();
   }
 });

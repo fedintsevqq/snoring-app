@@ -1,0 +1,22 @@
+name: XrapaQASmoke
+options:
+  deploymentTarget:
+    iOS: 15.0
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    SWIFT_VERSION: 5.0
+    GENERATE_INFOPLIST_FILE: YES
+    PRODUCT_BUNDLE_IDENTIFIER: net.xrapa.qa.runner
+targets:
+  XrapaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+schemes:
+  XrapaUITests:
+    build:
+      targets:
+        XrapaUITests: [test]
+    test:
+      targets: [XrapaUITests]

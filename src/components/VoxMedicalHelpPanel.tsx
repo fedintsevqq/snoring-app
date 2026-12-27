@@ -1,5 +1,12 @@
 "use client";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   qaSafetyBrowserSnapshot,
   qaSafetyServerSnapshot,
@@ -23,6 +30,20 @@ import {
   VOX_SAFETY_FALLBACK,
   VOX_URGENT_SIGNS,
 } from "@/lib/vox-safety";
+
+// A compile-time branch keeps even the synthetic QA fixture and its validator
+// out of production chunks, including a production build with the opt-in flag.
+const W1QaPreview =
+  process.env.NODE_ENV === "development" &&
+  process.env.NEXT_PUBLIC_VOX_W1_PREVIEW_QA === "1"
+    ? lazy(() =>
+        import("./VoxW1EducationalQaPreview").then(
+          ({ VoxW1EducationalQaPreview }) => ({
+            default: VoxW1EducationalQaPreview,
+          }),
+        ),
+      )
+    : null;
 
 type Knowledge = NonNullable<ReturnType<typeof getVoxKnowledge>>;
 type Safety = ReturnType<typeof getVoxSafetyResponse>;
@@ -413,6 +434,11 @@ export function VoxMedicalHelpPanel({
         </div>
       </details>
       <VoxResearchFeedPanel />
+      {W1QaPreview && (
+        <Suspense fallback={null}>
+          <W1QaPreview />
+        </Suspense>
+      )}
     </section>
   );
 }

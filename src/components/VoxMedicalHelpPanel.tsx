@@ -322,6 +322,9 @@ export function VoxMedicalHelpPanel({
             // Safety requests take precedence; preserve only bounded local outcome,
             // never the user's raw query. A no-match is not a safety assessment.
             clearInput();
+            // Close the native keyboard after submission so it cannot hide
+            // the local results. Other glossary actions do not steal focus.
+            field.current?.blur();
             // Explicit safety/refusal policy must outrank any lexical result.
             // Store only retrieved static cards, not the question or score as a
             // clinical metric. Exact glossary terms still open directly.
@@ -353,6 +356,7 @@ export function VoxMedicalHelpPanel({
             <input
               ref={field}
               type="text"
+              enterKeyHint="search"
               maxLength={160}
               autoComplete="off"
               autoCorrect="off"

@@ -2350,7 +2350,15 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         await reachable(query, "Vox local text field", { min: 44 });
         await query.fill("what changed?");
         await reachable(ask, "Vox ask local text", { min: 44 });
-        await ask.click();
+        check(
+          (await query.getAttribute("enterkeyhint")) === "search",
+          "Vox local question exposes keyboard Search action",
+        );
+        await query.press("Enter");
+        check(
+          await query.evaluate((field) => document.activeElement !== field),
+          "Vox keyboard submit dismisses input focus",
+        );
         await visible(
           answer.getByRole("heading", { name: topics[2][1], exact: true }),
           "Vox supported exact local alias",
@@ -2546,11 +2554,21 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
           name: "Найти",
           exact: true,
         });
-        const query = async (value, status) => {
+        check(
+          (await field.getAttribute("enterkeyhint")) === "search",
+          "Vox glossary exposes keyboard Search action",
+        );
+        const query = async (value, status, keyboard = false) => {
           await reachable(field, "Medical local search input", { min: 44 });
           await field.fill(value);
           await reachable(submit, "Medical local search submit", { min: 44 });
-          await submit.click();
+          if (keyboard) {
+            await field.press("Enter");
+            check(
+              await field.evaluate((input) => document.activeElement !== input),
+              "Vox glossary keyboard submit dismisses input focus",
+            );
+          } else await submit.click();
           const result = medical.locator(
             '[data-vox-medical-answer="' + status + '"]',
           );
@@ -2590,7 +2608,11 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
               )),
           "Sources show readable title, verification date and plain URLs, no navigation",
         );
-        const discovery = await query("Чем отличаются HRV и PRV", "discovery");
+        const discovery = await query(
+          "Чем отличаются HRV и PRV",
+          "discovery",
+          true,
+        );
         const hits = discovery.locator("[data-vox-discovery-topic]");
         check(
           (await hits.count()) >= 1 &&

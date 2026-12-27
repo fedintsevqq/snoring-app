@@ -265,6 +265,9 @@ export function VoxAssistantPanel({
                 const resolved = resolveVoxQuestion(field.value);
                 const safety = getVoxSafetyResponse(field.value);
                 field.value = "";
+                // The native keyboard/accessory can cover the result or CTA.
+                // Search stays local; release focus once the query is handled.
+                field.blur();
                 if (safety.kind === "urgent" || safety.kind === "refusal") {
                   setSelection(null);
                   setMedicalRoute((previous) => ({
@@ -279,6 +282,7 @@ export function VoxAssistantPanel({
                 <input
                   ref={questionInput}
                   type="text"
+                  enterKeyHint="search"
                   maxLength={160}
                   autoComplete="off"
                   autoCorrect="off"

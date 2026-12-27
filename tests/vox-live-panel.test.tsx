@@ -144,8 +144,16 @@ test("typed local question resolves a known topic and clears unsupported private
   const form = input.closest("form")!;
   assert.equal(input.maxLength, 160);
   assert.equal(input.getAttribute("spellcheck"), "false");
+  assert.equal(input.getAttribute("enterkeyhint"), "search");
+  input.focus();
+  assert.equal(document.activeElement, input);
   fireEvent.change(input, { target: { value: "Что изменилось?" } });
   fireEvent.submit(form);
+  assert.notEqual(
+    document.activeElement,
+    input,
+    "submit dismisses mobile keyboard",
+  );
   assert.equal(
     card
       .querySelector("[data-vox-intent='changes']")

@@ -213,9 +213,17 @@ test("paraphrased discovery offers source cards to choose, not a generated medic
     name: "Найти медицинский термин",
   }) as HTMLInputElement;
   const phrase = "Чем отличаются HRV и PRV";
+  assert.equal(field.getAttribute("enterkeyhint"), "search");
+  field.focus();
+  assert.equal(document.activeElement, field);
   fireEvent.change(field, { target: { value: phrase } });
   fireEvent.submit(field.closest("form")!);
   assert.equal(field.value, "");
+  assert.notEqual(
+    document.activeElement,
+    field,
+    "submit reveals results without keyboard overlay",
+  );
   assert.doesNotMatch(card.textContent ?? "", new RegExp(phrase));
   const results = card.querySelector("[data-vox-medical-answer='discovery']")!;
   assert.ok(

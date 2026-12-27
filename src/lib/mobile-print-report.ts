@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { usesMacNativeServices } from "./desktop-platform";
 import { isNativeMobile } from "./mobile-night-recorder";
 const allowed = new Set([
   "article",
@@ -87,4 +88,60 @@ export async function printLocalMobileReport(selector: string) {
     throw new Error("Отчёт слишком большой");
   await invoke("plugin:night-recorder|print_report", { payload: { html } });
   return true;
+}
+
+/** WebKit's window.print() is a Tauri IPC shim on macOS, not a synchronous browser dialog. */
+export function isNativeMacPrint() {
+  return (
+    !isNativeMobile() &&
+    usesMacNativeServices(
+      isTauri(),
+      typeof navigator === "undefined" ? undefined : navigator.platform,
+    )
+  );
+}
+
+export async function printLocalMacReport(selector: string) {
+  if (!isNativeMacPrint()) return false;
+  const report = document.querySelector<HTMLElement>(selector);
+  if (!report) throw new Error("Отчёт ещё не готов");
+  // Native print may capture after the command returns. Keep the chosen DOM
+  // report selected until it is unmounted or another report is requested.
+  for (const previous of document.querySelectorAll(
+    "[data-native-print-selected]",
+  ))
+    previous.removeAttribute("data-native-print-selected");
+  report.setAttribute("data-native-print-selected", "");
+  try {
+    await invoke("plugin:webview|print");
+  } catch (error) {
+    report.removeAttribute("data-native-print-selected");
+    throw error;
+  }
+  return true;
+}
+
+/** Explicit, local HTML fallback; user may print/save as PDF from a browser. */
+export async function saveLocalMacReport(selector: string) {
+  if (!isNativeMacPrint()) return false;
+  const report = document.querySelector<HTMLElement>(selector);
+  if (!report) throw new Error("Отчёт ещё не готов");
+  const bytes = new TextEncoder().encode(serializePrintReport(report));
+  if (bytes.length > 1024 * 1024) throw new Error("Отчёт слишком большой");
+  const sessionId = await invoke<string | null>("begin_export_file", {
+    defaultName: "xrapa-net-doctor-report.html",
+  });
+  if (!sessionId) return false;
+  try {
+    for (let offset = 0; offset < bytes.length; offset += 256 * 1024)
+      await invoke("write_export_chunk", {
+        sessionId,
+        bytes: Array.from(bytes.subarray(offset, offset + 256 * 1024)),
+      });
+    await invoke("finish_export_file", { sessionId });
+    return true;
+  } catch (error) {
+    await invoke("cancel_export_file", { sessionId }).catch(() => undefined);
+    throw error;
+  }
 }

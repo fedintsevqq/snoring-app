@@ -4574,6 +4574,7 @@ name = "xrapa-net"
 version = "0.1.0"
 dependencies = [
  "rfd 0.15.4",
+ "rfd 0.18.0",
  "serde_json",
  "tauri",
  "tauri-build",

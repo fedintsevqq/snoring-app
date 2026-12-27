@@ -67,6 +67,10 @@ enum NightFailure: LocalizedError, Equatable {
 struct NightManifest: Codable {
     var state: String
     var error: String?
+    // Older session markers omit these fields. New terminal markers bind the
+    // expected contiguous prefix, including the final partial chunk.
+    var committedChunks: Int? = nil
+    var committedFrames: Int? = nil
 }
 
 struct NightSnapshot {
@@ -184,7 +188,7 @@ final class NightStore {
         let explicitError = manifest?.error.flatMap { message in
             message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : message
         }
-        var recoveryError: String? = manifest?.state == "error" ? explicitError ?? "Native recording ended with an error." : nil
+        var recoveryError: String? = manifest?.state == "error" ? explicitError ?? "Native recording ended with an error." : explicitError
         if manifest?.state != "stopped" && manifest?.state != "error" {
             recoveryError = "Recording was interrupted before a clean stop. Only committed audio is recoverable."
         }
@@ -211,9 +215,19 @@ final class NightStore {
         if present.filter({ $0.hasSuffix(".wav") }).count != chunks {
             recoveryError = "A native chunk was missing or invalid. Only the contiguous valid prefix is recoverable."
         }
+        // A clean marker written by current versions records the intended total.
+        // A contiguous but shortened valid WAV prefix is still incomplete.
+        // Legacy markers without both counters retain their existing recovery path.
+        if let marker = manifest, marker.state == "stopped",
+           marker.committedChunks != nil || marker.committedFrames != nil {
+            if marker.committedChunks != chunks || marker.committedFrames != frames {
+                recoveryError = recoveryError ?? "Native recording length differs from its clean stop marker. Only the contiguous valid prefix is recoverable."
+            }
+        }
         let state = recoveryError == nil ? "stopped" : "error"
         // A failed manifest update must not hide valid already-committed chunks.
-        try? writeManifest(id, NightManifest(state: state, error: recoveryError))
+        try? writeManifest(id, NightManifest(state: state, error: recoveryError,
+            committedChunks: chunks, committedFrames: frames))
         return NightSnapshot(id: id, state: state, chunks: chunks, frames: frames, error: recoveryError)
     }
 

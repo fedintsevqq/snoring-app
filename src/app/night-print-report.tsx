@@ -3,7 +3,12 @@ import { createPortal } from "react-dom";
 import { useState } from "react";
 import { nightClockLabel } from "@/lib/audio-timeline";
 import { hasContinuousAudioClock } from "@/lib/recordings";
-import { printLocalMobileReport } from "@/lib/mobile-print-report";
+import {
+  isNativeMacPrint,
+  printLocalMacReport,
+  printLocalMobileReport,
+  saveLocalMacReport,
+} from "@/lib/mobile-print-report";
 import { isNativeMobile } from "@/lib/mobile-night-recorder";
 import type { NightJournal, Recording } from "@/lib/recordings";
 import {
@@ -167,19 +172,44 @@ export function PrintNightReportButton({
 }) {
   const [printing, setPrinting] = useState(false);
   const [error, setError] = useState("");
+  const [saveStatus, setSaveStatus] = useState("");
+  const [showHtmlFallback, setShowHtmlFallback] = useState(false);
+  const selector = "body > .night-print-report:not(.doctor-report)";
+  const macNative = isNativeMacPrint();
+  const saveHtml = async () => {
+    if (printing) return;
+    setPrinting(true);
+    setSaveStatus("");
+    try {
+      const saved = await saveLocalMacReport(selector);
+      if (saved) setError("");
+      setSaveStatus(
+        saved
+          ? "HTML-отчёт сохранён. Откройте его для печати или сохранения в PDF."
+          : "Сохранение отменено.",
+      );
+    } catch {
+      setError("Не удалось сохранить HTML-отчёт. Повторите попытку.");
+    } finally {
+      setPrinting(false);
+    }
+  };
   const print = async () => {
     if (printing) return;
     setError("");
+    setSaveStatus("");
     setPrinting(true);
+    if (macNative) setShowHtmlFallback(true);
     try {
-      // Tauri Wry supports the webview print dialog through window.print() on all desktop OSes.
-      if (isNativeMobile())
-        await printLocalMobileReport(
-          "body > .night-print-report:not(.doctor-report)",
-        );
+      if (isNativeMobile()) await printLocalMobileReport(selector);
+      else if (macNative) await printLocalMacReport(selector);
       else window.print();
     } catch {
-      setError("Не удалось открыть диалог печати. Попробуйте ещё раз.");
+      setError(
+        macNative
+          ? "Не удалось открыть диалог печати. Повторите попытку или сохраните локальный HTML-отчёт."
+          : "Не удалось открыть диалог печати. Попробуйте ещё раз.",
+      );
     } finally {
       setPrinting(false);
     }
@@ -195,6 +225,17 @@ export function PrintNightReportButton({
         Печатный отчёт для сомнолога
       </button>
       {error && <p role="alert">{error}</p>}
+      {showHtmlFallback && macNative && (
+        <button
+          type="button"
+          className="button-secondary small"
+          disabled={printing}
+          onClick={saveHtml}
+        >
+          Сохранить отчёт (HTML)
+        </button>
+      )}
+      {saveStatus && <p role="status">{saveStatus}</p>}
       {createPortal(
         <NightPrintReport night={night} journal={journal} />,
         document.body,

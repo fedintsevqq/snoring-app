@@ -2654,6 +2654,10 @@ button:disabled {
       11pt/1.45 Arial,
       sans-serif;
   }
+  body:has(> .night-print-report[data-native-print-selected])
+    > .night-print-report:not([data-native-print-selected]) {
+    display: none !important;
+  }
   .night-print-report h1 {
     font-size: 19pt;
   }
@@ -2673,5 +2677,112 @@ button:disabled {
     border: 1px solid #666;
     padding: 4pt;
     text-align: left;
+  }
+}
+
+/* WebKit otherwise paints a tiny platform-native select inside the CSS box.
+   Match the surrounding profile controls and keep the tap target >= 44px. */
+.profile-settings .profile-grid .settings-control select,
+.profile-onboarding .journal-fields > label select {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+}
+.profile-settings .profile-grid .settings-control input,
+.profile-onboarding .journal-fields input:not([type="range"]) {
+  min-height: 44px;
+}
+.profile-settings .profile-date-control,
+.profile-onboarding .profile-date-control {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.profile-settings .profile-date-control .profile-date-label,
+.profile-onboarding .profile-date-control .profile-date-label {
+  color: #dce5fa;
+  font: inherit;
+  font-weight: 700;
+}
+.profile-date-control .profile-date-empty,
+.profile-date-control .profile-date-clear {
+  min-height: 44px;
+  border: 1px solid #66738e;
+  border-radius: 9px;
+  background: #101525;
+  color: #e8edff;
+  padding: 9px 11px;
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.profile-date-control .profile-date-empty {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  color: #aebbd7;
+}
+.profile-date-control .profile-date-empty svg {
+  flex: 0 0 auto;
+}
+.profile-date-control .profile-date-clear {
+  align-self: flex-start;
+  margin-top: 0;
+  background: transparent;
+}
+.profile-date-control small {
+  color: #aebbd7;
+  line-height: 1.45;
+}
+
+/* Single-value native selects remain real semantic controls, but appearance:none
+   stops WKWebView painting a tiny platform-native button. The !important rules
+   are limited to sizing/chevron: some forms supply inline background/padding and
+   theme.css loads after this sheet. Preserve each control's own colors/border. */
+:root select:not([multiple]):not([size]) {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px !important;
+  padding-inline-end: 32px !important;
+  touch-action: manipulation;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%237d89a4' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 11px center !important;
+}
+:root select:not([multiple]):not([size]):disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+/* Settings already paint an independent Lucide SVG; never draw both arrows. */
+:root .select-wrap select:not([multiple]):not([size]) {
+  background-image: none !important;
+}
+:root .select-wrap {
+  min-height: 44px;
+}
+:root .select-wrap > svg {
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+/* In high-contrast forced colors, rely on the system-provided native arrow. */
+@media (forced-colors: active) {
+  :root select:not([multiple]):not([size]) {
+    -webkit-appearance: auto;
+    appearance: auto;
+    background-image: none !important;
+  }
+  :root .select-wrap > svg {
+    display: none;
   }
 }

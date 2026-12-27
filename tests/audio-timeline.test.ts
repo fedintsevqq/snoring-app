@@ -242,3 +242,161 @@ test("deterministically partition clamped ranges with positive bounded playback 
     }
   }
 });
+
+const legacyBrowserNight = (overrides: Partial<Recording> = {}): Recording => ({
+  ...row,
+  duration: 9,
+  mimeType: "audio/mp4",
+  samples: [{ second: 0, rms: 0.005, peak: 0.015 }],
+  snoreEvents: [],
+  ...overrides,
+});
+
+for (const mimeType of [
+  "audio/mp4",
+  "audio/webm;codecs=opus",
+  "audio/ogg;codecs=opus",
+]) {
+  test(
+    "short legacy browser aggregate uses whole captured interval: " + mimeType,
+    () => {
+      const bins = buildAudioTimeline(legacyBrowserNight({ mimeType }));
+      assert.equal(bins.length, 1);
+      assert.deepEqual([bins[0].startSecond, bins[0].endSecond], [0, 9]);
+      assert.equal(bins[0].peak, 0.015);
+      assert.equal(bins[0].rms, 0.005);
+      assert.deepEqual(bins[0].clip, { startSecond: 0, endSecond: 9 });
+      assert.match(
+        timelineLabel(bins[0]),
+        /сводный замер.*точное время пика неизвестно/i,
+      );
+    },
+  );
+}
+
+test("legacy 10-second grid does not fill a truly missing bucket", () => {
+  const bins = buildAudioTimeline(
+    legacyBrowserNight({
+      duration: 21,
+      samples: [
+        { second: 0, rms: 0.1, peak: 0.2 },
+        { second: 20, rms: 0.3, peak: 0.5 },
+      ],
+    }),
+  );
+  assert.deepEqual(
+    bins.map((b) => [b.startSecond, b.endSecond, b.peak]),
+    [
+      [0, 10, 0.2],
+      [10, 20, null],
+      [20, 21, 0.5],
+    ],
+  );
+  assert.equal(timelineSeverity(bins[1]), "missing");
+  assert.equal(bins[1].clip, null);
+  assert.deepEqual(bins[2].clip, { startSecond: 20, endSecond: 21 });
+});
+
+test("native or fine browser points retain one-second bins without copying measurements", () => {
+  const native = buildAudioTimeline(
+    legacyBrowserNight({ mimeType: "audio/wav" }),
+  );
+  assert.equal(native.length, 9);
+  assert.equal(native.filter((b) => b.peak !== null).length, 1);
+  const fine = buildAudioTimeline(
+    legacyBrowserNight({
+      samples: [
+        { second: 0, rms: 0.01, peak: 0.02 },
+        { second: 1, rms: 0.03, peak: 0.04 },
+      ],
+    }),
+  );
+  assert.equal(fine.length, 9);
+  assert.equal(fine.filter((b) => b.peak !== null).length, 2);
+  assert.deepEqual(fine[0].clip, { startSecond: 0, endSecond: 3 });
+});
+
+test("legacy aggregate clipped by zoom is not attributed to an unmeasured partial interval", () => {
+  const bins = buildAudioTimeline(legacyBrowserNight(), 56, {
+    startSecond: 2,
+    endSecond: 8,
+  });
+  assert.equal(bins.length, 1);
+  assert.equal(bins[0].peak, null);
+  assert.equal(bins[0].clip, null);
+  const startClipped = buildAudioTimeline(legacyBrowserNight(), 56, {
+    startSecond: 0,
+    endSecond: 5,
+  });
+  assert.equal(startClipped[0].peak, null);
+});
+
+test("legacy aligned zoom retains full aggregate and absolute playback bounds", () => {
+  const bins = buildAudioTimeline(
+    legacyBrowserNight({
+      duration: 25,
+      samples: [
+        { second: 0, rms: 0.1, peak: 0.2 },
+        { second: 10, rms: 0.2, peak: 0.4 },
+        { second: 20, rms: 0.3, peak: 0.6 },
+      ],
+    }),
+    56,
+    { startSecond: 10, endSecond: 20 },
+  );
+  assert.equal(bins.length, 1);
+  assert.equal(bins[0].peak, 0.4);
+  assert.deepEqual(bins[0].clip, { startSecond: 10, endSecond: 20 });
+});
+
+test("legacy bucket peak cannot be assigned to shorter snore event inside it", () => {
+  const [bin] = buildAudioTimeline(
+    legacyBrowserNight({
+      snoreEvents: [
+        {
+          id: "partial",
+          startSecond: 0,
+          endSecond: 3,
+          score: 0.8,
+          model: "qa",
+        },
+      ],
+    }),
+    1,
+  );
+  assert.equal(bin.peak, 0.015);
+  assert.equal(bin.snorePeak, null);
+  assert.equal(timelineSeverity(bin), "unknown");
+  assert.match(timelineLabel(bin), /уровень неизвестен/);
+});
+test("legacy bucket fully inside event may report aggregate peak, not point timestamp", () => {
+  const [bin] = buildAudioTimeline(
+    legacyBrowserNight({
+      snoreEvents: [
+        { id: "full", startSecond: 0, endSecond: 9, score: 0.8, model: "qa" },
+      ],
+    }),
+    1,
+  );
+  assert.equal(bin.snorePeak, 0.015);
+  assert.deepEqual(bin.clip, { startSecond: 0, endSecond: 9 });
+  assert.match(
+    timelineLabel(bin),
+    /сводный замер.*точное время пика неизвестно/i,
+  );
+});
+test("coarser legacy bin plays only the strongest original measured block", () => {
+  const [bin] = buildAudioTimeline(
+    legacyBrowserNight({
+      duration: 31,
+      samples: [
+        { second: 0, rms: 0.1, peak: 0.2 },
+        { second: 10, rms: 0.2, peak: 0.9 },
+        { second: 30, rms: 0.3, peak: 0.4 },
+      ],
+    }),
+    1,
+  );
+  assert.equal(bin.peak, 0.9);
+  assert.deepEqual(bin.clip, { startSecond: 10, endSecond: 20 });
+});

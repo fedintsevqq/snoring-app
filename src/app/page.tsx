@@ -19,6 +19,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  CalendarDays,
   ChevronDown,
   ChevronRight,
   CircleHelp,
@@ -51,6 +52,7 @@ import { saveMobileBlob } from "@/lib/mobile-file-export";
 import { VoxAssistantPanel } from "@/components/VoxAssistantPanel";
 import { AudioPeakTimeline } from "@/components/AudioPeakTimeline";
 import { nightClockLabel, nightTimelineTime } from "@/lib/audio-timeline";
+import { recordingDurationMetric } from "@/lib/recording-duration-display";
 import { MobileTabBar } from "@/components/MobileTabBar";
 import { JournalFactorIcon } from "@/components/JournalFactorIcon";
 import { MobileNightRecorder } from "@/components/MobileNightRecorder";
@@ -133,6 +135,10 @@ import {
   attachSnoreDetection,
   type SnoreDetectionSession,
 } from "@/lib/snore-detection";
+import {
+  rhythmAnalysisDescription,
+  snoreAnalysisAttribution,
+} from "@/lib/snore-analysis-attribution";
 import {
   attachAcousticMotionSensor,
   type AcousticMotionSession,
@@ -744,11 +750,11 @@ export default function Home() {
       insights: history.insights,
     };
   }, [recordings, journals, selectedNight]);
-  const totalRecordedHours = useMemo(
+  const totalRecordedSeconds = useMemo(
     () =>
       recordings
         .filter((row) => row.status !== "recording" && row.duration > 0)
-        .reduce((sum, row) => sum + row.duration, 0) / 3600,
+        .reduce((sum, row) => sum + row.duration, 0),
     [recordings],
   );
   const averageDuration = useMemo(() => {
@@ -1261,6 +1267,9 @@ export default function Home() {
           }
           snoreDetectorRef.current = null;
           await writeChainRef.current;
+          // Some MediaRecorder implementations stop without producing a chunk.
+          // Do not announce a completed audio recording when no bytes committed.
+          if (savedBytesRef.current === 0) writeFailedRef.current = true;
           const bucket = sampleBucketRef.current;
           const bucketSecond = sampleSecondForBucket(
             bucket.at,
@@ -1352,7 +1361,9 @@ export default function Home() {
                 : " Анализ завершился не полностью; метки могут быть неполными.";
           setNotice({
             text: writeFailedRef.current
-              ? "Запись сохранена не полностью — проверьте её перед использованием."
+              ? savedBytesRef.current === 0
+                ? "Запись сохранена не полностью: аудиофрагменты не получены."
+                : "Запись сохранена не полностью — проверьте её перед использованием."
               : `Ночь сохранена на этом устройстве.${analysisSummary}`,
             tone:
               writeFailedRef.current ||
@@ -1547,14 +1558,24 @@ export default function Home() {
           );
           snoreAnalysisStatusRef.current = "ready";
           meta.snoreAnalysisStatus = "ready";
-          void updateSnoreAnalysisStatus(id, "ready").catch(() => undefined);
+          // Persist the backend actually loaded even if it emits no events.
+          meta.snoreAnalysisModelVersion =
+            snoreDetectorRef.current.modelVersion;
+          void updateSnoreAnalysisStatus(
+            id,
+            "ready",
+            meta.snoreAnalysisModelVersion,
+          ).catch(() => undefined);
           setNotice({
             text: "Локальный анализ включён. Предполагаемые звуки храпа будут отмечены на записи.",
             tone: "success",
           });
-          if (snoreDetectorRef.current.modelVersion?.startsWith("yamnet")) {
+          if (
+            snoreAnalysisAttribution(meta.snoreAnalysisModelVersion, true)
+              .family === "yamnet"
+          ) {
             setNotice({
-              text: "Работает базовый локальный YAMNet; разделение спальни, ритм и AST-кардиоакустика недоступны.",
+              text: "Работает локальный YAMNet; разделение спальни, контекстный ритм v7.2 и AST-кардиоакустика недоступны.",
               tone: "warning",
             });
           }
@@ -2303,7 +2324,7 @@ export default function Home() {
           <div
             className={`record-clock ${mode === "recording" ? "clock-live" : ""}`}
           >
-            {elapsedLabel(elapsed)}
+            {elapsedLabel(mode === "idle" ? 0 : elapsed)}
           </div>
           <div className="record-support">
             {mode === "recording"
@@ -2496,14 +2517,7 @@ export default function Home() {
             </div>
             <span>СРЕДНЯЯ ДЛИТЕЛЬНОСТЬ</span>
             <b>
-              {averageDuration ? (
-                <>
-                  {(averageDuration / 3600).toFixed(1)}
-                  <small> ч</small>
-                </>
-              ) : (
-                "—"
-              )}
+              {averageDuration ? recordingDurationMetric(averageDuration) : "—"}
             </b>
             <div className="stat-foot">По завершённым записям</div>
           </div>
@@ -2749,17 +2763,19 @@ export default function Home() {
             </div>
             <h3>Подготовьте устройство</h3>
             <p>
-              Положите его на тумбочку и подключите к питанию. Mac не уснёт во
-              время записи.
+              Положите его на тумбочку и подключите к питанию. Приложение
+              старается не дать устройству уснуть во время записи, но это
+              зависит от операционной системы.
             </p>
           </div>
         </div>
         <div className="notice-disclaimer">
           <Info size={16} />
           <p>
-            <b>Важно</b> — пока приложение открыто, не закрывайте вкладку
-            браузера и не выключайте компьютер. Веб-браузер не может
-            гарантировать запись при закрытой вкладке.
+            <b>Важно</b> —{" "}
+            {desktopNativeServices
+              ? "не закрывайте приложение, не выключайте компьютер и не переводите его в сон. При закрытии приложения или переходе устройства в сон запись может прерваться."
+              : "не закрывайте вкладку браузера и не выключайте компьютер. Веб-браузер не может гарантировать запись при закрытой вкладке."}
           </p>
         </div>
         <AppFooter persistent={persistent} />
@@ -2882,7 +2898,7 @@ export default function Home() {
                   <span>ВРЕМЯ СОХРАНЁННЫХ ЗАПИСЕЙ</span>
                   <b>
                     {filteredRecordedSeconds
-                      ? `${(filteredRecordedSeconds / 3600).toFixed(1)} ч`
+                      ? recordingDurationMetric(filteredRecordedSeconds)
                       : "—"}
                   </b>
                 </div>
@@ -2947,16 +2963,14 @@ export default function Home() {
               icon={<Clock3 size={17} />}
               label="Средняя длина"
               value={
-                averageDuration
-                  ? `${(averageDuration / 3600).toFixed(1)} ч`
-                  : "—"
+                averageDuration ? recordingDurationMetric(averageDuration) : "—"
               }
               hint="Только завершённые записи"
             />
             <StatCard
               icon={<Activity size={17} />}
               label="Время в записи"
-              value={`${totalRecordedHours.toFixed(1)} ч`}
+              value={recordingDurationMetric(totalRecordedSeconds)}
               hint="Это не оценка качества сна"
             />
           </div>
@@ -3139,34 +3153,18 @@ export default function Home() {
               />
             </div>
             <div className="profile-grid">
-              <label className="settings-control" htmlFor="profile-birth">
-                Дата рождения
-                <span className="date-time-field">
-                  <input
-                    id="profile-birth"
-                    type="date"
-                    max={localDateKey(now)}
-                    aria-invalid={
-                      !!settings.profile.birthDate && profileAge === null
-                    }
-                    value={settings.profile.birthDate}
-                    onChange={(event) =>
-                      updateSettingsDraft((current) => ({
-                        ...current,
-                        profile: {
-                          ...current.profile,
-                          birthDate: event.target.value,
-                        },
-                      }))
-                    }
-                  />
-                  {!settings.profile.birthDate && (
-                    <span aria-hidden="true" className="empty-date-time-hint">
-                      ДД.ММ.ГГГГ
-                    </span>
-                  )}
-                </span>
-              </label>
+              <OptionalBirthDate
+                id="profile-birth"
+                value={settings.profile.birthDate}
+                max={localDateKey(now)}
+                invalid={!!settings.profile.birthDate && profileAge === null}
+                onChange={(birthDate) =>
+                  updateSettingsDraft((current) => ({
+                    ...current,
+                    profile: { ...current.profile, birthDate },
+                  }))
+                }
+              />
               <label className="settings-control" htmlFor="profile-sex">
                 Пол (необязательно)
                 <select
@@ -3522,7 +3520,7 @@ export default function Home() {
               <div>
                 <h2>Хранилище устройства</h2>
                 <p>
-                  {nativeMobile
+                  {nativeMobile || desktopNativeServices
                     ? "Звук хранится локально в приложении на устройстве."
                     : "Звук хранится локально в профиле браузера."}
                 </p>
@@ -3536,18 +3534,22 @@ export default function Home() {
                     ? `из ${audioSize(storage.quota)}`
                     : storage.used === null
                       ? "оценка хранилища недоступна"
-                      : "использовано браузером"}
+                      : nativeMobile || desktopNativeServices
+                        ? "использовано локальным хранилищем"
+                        : "использовано браузером"}
                 </span>
               </div>
               <i>
                 <span style={{ width: `${storagePercent}%` }} />
               </i>
               <small>
-                {persistent === true
-                  ? "Браузер старается не удалять это хранилище автоматически."
-                  : persistent === false
-                    ? "Браузер может очистить локальные данные. Регулярно скачивайте важные записи."
-                    : "Статус резервирования браузером неизвестен."}
+                {nativeMobile || desktopNativeServices
+                  ? "Защита локальных данных зависит от устройства и настроек системы. Регулярно сохраняйте резервные копии важных записей."
+                  : persistent === true
+                    ? "Браузер старается не удалять это хранилище автоматически."
+                    : persistent === false
+                      ? "Браузер может очистить локальные данные. Регулярно скачивайте важные записи."
+                      : "Статус резервирования браузером неизвестен."}
               </small>
             </div>
             <button
@@ -3564,9 +3566,14 @@ export default function Home() {
                   const value = await requestPersistentStorage();
                   setPersistent(value);
                   setNotice({
-                    text: value
-                      ? "Браузер будет стараться сохранять локальные данные. Это не шифрование: скачивайте резервные копии."
-                      : "Браузер не поддержал постоянное хранение. Скачивайте важные записи и резервные копии.",
+                    text:
+                      nativeMobile || desktopNativeServices
+                        ? value
+                          ? "Для локального хранилища доступен режим постоянного хранения. Это не шифрование: сохраняйте резервные копии."
+                          : "Режим постоянного хранения недоступен. Сохраняйте важные записи и резервные копии."
+                        : value
+                          ? "Браузер будет стараться сохранять локальные данные. Это не шифрование: скачивайте резервные копии."
+                          : "Браузер не поддержал постоянное хранение. Скачивайте важные записи и резервные копии.",
                     tone: value ? "success" : "warning",
                   });
                 } catch {
@@ -3741,8 +3748,10 @@ export default function Home() {
           <div className="warning-card">
             <TriangleAlert size={16} />
             <p>
-              <b>Сделайте резервную копию.</b> Очистка данных браузера или смена
-              устройства может безвозвратно удалить записи.
+              <b>Сделайте резервную копию.</b>{" "}
+              {nativeMobile || desktopNativeServices
+                ? "Удаление данных приложения или смена устройства может безвозвратно удалить записи."
+                : "Очистка данных браузера или смена устройства может безвозвратно удалить записи."}
             </p>
           </div>
         </aside>
@@ -4140,6 +4149,101 @@ export default function Home() {
   );
 }
 
+// An empty native date input can display (and announce) today's date even
+// when its DOM value is empty in WebKit. Only mount the native picker when
+// explicitly requested, or when there really is a stored/draft value.
+function OptionalBirthDate({
+  id,
+  value,
+  max,
+  invalid = false,
+  disabled = false,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  max: string;
+  invalid?: boolean;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const emptyRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const focusRequested = useRef(false);
+  const showPicker = !!value || editing;
+  useEffect(() => {
+    if (!focusRequested.current) return;
+    focusRequested.current = false;
+    (showPicker ? inputRef.current : emptyRef.current)?.focus();
+  }, [showPicker]);
+  const clear = () => {
+    focusRequested.current = true;
+    setEditing(false);
+    onChange("");
+  };
+  return (
+    <div className="settings-control profile-date-control">
+      <label className="profile-date-label" htmlFor={id}>
+        Дата рождения
+      </label>
+      {!showPicker ? (
+        <button
+          ref={emptyRef}
+          id={id}
+          type="button"
+          className="profile-date-empty"
+          aria-label="Дата рождения: не указана. Указать дату"
+          disabled={disabled}
+          onClick={() => {
+            focusRequested.current = true;
+            setEditing(true);
+          }}
+        >
+          <span>Не указана</span>
+          <CalendarDays size={17} aria-hidden="true" />
+        </button>
+      ) : (
+        <>
+          <input
+            ref={inputRef}
+            id={id}
+            type="date"
+            max={max}
+            value={value}
+            disabled={disabled}
+            aria-invalid={invalid}
+            aria-describedby={!value ? `${id}-hint` : undefined}
+            onChange={(event) => {
+              if (!event.currentTarget.value) clear();
+              else {
+                onChange(event.currentTarget.value);
+                setEditing(false);
+              }
+            }}
+          />
+          {!value && (
+            <small id={`${id}-hint`}>
+              Дата ещё не указана. Выберите дату или отмените ввод.
+            </small>
+          )}
+          <button
+            type="button"
+            className="profile-date-clear"
+            disabled={disabled}
+            onClick={clear}
+            aria-label={
+              value ? "Очистить дату рождения" : "Отменить ввод даты рождения"
+            }
+          >
+            {value ? "Очистить" : "Отменить"}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ProfileSetupDialog({
   initial,
   today,
@@ -4210,23 +4314,16 @@ export function ProfileSetupDialog({
               onChange={(event) => update("name", event.target.value)}
             />
           </label>
-          <label>
-            Дата рождения
-            <span className="date-time-field">
-              <input
-                disabled={saving !== null}
-                type="date"
-                max={today}
-                value={profile.birthDate}
-                onChange={(event) => update("birthDate", event.target.value)}
-              />
-              {!profile.birthDate && (
-                <span aria-hidden="true" className="empty-date-time-hint">
-                  ДД.ММ.ГГГГ
-                </span>
-              )}
-            </span>
-          </label>
+          <OptionalBirthDate
+            id="profile-onboarding-birth"
+            value={profile.birthDate}
+            max={today}
+            invalid={
+              !!profile.birthDate && ageInYears(profile.birthDate) === null
+            }
+            disabled={saving !== null}
+            onChange={(birthDate) => update("birthDate", birthDate)}
+          />
           <label>
             Пол (необязательно)
             <select
@@ -4701,7 +4798,7 @@ function NightList({
               ? "Восстановлена"
               : night.status === "recording"
                 ? "В процессе"
-                : "Аудио готово"}
+                : "Запись завершена"}
           </span>
           <button
             className="journal-icon-button"
@@ -5257,6 +5354,10 @@ function NightDetail({
         allSnoreEvents.length > 0 ||
         !!night.snoreAnalysisModelVersion)) ||
     (night.snoreAnalysisStatus === undefined && allSnoreEvents.length > 0);
+  const modelAttribution = snoreAnalysisAttribution(
+    night.snoreAnalysisModelVersion,
+    hasAudioAnalysis,
+  );
   const visibleEvents = filterSpeakerEvents(allSnoreEvents, speakerFilter);
   const speakerClusters = ([0, 1] as const).filter((clusterId) =>
     allSnoreEvents.some((event) => event.speakerClusterId === clusterId),
@@ -5699,11 +5800,7 @@ function NightDetail({
             <PrintNightReportButton night={night} journal={journal} />
             <div>
               <span className="modal-kicker">
-                ЛОКАЛЬНАЯ МОДЕЛЬ ·{" "}
-                {night.snoreAnalysisModelVersion ??
-                  (hasAudioAnalysis
-                    ? "ВЕРСИЯ НЕИЗВЕСТНА"
-                    : "АНАЛИЗ НЕ ВЫПОЛНЕН")}
+                ЛОКАЛЬНАЯ МОДЕЛЬ · {modelAttribution.label}
               </span>
               <h3>Предполагаемый храп</h3>
             </div>
@@ -5871,11 +5968,10 @@ function NightDetail({
             </section>
           )}
           <p className="sleep-safety-note">
-            {night.rhythmModelAvailable === true
-              ? "Контекстная модель ритма была доступна. Отмеченные интервалы основаны на 60-секундных акустических окнах; отсутствие отметок не исключает события."
-              : night.rhythmModelAvailable === false
-                ? "Контекстная модель ритма не была доступна; эта запись не проверена этой моделью."
-                : "Доступность контекстной модели ритма для этой записи неизвестна."}{" "}
+            {rhythmAnalysisDescription(
+              night.rhythmModelAvailable,
+              night.duration,
+            )}{" "}
             Это экспериментальные акустические признаки, не диагностика апноэ и
             не подтверждение остановки дыхания.
           </p>
@@ -5936,8 +6032,13 @@ function NightDetail({
             </p>
           )}
           <p className="snore-disclaimer">
-            YAMNet by Google (Apache 2.0); названия классов AudioSet (CC BY-SA
-            4.0). Отметки могут ошибаться: оценка модели — не вероятность и не
+            {modelAttribution.yamnetCredit && (
+              <>
+                YAMNet by Google (Apache 2.0); названия классов AudioSet (CC
+                BY-SA 4.0).{" "}
+              </>
+            )}
+            Отметки могут ошибаться: оценка модели — не вероятность и не
             медицинский вывод.
           </p>
           <p className="sleep-safety-note">

@@ -150,4 +150,82 @@ final class NightStorageBoundaryTests: XCTestCase {
         XCTAssertEqual(value["chunks"] as? Int, 1)
         XCTAssertNil(value["error"])
     }
+    func testStoppedMarkerDetectsMissingFinalChunkWithoutDisbandingPrefix() throws {
+        try session { store, id, _ in
+            let first = bytes(NightWav.payloadLimit)
+            try store.commit(id, index: 0, pcm: first)
+            try store.commit(id, index: 1, pcm: bytes(64))
+            let marker = Data("{\"state\":\"stopped\",\"committedChunks\":2,\"committedFrames\":\(NightWav.framesPerChunk + 32)}".utf8)
+            try marker.write(to: store.directory(id).appendingPathComponent("session.json"))
+            try FileManager.default.removeItem(at: store.directory(id).appendingPathComponent("0001.wav"))
+            let recovered = try store.recover(id)
+            XCTAssertEqual(recovered.state, "error")
+            XCTAssertEqual(recovered.chunks, 1)
+            XCTAssertEqual(recovered.frames, NightWav.framesPerChunk)
+            XCTAssertNotNil(recovered.error)
+            XCTAssertEqual(try store.read(id, index: 0).0, try NightWav.encode(first))
+            XCTAssertEqual(try store.recover(id).state, "error")
+        }
+    }
+
+    func testStoppedMarkerDetectsShortenedButCanonicalFinalChunk() throws {
+        try session { store, id, _ in
+            try store.commit(id, index: 0, pcm: bytes(64))
+            try Data("{\"state\":\"stopped\",\"committedChunks\":1,\"committedFrames\":33}".utf8)
+                .write(to: store.directory(id).appendingPathComponent("session.json"))
+            let recovered = try store.recover(id)
+            XCTAssertEqual(recovered.state, "error")
+            XCTAssertEqual(recovered.frames, 32)
+            XCTAssertEqual(try store.read(id, index: 0).1, 32)
+        }
+    }
+
+    func testStoppedMarkerRejectsIncompleteCommittedMetadata() throws {
+        try session { store, id, _ in
+            try store.commit(id, index: 0, pcm: bytes(64))
+            try Data("{\"state\":\"stopped\",\"committedChunks\":1}".utf8)
+                .write(to: store.directory(id).appendingPathComponent("session.json"))
+            XCTAssertEqual(try store.recover(id).state, "error")
+            XCTAssertEqual(try store.read(id, index: 0).1, 32)
+        }
+    }
+
+    func testStoppedMarkerWithExplicitErrorCannotBeAdvertisedComplete() throws {
+        try session { store, id, _ in
+            try store.commit(id, index: 0, pcm: bytes(64))
+            try store.writeManifest(id, NightManifest(state: "stopped", error: "fixture interrupted"))
+            let recovered = try store.recover(id)
+            XCTAssertEqual(recovered.state, "error")
+            XCTAssertEqual(recovered.error, "fixture interrupted")
+            XCTAssertEqual(recovered.frames, 32)
+        }
+    }
+
+    func testStoppedMarkerWithMatchingCommittedMetadataRemainsComplete() throws {
+        try session { store, id, _ in
+            try store.commit(id, index: 0, pcm: bytes(64))
+            try Data("{\"state\":\"stopped\",\"committedChunks\":1,\"committedFrames\":32}".utf8)
+                .write(to: store.directory(id).appendingPathComponent("session.json"))
+            let recovered = try store.recover(id)
+            XCTAssertEqual(recovered.state, "stopped")
+            XCTAssertEqual(recovered.chunks, 1)
+            XCTAssertEqual(recovered.frames, 32)
+            XCTAssertNil(recovered.error)
+            XCTAssertEqual(try store.recover(id).state, "stopped")
+        }
+    }
+
+    func testTerminalMarkerRoundtripRecordsExpectedCommittedLength() throws {
+        try session { store, id, _ in
+            try store.commit(id, index: 0, pcm: bytes(64))
+            try store.writeManifest(id, NightManifest(state: "stopped", error: nil,
+                committedChunks: 1, committedFrames: 32))
+            let marker = try JSONDecoder().decode(NightManifest.self,
+                from: Data(contentsOf: store.directory(id).appendingPathComponent("session.json")))
+            XCTAssertEqual(marker.committedChunks, 1)
+            XCTAssertEqual(marker.committedFrames, 32)
+            XCTAssertEqual(try store.recover(id).state, "stopped")
+        }
+    }
+
 }

@@ -46,3 +46,27 @@ test("every Android candidate is verified before a stable or ephemeral QA artifa
     /android-arm64-debug-apk-\$\{\{ steps\.qa-signature\.outputs\.mode \}\}/,
   );
 });
+
+test("mobile QA frontend, Android and iOS use the same Node 24 runtime as desktop QA", () => {
+  const mobileVersions = [
+    ...workflow.matchAll(
+      /uses: actions\/setup-node@[^\n]+[\s\S]*?node-version:\s*(\d+)\s*$/gm,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual(mobileVersions, ["24", "24", "24"]);
+  const desktop = readFileSync(".github/workflows/desktop-release.yml", "utf8");
+  const desktopVersions = [
+    ...desktop.matchAll(/node-version:\s*([^\n]+)/g),
+  ].map((match) => match[1]);
+  assert.ok(
+    desktopVersions.length >= 3,
+    "all desktop QA jobs must declare a Node runtime",
+  );
+  assert.ok(
+    desktopVersions.every(
+      (version) =>
+        version.trim() === "24" || version.includes("inputs.qa_beta && '24'"),
+    ),
+  );
+  assert.doesNotMatch(workflow, /cancel-in-progress:\s*true/);
+});

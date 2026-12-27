@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -30,9 +31,10 @@ class NightRecorderService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            session?.stopRequested = true
-            NightState.active?.stopRequested = true
-            if (worker == null) stopSelf()
+            val active = NightState.active
+            NightState.requestNotificationStop(intent.getStringExtra(EXTRA_SESSION))
+            // A stale notification must not cancel an active or queued start.
+            if (worker == null && (active == null || active.finished.count == 0L)) stopSelf(startId)
             return START_NOT_STICKY
         }
         val requested = NightState.active
@@ -43,7 +45,7 @@ class NightRecorderService : Service() {
         }
         session = requested
         try {
-            val notification = makeNotification()
+            val notification = makeNotification(requested.id)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             } else {
@@ -57,7 +59,7 @@ class NightRecorderService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun makeNotification(): Notification {
+    private fun makeNotification(sessionId: String): Notification {
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(NotificationChannel(
@@ -68,7 +70,11 @@ class NightRecorderService : Service() {
             })
         }
         val stop = PendingIntent.getService(this, 1, Intent(this, NightRecorderService::class.java)
-            .setAction(ACTION_STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            .setAction(ACTION_STOP)
+            // Extras don't contribute to PendingIntent identity: bind the
+            // immutable action to this session using unique intent data too.
+            .setData(Uri.fromParts("night-recorder", sessionId, null))
+            .putExtra(EXTRA_SESSION, sessionId), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("ХрапаНет: запись звука")
@@ -101,6 +107,8 @@ class NightRecorderService : Service() {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "night-recorder:active")
             wakeLock.setReferenceCounted(false)
             wakeLock.acquire(12L * 60 * 60 * 1000 + 30000)
+            // Permission/notification stop may have arrived while opening AudioRecord.
+            if (s.stopRequested) return
             audio.startRecording()
             check(audio.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             s.recording = true

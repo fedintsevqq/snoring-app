@@ -1162,7 +1162,7 @@ test("an in-progress recording cannot be deleted and history refreshes after ano
     await act(async () => {
       window.dispatchEvent(new dom.window.Event("focus"));
     });
-    await screen.findByText("Аудио готово");
+    await screen.findByText("Запись завершена");
     assert.equal(deleteButton.hasAttribute("disabled"), false);
   } finally {
     view.unmount();
@@ -1175,10 +1175,22 @@ test("an open night closes and releases its audio URL when another tab deletes i
   const { act } = await import("@testing-library/react");
   const { render, screen, waitFor, userEvent, Home, store } = await ui();
   const night = makeNight("deleted-in-another-tab", Date.now(), "ready");
-  await store.createRecording(night);
+  const fixture = new Blob(["synthetic audio for URL lifecycle"], {
+    type: "audio/webm",
+  });
+  await store.createRecording({ ...night, status: "recording", size: 0 });
+  await store.savePart(night.id, 0, fixture, night.duration);
+  await store.finishRecording({ ...night, size: fixture.size });
   const revoked: string[] = [];
+  const created: string[] = [];
   const originalRevoke = URL.revokeObjectURL;
+  const originalCreate = URL.createObjectURL;
   URL.revokeObjectURL = (url: string) => revoked.push(url);
+  URL.createObjectURL = (blob: Blob | MediaSource) => {
+    const url = originalCreate(blob);
+    created.push(url);
+    return url;
+  };
   await prepareSettings(store);
   const user = userEvent.setup();
   const view = render(React.createElement(Home));
@@ -1188,6 +1200,9 @@ test("an open night closes and releases its audio URL when another tab deletes i
       screen.getAllByRole("button", { name: "Открыть запись" })[0],
     );
     await screen.findByRole("dialog");
+    await waitFor(() =>
+      assert.deepEqual(created, ["blob:https://xrapa.test/report"]),
+    );
     await store.removeRecording(night.id);
     await act(async () => {
       window.dispatchEvent(new dom.window.Event("focus"));
@@ -1199,6 +1214,7 @@ test("an open night closes and releases its audio URL when another tab deletes i
   } finally {
     view.unmount();
     URL.revokeObjectURL = originalRevoke;
+    URL.createObjectURL = originalCreate;
     await clearTestDatabase();
   }
 });
@@ -1330,8 +1346,8 @@ test("history search, date/status filters and CSV export work together", async (
     await user.type(search, "тихий");
     await screen.findByText(/Показано 1 из 2/);
     assert.equal(
-      screen.getByText(/Аудио готово/).textContent?.trim(),
-      "Аудио готово",
+      screen.getByText(/Запись завершена/).textContent?.trim(),
+      "Запись завершена",
     );
     assert.equal(screen.queryByText(/Восстановлена/), null);
 
@@ -2049,6 +2065,7 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
       enumerateDevices: async () => [],
     },
   });
+  let emitAudio = true;
   class MockMediaRecorder {
     static isTypeSupported() {
       return true;
@@ -2070,9 +2087,10 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     stop() {
       if (this.state === "inactive") return;
       this.state = "inactive";
-      this.ondataavailable?.({
-        data: new Blob(["night-audio"], { type: this.mimeType }),
-      } as BlobEvent);
+      if (emitAudio)
+        this.ondataavailable?.({
+          data: new Blob(["night-audio"], { type: this.mimeType }),
+        } as BlobEvent);
       this.onstop?.();
     }
   }
@@ -2253,6 +2271,12 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     await user.click(screen.getByRole("button", { name: /Завершить ночь/ }));
     await screen.findByText(/Ночь сохранена на этом устройстве/);
 
+    await waitFor(() =>
+      assert.equal(
+        view.container.querySelector(".record-clock")?.textContent?.trim(),
+        "00:00:00",
+      ),
+    );
     const [night] = await store.listRecordings();
     assert.ok(night);
     assert.deepEqual(
@@ -2273,6 +2297,25 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
       "night-audio",
     );
     assert.equal(stoppedTracks, 1);
+
+    // A recorder that emits no nonempty audio chunks must never be shown as ready.
+    emitAudio = false;
+    await user.click(screen.getByRole("button", { name: /Начать запись/ }));
+    await screen.findByRole("dialog", { name: "Будильник" });
+    await user.click(
+      screen.getByRole("button", {
+        name: /Продолжить без изменения будильника/,
+      }),
+    );
+    await screen.findByText("ИДЁТ ЗАПИСЬ");
+    await user.click(screen.getByRole("button", { name: /Завершить ночь/ }));
+    await screen.findByText(/Запись сохранена не полностью/);
+    const records = await store.listRecordings();
+    assert.equal(records.length, 2);
+    const empty = records.find((r) => r.id !== night.id)!;
+    assert.equal(empty.status, "interrupted");
+    assert.equal(empty.size, 0);
+    assert.equal((await store.getRecordingBlob(night.id)).size, 11);
   } finally {
     Object.defineProperty(dom.window.navigator, "storage", {
       configurable: true,

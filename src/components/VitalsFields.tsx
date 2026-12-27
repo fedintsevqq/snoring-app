@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { isValidVitals, meanPressure, type Vitals } from "@/lib/bp-correlation";
 
 const measurements = [
@@ -38,6 +38,9 @@ export function VitalsFields({
 }) {
   const title = period === "evening" ? "Вечер" : "Утро";
   const hintId = useId();
+  const timeInputs = useRef<
+    Partial<Record<"time" | "time2", HTMLInputElement | null>>
+  >({});
   const invalid = !isValidVitals(value);
   const pressure = meanPressure(value);
   function update<K extends keyof Vitals>(key: K, next: Vitals[K]) {
@@ -108,29 +111,65 @@ export function VitalsFields({
         {(["time", "time2"] as const).map((key) => {
           const label = key === "time" ? "первого" : "второго";
           return (
-            <label key={key} style={{ minWidth: 0 }}>
-              Время {label} замера
-              <span className="date-time-field">
+            <div key={key} style={{ minWidth: 0 }}>
+              <label htmlFor={hintId + "-" + key}>Время {label} замера</label>
+              <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <input
-                  type="time"
-                  step={60}
+                  id={hintId + "-" + key}
+                  ref={(input) => {
+                    timeInputs.current[key] = input;
+                  }}
+                  // WebKit can paint a fictitious native time-wheel value
+                  // when type=time is empty. A text field has no such default.
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  enterKeyHint="next"
+                  maxLength={5}
+                  pattern="(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+                  placeholder="ЧЧ:ММ"
                   aria-label={title + " — время " + label + " замера"}
                   aria-describedby={hintId}
                   aria-invalid={invalid}
                   value={value[key] ?? ""}
-                  onChange={({ currentTarget }) =>
-                    update(key, currentTarget.value || undefined)
-                  }
-                  className="vitals-time-input"
-                  style={{ ...fieldStyle, colorScheme: "dark" }}
+                  onChange={({ currentTarget }) => {
+                    const raw = currentTarget.value;
+                    // The mobile numeric keyboard need not include a colon.
+                    // Keep partial/invalid entries visible; validation blocks
+                    // saving rather than silently dropping an entered value.
+                    const next = /^\d{4}$/.test(raw)
+                      ? raw.slice(0, 2) + ":" + raw.slice(2)
+                      : raw;
+                    update(key, next || undefined);
+                  }}
+                  style={{ ...fieldStyle, flex: "1 1 0%", fontSize: 16 }}
                 />
-                {!value[key] && (
-                  <span aria-hidden="true" className="empty-date-time-hint">
-                    ЧЧ:ММ
-                  </span>
+                {value[key] && (
+                  <button
+                    type="button"
+                    aria-label={
+                      title + " — очистить время " + label + " замера"
+                    }
+                    onClick={() => {
+                      update(key, undefined);
+                      timeInputs.current[key]?.focus();
+                    }}
+                    style={{
+                      flex: "none",
+                      width: 44,
+                      height: 44,
+                      border: "1px solid #52617e",
+                      borderRadius: 9,
+                      color: "#e8edff",
+                      background: "#0d1322",
+                      fontSize: 20,
+                    }}
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
                 )}
               </span>
-            </label>
+            </div>
           );
         })}
       </div>
@@ -149,7 +188,7 @@ export function VitalsFields({
           : ""}
         АД в мм рт. ст. (60–260 / 30–160), ЧСС в уд/мин (30–220). Для повторного
         замера заполните SYS 2 и DIA 2. Укажите время обоих замеров с интервалом
-        ровно в минуту.
+        ровно в минуту. Формат ЧЧ:ММ: можно ввести четыре цифры, например 0730.
         {pressure && value.sys2 !== undefined && (
           <strong style={{ display: "block" }}>
             Среднее АД — {pressure.sys.toLocaleString("ru-RU")}/
@@ -162,13 +201,10 @@ export function VitalsFields({
         <select
           aria-label={title + " — приём назначенных врачом препаратов"}
           style={{
-            width: "100%",
-            marginTop: 6,
-            background: "#0d1322",
-            color: "#e8edff",
-            border: "1px solid #52617e",
-            borderRadius: 9,
-            padding: 9,
+            ...fieldStyle,
+            minHeight: 44,
+            fontSize: 16,
+            padding: "9px 32px 9px 9px",
           }}
           value={
             value.medication === undefined

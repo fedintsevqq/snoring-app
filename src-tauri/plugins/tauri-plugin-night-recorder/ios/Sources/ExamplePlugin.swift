@@ -217,7 +217,7 @@ class ExamplePlugin: Plugin {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             let errorMessage = "Could not start native microphone recording."
             if let id = createdId, let store = store {
-                try? store.writeManifest(id, NightManifest(state: "error", error: errorMessage))
+                try? store.writeManifest(id, NightManifest(state: "error", error: errorMessage, committedChunks: 0, committedFrames: 0))
                 terminal = NightSnapshot(id: id, state: "error", chunks: 0, frames: 0, error: errorMessage)
                 invoke.resolve(terminal!.result)
             } else { invoke.resolve(failed(errorMessage).result) }
@@ -366,7 +366,8 @@ class ExamplePlugin: Plugin {
         night.pending.removeAll()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         var state = night.error == nil ? "stopped" : "error"
-        do { try night.store.writeManifest(night.id, NightManifest(state: state, error: night.error)) }
+        do { try night.store.writeManifest(night.id, NightManifest(state: state, error: night.error,
+            committedChunks: night.chunks, committedFrames: night.committedFrames)) }
         catch { state = "error"; night.error = "Could not mark native recording complete; committed audio can be recovered." }
         let result = NightSnapshot(id: night.id, state: state, chunks: night.chunks, frames: night.committedFrames, error: night.error)
         terminal = result; active = nil

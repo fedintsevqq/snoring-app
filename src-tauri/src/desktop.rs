@@ -264,56 +264,67 @@ fn allow_display_sleep(state: State<'_, DisplayAssertion>) -> Result<(), String>
 
 fn is_valid_export_name(default_name: &str) -> bool {
     !default_name.is_empty()
+        && default_name != "."
+        && default_name != ".."
         && !default_name.contains('/')
         && !default_name.contains('\\')
         && !default_name.chars().any(char::is_control)
 }
 
-fn choose_export_path(default_name: &str) -> Result<Option<PathBuf>, String> {
-    if !is_valid_export_name(default_name) {
+// Keep dialog ownership inside the app; creating the async Cocoa dialog on the
+// main thread is required by rfd. The future resolves when its sheet closes,
+// without blocking the webview event loop.
+async fn choose_export_path(
+    window: tauri::WebviewWindow,
+    default_name: String,
+) -> Result<Option<PathBuf>, String> {
+    if !is_valid_export_name(&default_name) {
         return Err("Недопустимое имя файла экспорта".to_string());
     }
 
     #[cfg(target_os = "macos")]
     {
-        let script = r#"on run argv
-            set selectedFile to choose file name with prompt "Выберите место сохранения файла" default name (item 1 of argv)
-            return POSIX path of selectedFile
-        end run"#;
-        let output = Command::new("/usr/bin/osascript")
-            .arg("-e")
-            .arg(script)
-            .arg(default_name)
-            .output()
-            .map_err(|error| format!("Не удалось открыть диалог сохранения macOS: {error}"))?;
-        if !output.status.success() {
-            let error = String::from_utf8_lossy(&output.stderr);
-            if error.contains("(-128)") || error.contains("User canceled") {
-                return Ok(None);
+        let (sender, mut receiver) = tauri::async_runtime::channel(1);
+        let parent = window.clone();
+        window.run_on_main_thread(move || {
+            if !matches!(parent.ns_window(), Ok(handle) if !handle.is_null()) {
+                let _ = sender.try_send(Err("Окно сохранения недоступно".to_string()));
+                return;
             }
-            return Err(format!("Не удалось выбрать место сохранения: {}", error.trim()));
-        }
-        let path = String::from_utf8(output.stdout)
-            .map_err(|_| "macOS вернула некорректный путь сохранения".to_string())?;
-        let path = path.trim();
-        if path.is_empty() {
-            return Err("Не выбрана папка для сохранения".to_string());
-        }
-        Ok(Some(PathBuf::from(path)))
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_parent(&parent)
+                .set_title("Выберите место сохранения файла")
+                .set_file_name(default_name)
+                .save_file();
+            tauri::async_runtime::spawn(async move {
+                let selection = dialog.await.map(|file| file.path().to_path_buf());
+                // Keep the parent handle alive until the selection is resolved.
+                drop(parent);
+                let _ = sender.send(Ok(selection)).await;
+            });
+        }).map_err(|_| "Не удалось открыть диалог сохранения".to_string())?;
+        receiver.recv().await.ok_or_else(|| "Диалог сохранения завершился без ответа".to_string())?
     }
 
     #[cfg(not(target_os = "macos"))]
     {
-        Ok(rfd::FileDialog::new().set_title("XrapaNet - Save file").set_file_name(default_name).save_file())
+        let _ = window;
+        tauri::async_runtime::spawn_blocking(move || {
+            rfd::FileDialog::new()
+                .set_title("XrapaNet - Save file")
+                .set_file_name(default_name)
+                .save_file()
+        }).await.map_err(|error| error.to_string())
     }
 }
 
 #[tauri::command]
 async fn begin_export_file(
+    window: tauri::WebviewWindow,
     default_name: String,
     sessions: State<'_, ExportSessions>,
 ) -> Result<Option<String>, String> {
-    let selection = tauri::async_runtime::spawn_blocking(move || choose_export_path(&default_name)).await.map_err(|error| error.to_string())??;
+    let selection = choose_export_path(window, default_name).await?;
     let Some(final_path) = selection else {
         return Ok(None);
     };
@@ -487,6 +498,8 @@ mod tests {
     fn export_default_name_rejects_empty_paths_and_control_characters() {
         for name in [
             "",
+            ".",
+            "..",
             "../night.webm",
             r"..\night.webm",
             "dir/night.webm",

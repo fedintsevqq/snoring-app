@@ -1,5 +1,13 @@
 "use client";
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { toRelativeDbfs } from "@/lib/sleep-insights";
 import type { Recording } from "@/lib/recordings";
 import {
@@ -52,16 +60,22 @@ export function AudioPeakTimeline({
     [night, zoomStart, viewStart, viewEnd],
   );
   const [selected, setSelected] = useState<number | null>(null);
-  const hasSignal = bins.some((b) => b.clip);
-  const sorted = bins
-    .map((b, i) => ({ b, i }))
-    .filter(({ b }) => b.clip)
-    .sort(
-      (a, b) =>
-        Number(!!b.b.event) - Number(!!a.b.event) ||
-        (b.b.event ? (b.b.snorePeak ?? -1) : (b.b.peak ?? -1)) -
-          (a.b.event ? (a.b.snorePeak ?? -1) : (a.b.peak ?? -1)),
-    );
+  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const graphRef = useRef<HTMLDivElement>(null);
+  const hintId = useId();
+  const listId = useId();
+  const playable = bins.map((b, i) => ({ b, i })).filter(({ b }) => b.clip);
+  const hasSignal = playable.length > 0;
+  const focusIndex = enabled
+    ? (playable.find(({ i }) => i === focusedIndex)?.i ?? playable[0]?.i)
+    : undefined;
+  const sorted = [...playable].sort(
+    (a, b) =>
+      Number(!!b.b.event) - Number(!!a.b.event) ||
+      (b.b.event ? (b.b.snorePeak ?? -1) : (b.b.peak ?? -1)) -
+        (a.b.event ? (a.b.snorePeak ?? -1) : (a.b.peak ?? -1)),
+  );
   const top = sorted
     .filter(
       ({ b }, index) =>
@@ -79,14 +93,50 @@ export function AudioPeakTimeline({
           ),
     )
     .slice(0, 6);
+  const listEntries = showAll ? playable : top;
   const play = (i: number) => {
     const bin = bins[i];
-    if (!enabled || !bin.clip) return;
+    if (!enabled || !bin?.clip) return;
     setSelected(i);
+    setFocusedIndex(i);
     onPlay(bin.clip);
+  };
+  // The graph is one keyboard stop: arrow navigation skips missing intervals.
+  // Enter/Space keep their native button behavior; navigation never plays audio.
+  const navigateGraph = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    i: number,
+  ) => {
+    if (!enabled) return;
+    const position = playable.findIndex((entry) => entry.i === i);
+    if (position < 0) return;
+    let target: number;
+    switch (event.key) {
+      case "ArrowLeft":
+        target = Math.max(0, position - 1);
+        break;
+      case "ArrowRight":
+        target = Math.min(playable.length - 1, position + 1);
+        break;
+      case "Home":
+        target = 0;
+        break;
+      case "End":
+        target = playable.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const next = playable[target].i;
+    setFocusedIndex(next);
+    graphRef.current
+      ?.querySelector<HTMLButtonElement>(`[data-bin-index="${next}"]`)
+      ?.focus();
   };
   const viewAt = (second: number) => {
     setSelected(null);
+    setFocusedIndex(null);
     setZoomStart(
       Math.max(0, Math.min(Math.max(0, night.duration - span), second)),
     );
@@ -95,6 +145,7 @@ export function AudioPeakTimeline({
     if (zoomStart !== null) {
       setZoomStart(null);
       setSelected(null);
+      setFocusedIndex(null);
     } else {
       const selectedClip = selected === null ? undefined : bins[selected]?.clip;
       const center = selectedClip
@@ -176,13 +227,19 @@ export function AudioPeakTimeline({
               </>
             )}
           </div>
+          <p id={hintId} className="peak-timeline-scroll-hint">
+            Для точного выбора увеличьте график или откройте список фрагментов.
+            Клавиатура: стрелки ←/→, Home/End; Enter или пробел — прослушать.
+          </p>
           <div
             className={`peak-timeline-scroll ${zoomStart !== null ? "is-zoomed" : ""}`}
           >
             <div
+              ref={graphRef}
               className="peak-timeline-bars"
               role="group"
               aria-label="Интерактивный график уровня звука"
+              aria-describedby={hintId}
               style={{ "--bin-count": bins.length } as CSSProperties}
             >
               {bins.map((bin, i) => (
@@ -191,7 +248,11 @@ export function AudioPeakTimeline({
                   key={`${bin.startSecond}-${i}`}
                   className={`peak-timeline-bin ${timelineSeverity(bin)} ${selected === i ? "is-selected" : ""} ${current >= bin.startSecond && current < bin.endSecond ? "is-current" : ""}`}
                   data-has-signal={bin.peak !== null ? "true" : undefined}
+                  data-bin-index={i}
                   disabled={!enabled || !bin.clip}
+                  tabIndex={i === focusIndex ? 0 : -1}
+                  onFocus={() => setFocusedIndex(i)}
+                  onKeyDown={(event) => navigateGraph(event, i)}
                   aria-pressed={selected === i}
                   aria-label={`${bin.event ? "Прослушать предполагаемый эпизод" : "Прослушать"}: ${timelineLabel(bin, night)}`}
                   title={timelineLabel(bin, night)}
@@ -256,24 +317,43 @@ export function AudioPeakTimeline({
       </div>
       {top.length > 0 && (
         <div className="peak-timeline-list">
-          <h4>Выраженные пики и метки</h4>
-          {top.map(({ b, i }) => (
+          <h4>
+            {showAll
+              ? "Доступные фрагменты по времени"
+              : "Выраженные пики и метки"}
+          </h4>
+          {playable.length > top.length && (
             <button
               type="button"
-              key={i}
-              disabled={!enabled}
-              aria-pressed={selected === i}
-              className={`peak-list-item ${timelineSeverity(b)}`}
-              onClick={() => play(i)}
+              className="outline-button peak-timeline-list-toggle"
+              aria-expanded={showAll}
+              aria-controls={listId}
+              onClick={() => setShowAll((value) => !value)}
             >
-              <i
-                className={`timeline-swatch ${timelineSeverity(b)}`}
-                aria-hidden="true"
-              />
-              <span>{timelineLabel(b, night)}</span>
-              <span aria-hidden="true">▶</span>
+              {showAll
+                ? "Только выраженные пики"
+                : `Все доступные фрагменты (${playable.length})`}
             </button>
-          ))}
+          )}
+          <div id={listId} className="peak-timeline-list-items">
+            {listEntries.map(({ b, i }) => (
+              <button
+                type="button"
+                key={i}
+                disabled={!enabled}
+                aria-pressed={selected === i}
+                className={`peak-list-item ${timelineSeverity(b)}`}
+                onClick={() => play(i)}
+              >
+                <i
+                  className={`timeline-swatch ${timelineSeverity(b)}`}
+                  aria-hidden="true"
+                />
+                <span>{timelineLabel(b, night)}</span>
+                <span aria-hidden="true">▶</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </section>

@@ -126,25 +126,42 @@ internal class NightStorage(private val root: File) {
         recoveredPrefix = null
         val marker = File(dir, "finished")
         val trustedMarker = regularChild(marker)
-        val priorError = if (!directChild(marker, dir) || (marker.exists() && !trustedMarker)) {
-            "recording_interrupted_invalid_marker"
-        } else if (trustedMarker) {
-            require(marker.length() <= 128) { "invalid_status" }
-            val state = marker.readText()
-            if (state == "stopped") null
-            else state.takeUnless { it.isBlank() } ?: "recording_interrupted_invalid_marker"
-        } else {
+        // A corrupt status file describes the session, not the audio. Bound
+        // the read and reject malformed status without hiding committed data.
+        val state = if (trustedMarker) runCatching {
+            RandomAccessFile(marker, "r").use { input ->
+                val length = input.length()
+                if (length !in 1L..128L) null else {
+                    val bytes = ByteArray(length.toInt())
+                    input.readFully(bytes)
+                    String(bytes, Charsets.UTF_8).takeUnless { it.isBlank() }
+                }
+            }
+        }.getOrNull() else null
+        var priorError = when {
+            state == "stopped" -> null
+            state != null -> state
+            !directChild(marker, dir) || marker.exists() -> "recording_interrupted_invalid_marker"
+            else -> "recording_interrupted"
+        }
+        var retryPartial = false
+        if (state == null) {
             val index = committedCount(id)
-            var error = "recording_interrupted"
             if (index < MAX_CHUNKS) {
                 val part = chunkFile(id, index, "part")
                 if (!directChild(part, dir) || (part.exists() && !regularChild(part))) {
-                    error = "recording_interrupted_invalid_chunk"
+                    priorError = "recording_interrupted_invalid_chunk"
                 } else if (regularChild(part)) {
-                    commit(id, index, RandomAccessFile(part, "rw"))
+                    // A failed sync/rename is retryable. Even if the latest
+                    // segment cannot be committed today, validate the prefix.
+                    // Never write a terminal marker while a partial commit is pending.
+                    try { commit(id, index, RandomAccessFile(part, "rw")) }
+                    catch (_: Exception) {
+                        priorError = "recording_interrupted_partial_commit_failed"
+                        retryPartial = true
+                    }
                 }
             }
-            error
         }
 
         // Validate lengths and canonical WAV headers, even after a clean
@@ -175,7 +192,7 @@ internal class NightStorage(private val root: File) {
         val error = if (valid != wavFiles) "recording_interrupted_invalid_chunk" else priorError
         // Do not remove evidence or valid prefix on corruption. A failed
         // manifest update must not hide the recoverable audio either.
-        if (!trustedMarker || error != priorError) runCatching { finish(id, error) }
+        if (!retryPartial && (!trustedMarker || error != priorError)) runCatching { finish(id, error) }
         return error
     }
     fun discard(id: String) {
@@ -217,4 +234,13 @@ internal class NightSession(val id: String) {
 
 internal object NightState {
     @Volatile var active: NightSession? = null
+
+    /** PendingIntent delivery can lag behind a completed/discarded session. */
+    fun requestNotificationStop(sessionId: String?): Boolean = synchronized(this) {
+        val current = active
+        if (sessionId == null || current == null || current.id != sessionId ||
+            current.finished.count == 0L) return@synchronized false
+        current.stopRequested = true
+        true
+    }
 }

@@ -15,6 +15,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "=0.18.0", default-features = false }
+
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 rfd = "0.15"
 

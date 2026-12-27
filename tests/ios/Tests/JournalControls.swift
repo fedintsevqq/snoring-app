@@ -247,10 +247,13 @@ final class JournalControls: XCTestCase {
 
     private func valueOf(_ control: XCUIElement) -> String {
         let value = control.value as? String ?? ""
-        return value == control.placeholderValue ? "" : value
+        // WKWebView versions may expose placeholder text through value
+        // without assigning a separate placeholderValue accessibility property.
+        let emptyTime = control.label.contains(" — время ") && value == "ЧЧ:ММ"
+        return value == control.placeholderValue || emptyTime ? "" : value
     }
 
-    private func replaceText(_ app: XCUIApplication, label: String, value: String) throws {
+    private func replaceText(_ app: XCUIApplication, label: String, value: String, expected: String? = nil) throws {
         let control = try textControl(app, label)
         let before = valueOf(control)
         try require(before.count <= 1000, "Unexpected long fixture value at \(label)")
@@ -259,7 +262,7 @@ final class JournalControls: XCTestCase {
             control.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: before.count))
         }
         if !value.isEmpty { control.typeText(value) }
-        try require(valueOf(control) == value, "Input not updated at \(label)")
+        try require(valueOf(control) == (expected ?? value), "Input not updated at \(label)")
     }
 
     private func finishKeyboard(_ app: XCUIApplication) {
@@ -272,8 +275,8 @@ final class JournalControls: XCTestCase {
     func testMorningEveningPrimaryVitalsValidationAndPersistence() throws {
         var app = try launch()
         try openFixture(app)
-        // The second measurements depend on native time pickers; this scenario verifies
-        // simple measured values and invalid input, leaving paired timestamp editing to QA.
+        // Paired timestamps have their own synthetic text-entry/clear scenario below.
+        // This scenario verifies primary values, validation and persistence.
         try replaceText(app, label: "Утро — SYS", value: "59")
         let saveButton = app.buttons["Сохранить заметку"]
         try require(saveButton.exists && !saveButton.isEnabled, "Below-range SYS must disable save")
@@ -296,24 +299,80 @@ final class JournalControls: XCTestCase {
         screenshot(app, "primary_vitals_persisted")
     }
 
-    func testTimeAndSecondaryFieldsExistWithoutPretendingPickerInput() throws {
+    private func verifyEmptyTime(_ control: XCUIElement, label: String) throws {
+        let rawValue = control.value as? String ?? ""
+        try require(control.placeholderValue == "ЧЧ:ММ" || rawValue == "ЧЧ:ММ",
+                    "Expected the explicit empty time placeholder at \(label)")
+        try require(valueOf(control).isEmpty,
+                    "Optional time unexpectedly contains a value at \(label): \(rawValue)")
+    }
+
+    private func clearTime(_ app: XCUIApplication, period: String, measurement: String) throws {
+        let label = "\(period) — время \(measurement) замера"
+        let control = try textControl(app, label)
+        let clear = app.buttons["\(period) — очистить время \(measurement) замера"]
+        if !valueOf(control).isEmpty {
+            try show(app, clear, label: clear.label)
+            try require(clear.isEnabled, "Explicit clear control is disabled for \(label)")
+            clear.tap()
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: clear)
+            try require(XCTWaiter.wait(for: [gone], timeout: 5) == .completed,
+                        "Clear action did not remove the selected value at \(label)")
+        }
+        try verifyEmptyTime(control, label: label)
+        try require(!clear.exists, "Empty field should not have a clear action: \(label)")
+    }
+
+    func testOptionalTimeTextEntryAndClearOnSyntheticFixture() throws {
         let app = try launch()
         try openFixture(app)
+        // The fixture is uniquely bound by duration/restored status before any edit.
+        // This exercise never saves the temporary synthetic paired measurements.
+        let save = app.buttons["Сохранить заметку"]
         for period in ["Утро", "Вечер"] {
             for metric in ["SYS 2", "DIA 2"] {
                 let control = try textControl(app, "\(period) — \(metric)")
                 try require(control.isEnabled, "Secondary measurement not available")
             }
-            // The successful Smoke used Other controls for native time input.
-            let first = app.otherElements["\(period) — время первого замера"]
-            let second = app.otherElements["\(period) — время второго замера"]
-            try show(app, first, label: "\(period) first time")
-            try require(second.exists && first.isEnabled && second.isEnabled, "Native time controls unavailable")
+            try clearTime(app, period: period, measurement: "первого")
+            try clearTime(app, period: period, measurement: "второго")
+            let firstLabel = "\(period) — время первого замера"
+            let secondLabel = "\(period) — время второго замера"
+            let first = try textControl(app, firstLabel)
+            let second = try textControl(app, secondLabel)
+            try require(first.isEnabled && second.isEnabled, "Optional text times unavailable")
             try require(first.frame.maxX <= second.frame.minX, "Time controls overlap: \(period)")
-            screenshot(app, "\(period)_paired_vitals_layout")
+            screenshot(app, "\(period)_empty_time_placeholders")
+
+            try replaceText(app, label: "\(period) — SYS", value: "120")
+            try replaceText(app, label: "\(period) — DIA", value: "80")
+            try replaceText(app, label: "\(period) — SYS 2", value: "124")
+            try replaceText(app, label: "\(period) — DIA 2", value: "82")
+            // The numeric keyboard needs only digits; the app inserts the colon.
+            let prefix = period == "Утро" ? "07" : "22"
+            try replaceText(app, label: firstLabel, value: prefix + "30", expected: prefix + ":30")
+            try replaceText(app, label: secondLabel, value: prefix + "33", expected: prefix + ":33")
+            try require(save.exists && !save.isEnabled,
+                        "Invalid three-minute interval must disable save: \(period)")
+            try replaceText(app, label: secondLabel, value: prefix + "31", expected: prefix + ":31")
+            try require(valueOf(first) == prefix + ":30" && valueOf(second) == prefix + ":31",
+                        "Selected times differ from the explicit input: \(period)")
+            finishKeyboard(app)
+            screenshot(app, "\(period)_selected_time_values")
         }
-        // Opening/setting both native wheel values and validating the one-minute interval
-        // is intentionally NOT asserted here; paired time picker interaction remains PENDING.
+        try require(save.isEnabled, "Valid paired measurements in both periods must enable save")
+        for period in ["Утро", "Вечер"] {
+            try clearTime(app, period: period, measurement: "второго")
+            let first = try textControl(app, "\(period) — время первого замера")
+            try require(!valueOf(first).isEmpty, "Clearing second measurement changed the first")
+            try require(!save.isEnabled, "Missing paired time must disable save")
+            try clearTime(app, period: period, measurement: "первого")
+            finishKeyboard(app)
+            screenshot(app, "\(period)_cleared_time_placeholders")
+        }
+        // Discard the unsaved editor by terminating the fixture app. No user
+        // recording or diary data is selected, written, exported or deleted.
+        app.terminate()
     }
 
     func testJournalNotesAndRestRatingSaveAndReopen() throws {

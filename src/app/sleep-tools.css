@@ -174,23 +174,25 @@
 .night-metric-grid > div {
   min-width: 0;
   padding: 12px;
-  border: 1px solid #e9ece4;
-  border-radius: 10px;
-  background: #fafbf7;
+  border: 1px solid #343d56;
+  border-radius: 12px;
+  background: #171e31;
+  overflow-wrap: anywhere;
 }
 
 .night-metric-grid span {
   display: block;
-  color: #7d897f;
-  font-size: 9px;
-  line-height: 1.45;
+  color: #c6d0e7;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .night-metric-grid b {
   display: block;
   margin-top: 6px;
-  color: #315b43;
-  font-size: 15px;
+  color: #eef0ff;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
 }
 
 .profile-onboarding-backdrop {
@@ -1073,6 +1075,7 @@
 
 .peak-timeline {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
   margin: 14px 0;
@@ -1100,6 +1103,7 @@
 }
 .peak-timeline-toolbar button {
   min-height: 44px;
+  min-width: 44px;
 }
 .peak-timeline-legend {
   display: flex;
@@ -1169,8 +1173,11 @@
   margin: 0;
 }
 .peak-timeline-scroll {
+  min-width: 0;
+  width: 100%;
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-inline: contain;
 }
 .peak-timeline-bars {
   display: grid;
@@ -1218,6 +1225,11 @@
 .peak-timeline-bin.is-current {
   border-color: #b6a4ff;
 }
+.peak-timeline-bin:focus-visible {
+  outline: 2px solid #b6a4ff;
+  outline-offset: -2px;
+  scroll-margin-inline: 4px;
+}
 .peak-timeline-bin:disabled {
   opacity: 0.35;
 }
@@ -1227,8 +1239,11 @@
   font-size: 11px;
   color: #aab7d2;
 }
-.peak-timeline-list {
+.peak-timeline-list,
+.peak-timeline-list-items {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 8px;
 }
 .peak-timeline-list button {
@@ -1264,18 +1279,21 @@
   border-radius: 12px;
   padding: 8px;
 }
+/* The full-night overview remains compact for context; enlarged bins and the
+   exact-clip list provide precise 48px touch targets without page overflow. */
 .peak-timeline-scroll.is-zoomed .peak-timeline-bars {
-  grid-template-columns: repeat(var(--bin-count), minmax(24px, 1fr));
-  min-width: max(100%, calc(var(--bin-count) * 26px));
+  grid-template-columns: repeat(var(--bin-count), minmax(48px, 1fr));
+  min-width: max(100%, calc(var(--bin-count) * 50px));
   gap: 2px;
 }
-@media (pointer: coarse) {
-  .peak-timeline-scroll.is-zoomed .peak-timeline-bin {
-    min-width: 44px;
-  }
-  .peak-timeline-scroll.is-zoomed .peak-timeline-bars {
-    grid-template-columns: repeat(var(--bin-count), minmax(44px, 1fr));
-    min-width: max(100%, calc(var(--bin-count) * 46px));
+.peak-timeline-scroll.is-zoomed .peak-timeline-bin {
+  min-width: 48px;
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .peak-timeline-toolbar button,
+  .peak-timeline-list button {
+    min-width: 48px;
+    min-height: 48px;
   }
 }
 

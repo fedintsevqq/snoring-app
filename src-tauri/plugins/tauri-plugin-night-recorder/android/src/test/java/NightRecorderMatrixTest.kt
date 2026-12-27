@@ -227,10 +227,15 @@ class NightRecorderMatrixTest(
                     assertEquals("microphone_interrupted", storage.recover(id))
                 }
             }
-            add("Overlong terminal marker is rejected") { root ->
+            add("Overlong terminal marker is rejected without hiding valid audio") { root ->
                 withSession(root) { storage, id ->
+                    val payload = pcm(64)
+                    commit(storage, id, 0, payload)
                     File(storage.sessionDir(id), "finished").writeText("x".repeat(129))
-                    assertThrows(IllegalArgumentException::class.java) { storage.recover(id) }
+                    assertEquals("recording_interrupted_invalid_marker", storage.recover(id))
+                    assertEquals(1, storage.count(id))
+                    assertEquals(2L, storage.durationMs(id))
+                    assertCanonical(storage.read(id, 0), payload)
                 }
             }
             add("Discard is idempotent and touches only allocated session directory") { root ->

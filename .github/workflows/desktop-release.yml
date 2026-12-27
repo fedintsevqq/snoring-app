@@ -187,7 +187,7 @@ jobs:
         if: inputs.qa_beta
         shell: bash
         run: |
-          npx tauri build --config src-tauri/security.generated.conf.json --config '{"productName":"ХрапаНет QA","identifier":"net.xrapa.hrapanet.qa","mainBinaryName":"xrapa-net-qa","bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}' --target ${{ matrix.rust_target }} --bundles dmg
+          npx tauri build --config src-tauri/security.generated.conf.json --config '{"productName":"ХрапаНет QA","identifier":"net.xrapa.hrapanet.qa","mainBinaryName":"xrapa-net-qa","bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}' --target ${{ matrix.rust_target }} --bundles app,dmg
       - name: Verify ad-hoc QA app identity and integrity (not notarized)
         if: inputs.qa_beta
         shell: bash
@@ -199,6 +199,12 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           signature="$(codesign -dv --verbose=4 "$app" 2>&1)"
           grep -qx 'Signature=adhoc' <<< "$signature"
+          # The QA app is retained because DMG-only bundling removes this intermediate.
+          test -n "$(/usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Contents/Info.plist")"
+          entitlements="$(mktemp "$RUNNER_TEMP/qa-entitlements.XXXXXX")"
+          trap 'rm -f "$entitlements"' EXIT
+          codesign -d --entitlements :- "$app" > "$entitlements"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$entitlements")" = true
           if grep -q '^Authority=' <<< "$signature"; then
             echo "QA build must not use a distribution certificate."
             exit 1

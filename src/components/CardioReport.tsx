@@ -3,7 +3,12 @@
 import { useMemo, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Printer } from "lucide-react";
-import { printLocalMobileReport } from "@/lib/mobile-print-report";
+import {
+  isNativeMacPrint,
+  printLocalMacReport,
+  printLocalMobileReport,
+  saveLocalMacReport,
+} from "@/lib/mobile-print-report";
 import { nightClockLabel } from "@/lib/audio-timeline";
 import { isNativeMobile } from "@/lib/mobile-night-recorder";
 import { Disclosure } from "./Disclosure";
@@ -445,6 +450,10 @@ export function CardioReport({
   const [days, setDays] = useState(14);
   const [printing, setPrinting] = useState(false);
   const [printError, setPrintError] = useState("");
+  const [printStatus, setPrintStatus] = useState("");
+  const [retainPrintReport, setRetainPrintReport] = useState(false);
+  const macNative = isNativeMacPrint();
+  const selector = "body > .doctor-report";
   const history = useMemo(
     () => buildCardioHistory(recordings, journals),
     [recordings, journals],
@@ -463,15 +472,39 @@ export function CardioReport({
   async function print() {
     if (printing) return;
     setPrintError("");
-    flushSync(() => setPrinting(true));
+    setPrintStatus("");
+    flushSync(() => {
+      setPrinting(true);
+      if (macNative) setRetainPrintReport(true);
+    });
     try {
-      if (isNativeMobile())
-        await printLocalMobileReport("body > .doctor-report");
+      if (isNativeMobile()) await printLocalMobileReport(selector);
+      else if (macNative) await printLocalMacReport(selector);
       else window.print();
     } catch {
       setPrintError(
-        "Не удалось открыть диалог печати. Проверьте доступность системной печати или откройте отчёт в браузере.",
+        macNative
+          ? "Не удалось открыть диалог печати. Повторите попытку или сохраните локальный HTML-отчёт."
+          : "Не удалось открыть диалог печати. Проверьте доступность системной печати или откройте отчёт в браузере.",
       );
+    } finally {
+      setPrinting(false);
+    }
+  }
+  async function saveHtml() {
+    if (printing) return;
+    setPrinting(true);
+    setPrintStatus("");
+    try {
+      const saved = await saveLocalMacReport(selector);
+      if (saved) setPrintError("");
+      setPrintStatus(
+        saved
+          ? "HTML-отчёт сохранён. Откройте его для печати или сохранения в PDF."
+          : "Сохранение отменено.",
+      );
+    } catch {
+      setPrintError("Не удалось сохранить HTML-отчёт. Повторите попытку.");
     } finally {
       setPrinting(false);
     }
@@ -525,7 +558,18 @@ export function CardioReport({
         </button>
       </div>
       {printError && <p role="alert">{printError}</p>}
-      {printing &&
+      {retainPrintReport && macNative && (
+        <button
+          type="button"
+          className="outline-button"
+          disabled={printing}
+          onClick={saveHtml}
+        >
+          Сохранить отчёт (HTML)
+        </button>
+      )}
+      {printStatus && <p role="status">{printStatus}</p>}
+      {(printing || retainPrintReport) &&
         createPortal(
           <DoctorReport rows={rows} from={from} to={to} />,
           document.body,

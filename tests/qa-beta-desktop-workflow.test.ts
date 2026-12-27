@@ -143,3 +143,34 @@ test("QA beta aligns Node 24 across all desktop jobs, without changing productio
     );
   }
 });
+
+test("macOS QA retains app bundle for integrity checks after DMG packaging, but uploads DMG only", () => {
+  const mac = job("macos");
+  const qaBuild = mac.slice(
+    mac.indexOf("Build local-ad-hoc QA macOS DMG"),
+    mac.indexOf("Verify ad-hoc QA app identity"),
+  );
+  const productionBuild = mac.slice(
+    mac.indexOf("Build unsigned macOS DMG"),
+    mac.indexOf("Build local-ad-hoc QA macOS DMG"),
+  );
+  assert.match(qaBuild, /--bundles app,dmg\s*$/m);
+  assert.match(productionBuild, /--bundles dmg\s*$/m);
+  const verify = mac.slice(
+    mac.indexOf("Verify ad-hoc QA app identity"),
+    mac.indexOf("Prepare release assets and checksums"),
+  );
+  assert.match(verify, /test -d "\$app"/);
+  assert.match(verify, /CFBundleIdentifier.*net\.xrapa\.hrapanet\.qa/);
+  assert.match(verify, /codesign --verify --deep --strict/);
+  assert.match(verify, /Signature=adhoc/);
+  assert.match(verify, /codesign -d --entitlements :-/);
+  assert.match(verify, /com\.apple\.security\.device\.audio-input/);
+  assert.match(verify, /NSMicrophoneUsageDescription/);
+  const assets = mac.slice(
+    mac.indexOf("Prepare release assets and checksums"),
+    mac.indexOf("Upload installers"),
+  );
+  assert.match(assets, /bundle\/dmg -type f -name '\*\.dmg'/);
+  assert.doesNotMatch(assets, /\.app\b|bundle\/macos/);
+});

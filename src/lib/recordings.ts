@@ -188,8 +188,62 @@ type AudioPart = {
   key: string;
   recordingId: string;
   index: number;
-  data: Blob;
-};
+} & (
+  { data: Blob; mimeType?: never } | { data: ArrayBuffer; mimeType: string }
+);
+
+function audioPartSize(part: AudioPart | undefined): number {
+  return part
+    ? typeof part.mimeType === "string"
+      ? part.data.byteLength
+      : part.data.size
+    : 0;
+}
+
+function audioPartBlob(part: AudioPart): Blob {
+  return typeof part.mimeType === "string"
+    ? new Blob([part.data], { type: part.mimeType })
+    : part.data;
+}
+
+function assembleAudioParts(parts: AudioPart[], recordingMimeType = ""): Blob {
+  const chunks = parts.sort((a, b) => a.index - b.index).map(audioPartBlob);
+  const audioMime = /^audio\/[a-z0-9.+-]+(?:\s*;|$)/i;
+  const firstAudioType = chunks
+    .find((chunk) => audioMime.test(chunk.type.trim()))
+    ?.type.trim();
+  const metadata =
+    typeof recordingMimeType === "string" ? recordingMimeType.trim() : "";
+  return new Blob(chunks, {
+    type:
+      firstAudioType ?? (audioMime.test(metadata) ? metadata : "audio/webm"),
+  });
+}
+
+// Query by recording index first, with a primary-key fallback for WebKit's
+// Blob/index storage edge cases. Never scan all nights or mutate legacy rows.
+function readRecordingParts(
+  tx: IDBTransaction,
+  id: string,
+  complete: (parts: AudioPart[]) => void,
+) {
+  const store = tx.objectStore("parts");
+  const request = store.index("by-recording").getAll(IDBKeyRange.only(id));
+  request.onsuccess = () => {
+    const rows = request.result as AudioPart[];
+    if (rows.length && rows.some((part) => audioPartSize(part) > 0)) {
+      complete(rows);
+      return;
+    }
+    const fallback = store.getAll(IDBKeyRange.bound(`${id}:`, `${id}:\uffff`));
+    fallback.onsuccess = () =>
+      complete(
+        (fallback.result as AudioPart[]).filter(
+          (part) => part.recordingId === id,
+        ),
+      );
+  };
+}
 
 const DB_NAME = "hrapnet-local";
 const DB_VERSION = 3;
@@ -461,6 +515,12 @@ export const savePart = async (
   data: Blob,
   endSecond = (index + 1) * 10,
 ) => {
+  // MediaRecorder may return file-backed Blob handles. Materialize the bytes
+  // before opening an IndexedDB transaction, so WebKit cannot silently lose
+  // the external Blob backing while recording metadata still reports its size.
+  const bytes = await data.arrayBuffer();
+  if (bytes.byteLength !== data.size)
+    throw new Error("Не удалось прочитать полный аудиофрагмент.");
   const db = await openDb();
   return new Promise<void>((resolve, reject) => {
     let tx: IDBTransaction;
@@ -486,18 +546,49 @@ export const savePart = async (
         tx.abort();
         return;
       }
-      partStore.put({ key, recordingId, index, data } satisfies AudioPart);
-      row.size = Math.max(
-        0,
-        (row.size ?? 0) + data.size - (previousPart?.data.size ?? 0),
-      );
-      row.duration = Math.max(
-        row.duration ?? 0,
-        Number.isFinite(endSecond) ? Math.max(0, endSecond) : 0,
-      );
-      row.lastActivityAt = Date.now();
-      row.samples ??= [];
-      store.put(row);
+      const currentRow = row;
+      const put = partStore.put({
+        key,
+        recordingId,
+        index,
+        data: bytes,
+        mimeType: data.type,
+      } satisfies AudioPart);
+      put.onsuccess = () => {
+        const verify = partStore.get(key);
+        verify.onsuccess = () => {
+          const saved = verify.result as AudioPart | undefined;
+          const original = new Uint8Array(bytes);
+          if (
+            !saved ||
+            saved.mimeType !== data.type ||
+            audioPartSize(saved) !== bytes.byteLength ||
+            !(saved.data instanceof ArrayBuffer) ||
+            !new Uint8Array(saved.data).every(
+              (byte, offset) => byte === original[offset],
+            )
+          ) {
+            failure = new Error(
+              "Не удалось проверить сохранённый аудиофрагмент.",
+            );
+            tx.abort();
+            return;
+          }
+          currentRow.size = Math.max(
+            0,
+            (currentRow.size ?? 0) +
+              bytes.byteLength -
+              audioPartSize(previousPart),
+          );
+          currentRow.duration = Math.max(
+            currentRow.duration ?? 0,
+            Number.isFinite(endSecond) ? Math.max(0, endSecond) : 0,
+          );
+          currentRow.lastActivityAt = Date.now();
+          currentRow.samples ??= [];
+          store.put(currentRow);
+        };
+      };
     };
     const get = store.get(recordingId);
     get.onsuccess = () => {
@@ -609,6 +700,11 @@ export const finishRecording = (recording: Recording) =>
         : undefined;
     return {
       ...recording,
+      snoreAnalysisModelVersion:
+        recording.snoreAnalysisModelVersion &&
+        LIVE_DETECTOR_VERSIONS.has(recording.snoreAnalysisModelVersion)
+          ? recording.snoreAnalysisModelVersion
+          : stored.snoreAnalysisModelVersion,
       bedroomMode: normalizeBedroomMode(stored.bedroomMode),
       recoveryPending: false,
       ...(snoreEvents ? { snoreEvents } : {}),
@@ -808,9 +904,19 @@ export function saveRecordingBiometrics(
   }));
 }
 
+// Versions emitted by the verified detector branches, not marketing names or
+// caller-supplied arbitrary identities. Missing historical identity stays unknown.
+const LIVE_DETECTOR_VERSIONS = new Set([
+  "v6.2",
+  "v5-clinical",
+  "approved-snore-head-v4",
+  "yamnet-audioset-fallback",
+]);
+
 export function updateSnoreAnalysisStatus(
   recordingId: string,
   status: SnoreAnalysisStatus,
+  modelVersion?: string,
 ) {
   return updateRecording(recordingId, (row) => {
     if (
@@ -818,7 +924,15 @@ export function updateSnoreAnalysisStatus(
       (row.status !== "recording" || row.snoreAnalysisStatus === "incomplete")
     )
       return row;
-    return { ...row, snoreAnalysisStatus: status };
+    return {
+      ...row,
+      snoreAnalysisStatus: status,
+      ...(status === "ready" &&
+      typeof modelVersion === "string" &&
+      LIVE_DETECTOR_VERSIONS.has(modelVersion)
+        ? { snoreAnalysisModelVersion: modelVersion }
+        : {}),
+    };
   });
 }
 const validTimestamp = (value: number | undefined) =>
@@ -1274,14 +1388,14 @@ export async function getRecordingBlob(id: string): Promise<Blob> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("parts", "readonly");
-    const request = tx.objectStore("parts").index("by-recording").getAll(id);
-    request.onsuccess = () => {
-      const chunks = (request.result as AudioPart[])
-        .sort((a, b) => a.index - b.index)
-        .map((part) => part.data);
-      resolve(new Blob(chunks, { type: chunks[0]?.type || "audio/webm" }));
+    let parts: AudioPart[] = [];
+    readRecordingParts(tx, id, (rows) => {
+      parts = rows;
+    });
+    tx.oncomplete = () => {
+      db.close();
+      resolve(assembleAudioParts(parts));
     };
-    tx.oncomplete = () => db.close();
     tx.onerror = () => {
       db.close();
       reject(tx.error);
@@ -1289,10 +1403,6 @@ export async function getRecordingBlob(id: string): Promise<Blob> {
     tx.onabort = () => {
       db.close();
       reject(tx.error ?? new Error("Чтение аудиозаписи прервано."));
-    };
-    request.onerror = () => {
-      db.close();
-      reject(request.error);
     };
   });
 }
@@ -2030,10 +2140,6 @@ export async function exportRecording(id: string) {
   }>((resolve, reject) => {
     const tx = db.transaction(["recordings", "parts", "journal"], "readonly");
     const recordingRequest = tx.objectStore("recordings").get(id);
-    const partsRequest = tx
-      .objectStore("parts")
-      .index("by-recording")
-      .getAll(id);
     const journalRequest = tx.objectStore("journal").get(id);
     let recording: Recording | undefined;
     let parts: AudioPart[] = [];
@@ -2042,9 +2148,9 @@ export async function exportRecording(id: string) {
       if (recordingRequest.result)
         recording = normalizeRecording(recordingRequest.result);
     };
-    partsRequest.onsuccess = () => {
-      parts = partsRequest.result as AudioPart[];
-    };
+    readRecordingParts(tx, id, (rows) => {
+      parts = rows;
+    });
     journalRequest.onsuccess = () => {
       journal = normalizeJournal(journalRequest.result, id);
     };
@@ -2054,28 +2160,26 @@ export async function exportRecording(id: string) {
         reject(new Error("Запись не найдена."));
         return;
       }
-      const chunks = parts
-        .sort((left, right) => left.index - right.index)
-        .map((part) => part.data);
-      const audioMime = /^audio\/[a-z0-9.+-]+(?:\s*;|$)/i;
-      const firstAudioPartMimeType = chunks
-        .find((chunk) => audioMime.test(chunk.type.trim()))
-        ?.type.trim();
-      const recordingMimeType =
-        typeof recording.mimeType === "string" ? recording.mimeType.trim() : "";
-      const blobMimeType =
-        firstAudioPartMimeType ??
-        (audioMime.test(recordingMimeType) ? recordingMimeType : "audio/webm");
+      const blob = assembleAudioParts(parts, recording.mimeType);
+      if (recording.size > 0 && !blob.size) {
+        reject(
+          new Error(
+            "Сохранённые аудиофрагменты недоступны, хотя метаданные записи сохранились.",
+          ),
+        );
+        return;
+      }
       resolve({
         recording: stripBedroomExport(recording),
-        blob: new Blob(chunks, { type: blobMimeType }),
+        blob,
         journal,
       });
     };
     tx.onerror = () => {
       db.close();
       reject(
-        tx.error ?? new Error("Не удалось прочитать запись для экспорта."),
+        tx.error ??
+          new Error("Чтение записи для экспорта прервано или недоступно."),
       );
     };
     tx.onabort = () => {
@@ -2121,7 +2225,7 @@ export async function getNativeImportPart(recordingId: string, index: number) {
     (tx) => tx.objectStore("parts").get(`${recordingId}:${index}`),
     "readonly",
   );
-  return part?.data;
+  return part ? audioPartBlob(part) : undefined;
 }
 export async function commitNativeImport(recording: Recording, header: Blob) {
   const db = await openDb();

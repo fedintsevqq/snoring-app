@@ -124,6 +124,49 @@ class NightStorageBoundaryTests {
         assertEquals("stopped", outside.readText())
     }
 
+    @Test fun failedPartialCommitStillExposesValidPrefixAndRemainsRetryable() = session { storage, id, root ->
+        commit(storage, id, 0, SEGMENT_BYTES)
+        storage.createChunk(id, 1).use { it.write(ByteArray(64) { 37 }) }
+        val blockedTarget = File(storage.sessionDir(id), "1.wav").apply { mkdir() }
+        // Deterministic rename failure, analogous to I/O/storage failure while
+        // recovering the interrupted segment. The full prefix is still valid.
+        assertNotNull(storage.recover(id))
+        assertEquals(1, storage.count(id))
+        assertEquals(60_000L, storage.durationMs(id))
+        assertEquals(HEADER_BYTES + SEGMENT_BYTES, storage.read(id, 0).size)
+        assertTrue(File(storage.sessionDir(id), "1.part").isFile)
+        assertFalse(File(storage.sessionDir(id), "finished").exists())
+        assertTrue(blockedTarget.delete())
+        // The next process can recover the same previously unreadable segment.
+        val restarted = NightStorage(root)
+        assertNotNull(restarted.recover(id))
+        assertEquals(2, restarted.count(id))
+        assertEquals(60_002L, restarted.durationMs(id))
+        assertArrayEquals(ByteArray(64) { 37 }, restarted.read(id, 1).copyOfRange(HEADER_BYTES, HEADER_BYTES + 64))
+    }
+
+    @Test fun staleOrMalformedNotificationCannotStopReplacementSession() {
+        synchronized(NightState) {
+            val previous = NightState.active
+            try {
+                val first = NightSession(UUID.randomUUID().toString())
+                val second = NightSession(UUID.randomUUID().toString())
+                NightState.active = first
+                first.finished.countDown()
+                assertFalse(NightState.requestNotificationStop(first.id))
+                NightState.active = second
+                // Simulate delayed delivery of the old notification after restart.
+                assertFalse(NightState.requestNotificationStop(first.id))
+                assertFalse(NightState.requestNotificationStop(null))
+                assertFalse(second.stopRequested)
+                assertTrue(NightState.requestNotificationStop(second.id))
+                assertTrue(second.stopRequested)
+                NightState.active = null
+                assertFalse(NightState.requestNotificationStop(second.id))
+            } finally { NightState.active = previous }
+        }
+    }
+
     @Test fun callbackCompletionLatchesPublishTerminalStateAcrossThreads() {
         val session = NightSession(UUID.randomUUID().toString())
         val entered = CountDownLatch(1)

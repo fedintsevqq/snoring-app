@@ -52,10 +52,16 @@ jobs:
       - name: Set up Android toolchain
         run: |
           sdk=${ANDROID_HOME:-/usr/local/lib/android/sdk}
-          sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$sdkmanager"
-          test -d "$sdk/ndk/27.3.13750724"
-          "$sdkmanager" --sdk_root="$sdk" --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+          # Android 17 uses the major.minor SDK package android-37.0.
+          # ubuntu-24.04 already supplies the platform, tools and NDK; do not install or accept licenses.
+          test -s "$sdk/platforms/android-37.0/android.jar"
+          test -s "$sdk/platforms/android-37.0/package.xml"
+          test -x "$sdk/build-tools/37.0.0/aapt2"
+          test -x "$sdk/build-tools/37.0.0/apksigner"
+          test -x "$sdk/platform-tools/adb"
+          test -x "$sdk/cmdline-tools/latest/bin/apkanalyzer"
+          test -s "$sdk/ndk/27.3.13750724/source.properties"
+          test -x "$sdk/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
           echo "NDK_HOME=$sdk/ndk/27.3.13750724" >> "$GITHUB_ENV"

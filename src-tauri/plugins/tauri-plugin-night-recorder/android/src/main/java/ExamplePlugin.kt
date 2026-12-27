@@ -78,30 +78,47 @@ class ExamplePlugin(private val activity: Activity) : Plugin(activity) {
     private val storage = NightStorage(File(context.noBackupFilesDir, "night-recorder"))
 
     // Tauri 2.13 Plugin.load receives the app's initial WebView once; the report
-    // WebView is created independently below and must never use this diagnostic.
+    // WebView is created independently below and never uses this exception.
+    @Suppress("DEPRECATION") // Bundle.get is needed to distinguish a malformed extra from explicit false.
     override fun load(webView: WebView) {
         super.load(webView)
         val debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        if (!debuggable) return
         activity.runOnUiThread {
-            val requested = try {
-                activity.intent?.getBooleanExtra(QaWebViewLayerPolicy.EXTRA, false)
-            } catch (_: RuntimeException) {
-                false
-            }
-            if (!QaWebViewLayerPolicy.shouldApply(debuggable, Build.HARDWARE, requested)) {
-                Log.i("SnorvoxQaWebView", "software_layer_not_applied")
+            val hardware = Build.HARDWARE
+            val emulator = QaWebViewLayerPolicy.isEmulator(hardware)
+            // API 26+ is the plugin's minimum. Query the actual loaded WebView
+            // provider, not the OS build or arbitrary package availability.
+            val providerVersion = if (emulator) {
+                try { WebView.getCurrentWebViewPackage()?.versionName }
+                catch (_: RuntimeException) { null }
+            } else null
+            val mode = if (debuggable && emulator) {
+                try {
+                    val extras = activity.intent?.extras
+                    QaWebViewLayerPolicy.parseOverride(
+                        extras?.containsKey(QaWebViewLayerPolicy.EXTRA) == true,
+                        extras?.get(QaWebViewLayerPolicy.EXTRA)
+                    )
+                } catch (_: RuntimeException) {
+                    QaWebViewLayerPolicy.Override.MALFORMED
+                }
+            } else QaWebViewLayerPolicy.Override.ABSENT
+            val decision = QaWebViewLayerPolicy.decide(debuggable, hardware, providerVersion, mode)
+            val reason = "reason=${decision.reason.name} override=${mode.name}"
+            if (!decision.software) {
+                // Leave the original hardware/default layer untouched.
+                if (debuggable || emulator) Log.i("SnorvoxQaWebView", "software_layer_not_applied $reason")
                 return@runOnUiThread
             }
             try {
                 webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 Log.i("SnorvoxQaWebView", if (webView.layerType == View.LAYER_TYPE_SOFTWARE) {
-                    "software_layer_applied"
+                    "software_layer_applied $reason"
                 } else {
-                    "software_layer_not_applied"
+                    "software_layer_not_applied $reason layer_not_confirmed"
                 })
             } catch (_: RuntimeException) {
-                Log.w("SnorvoxQaWebView", "software_layer_not_applied")
+                Log.w("SnorvoxQaWebView", "software_layer_not_applied $reason layer_error")
             }
         }
     }

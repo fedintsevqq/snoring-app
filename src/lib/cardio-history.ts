@@ -18,6 +18,7 @@ import {
 import { median } from "./rhythm-detection";
 import { getValidRespiratoryAcousticEvents } from "./sleep-insights";
 import { observedCheckIn } from "./morning-check-in";
+import { snoreAnalysisAttribution } from "./snore-analysis-attribution";
 
 export type CardioRow = BPObservation & {
   recording: Recording;
@@ -87,6 +88,31 @@ function baseline(history: CardioNight[], key: "jitterPct" | "tiltDb") {
   return values.length >= 3 ? median(values) : null;
 }
 
+function hasKnownAnalysisCoverage(recording: Recording): boolean {
+  const coverage = recording.snoreAnalysisCoverage;
+  return (
+    recording.snoreAnalysisStatus === "ready" &&
+    !recording.recoveryPending &&
+    hasContinuousAudioClock(recording) &&
+    typeof coverage === "number" &&
+    Number.isFinite(coverage) &&
+    coverage >= 0.95 &&
+    coverage <= 1
+  );
+}
+function calmBaselineKey(recording: Recording): string | undefined {
+  const version = recording.snoreAnalysisModelVersion;
+  if (
+    !hasKnownAnalysisCoverage(recording) ||
+    recording.bedroomMode !== "solo" ||
+    !version ||
+    snoreAnalysisAttribution(version, true).family === "unknown" ||
+    !Array.isArray(recording.snoreEvents) ||
+    recording.snoreEvents.some((e) => e.model !== version)
+  )
+    return undefined;
+  return version;
+}
 function isCalm({ journal, recording, night, pausesPerHour }: CardioRow) {
   if (!journal || journal.recordingId !== recording.id) return false;
   const rested = observedCheckIn(
@@ -94,7 +120,7 @@ function isCalm({ journal, recording, night, pausesPerHour }: CardioRow) {
     "rested",
     journal,
     journal.observationsV1,
-  ).value;
+  );
   const gasping = observedCheckIn(
     recording.id,
     "gaspingOrChoking",
@@ -109,12 +135,14 @@ function isCalm({ journal, recording, night, pausesPerHour }: CardioRow) {
   ).value;
   // Unknown is not a negative answer and cannot establish a calm baseline.
   return (
-    typeof rested === "number" &&
-    rested >= 4 &&
+    rested.source === "explicit-check-in" &&
+    typeof rested.value === "number" &&
+    rested.value >= 4 &&
     gasping === false &&
     pause === false &&
-    !pausesPerHour &&
-    !night.cycles &&
+    pausesPerHour === 0 &&
+    night.cycles === 0 &&
+    night.cyclesPerHour === 0 &&
     night.index !== null
   );
 }
@@ -144,16 +172,25 @@ function summarize(
   const episodes = cardioEpisodes(acousticRecording).sort(
     (a, b) => b.score - a.score,
   );
-  const usable =
+  const usableMarkers =
     clockContinuous &&
     recording.snoreAnalysisStatus !== "incomplete" &&
     recording.snoreAnalysisStatus !== "unavailable" &&
-    (recording.snoreAnalysisCoverage ?? 1) >= 0.95 &&
+    (recording.snoreAnalysisCoverage === undefined ||
+      (recording.snoreAnalysisCoverage >= 0.95 &&
+        recording.snoreAnalysisCoverage <= 1)) &&
     (episodes.length > 0 ||
       (recording.snoreAnalysisStatus === "ready" &&
         recording.bedroomMode !== "partner"));
+  const usableRates = usableMarkers && hasKnownAnalysisCoverage(recording);
+  // Legacy marked episodes can retain their measured descriptors. Unverified
+  // analysis coverage cannot establish a full-recording pause/cycle count.
   const night = summarizeCardioNight(
-    usable ? acousticRecording : { ...acousticRecording, snoreEvents: [] },
+    {
+      ...acousticRecording,
+      ...(!usableMarkers ? { snoreEvents: [] } : {}),
+      ...(!usableRates ? { samples: [], cardioRms: [] } : {}),
+    },
     calm,
   );
   // Одно 60-секундное окно ритма может содержать несколько звуков или ни одной
@@ -168,9 +205,10 @@ function summarize(
   return {
     date,
     recording,
+    recordingId: recording.id,
     duration: recording.duration,
     journal,
-    episodes: usable ? episodes : [],
+    episodes: usableMarkers ? episodes : [],
     night,
     morning: isValidVitals(journal?.morningVitals)
       ? journal.morningVitals
@@ -178,8 +216,8 @@ function summarize(
     evening: isValidVitals(journal?.eveningVitals)
       ? journal.eveningVitals
       : undefined,
-    snorePerHour: usable ? episodes.length / hours : null,
-    pausesPerHour: !usable
+    snorePerHour: usableRates ? episodes.length / hours : null,
+    pausesPerHour: !usableRates
       ? null
       : transitions
         ? transitions / hours
@@ -210,18 +248,33 @@ export function buildCardioHistory(
     dates.set(day, group);
   }
   const rows: CardioRow[] = [],
-    calm: CardioNight[] = [];
+    calm = new Map<string, CardioNight[]>();
   for (const date of [...dates.keys()].sort()) {
     // Сначала считаем всю дату. Ни текущая, ни последующие ночи не попадут в её норму.
     const group = dates
       .get(date)!
       .sort((a, b) => a.startedAt - b.startedAt)
-      .map((recording) =>
-        summarize(recording, date, journals[recording.id], calm),
-      );
+      .map((recording) => {
+        const key = calmBaselineKey(recording);
+        const journal =
+          journals[recording.id]?.recordingId === recording.id
+            ? journals[recording.id]
+            : undefined;
+        return summarize(
+          recording,
+          date,
+          journal,
+          key ? (calm.get(key) ?? []) : [],
+        );
+      });
     rows.push(...group);
     const [representative] = onePerDate(group);
-    if (isCalm(representative)) calm.push(representative.night);
+    const key = calmBaselineKey(representative.recording);
+    if (key && isCalm(representative)) {
+      const history = calm.get(key) ?? [];
+      history.push(representative.night);
+      calm.set(key, history);
+    }
   }
   rows.reverse();
   return { rows, ...correlateBP(onePerDate(rows)) };

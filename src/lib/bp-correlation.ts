@@ -1,5 +1,6 @@
 import type { CardioNight } from "./cardio-acoustics";
 import type { NightJournal } from "./recordings";
+import { observedCheckIn, type CheckInKey } from "./morning-check-in";
 
 export type Vitals = {
   sys?: number;
@@ -75,6 +76,7 @@ export function meanPressure(v?: Vitals): { sys: number; dia: number } | null {
 
 export type BPObservation = {
   date: string;
+  recordingId?: string;
   duration?: number;
   night: CardioNight;
   morning?: Vitals;
@@ -90,15 +92,34 @@ export type BPAssociation = {
   insights: string[];
 };
 
-const flag = (x?: boolean) => (typeof x === "boolean" ? Number(x) : undefined);
-const factors: [string, (row: BPObservation) => number | null | undefined][] = [
+const explicitHabit = (row: BPObservation, key: CheckInKey) => {
+  if (!row.recordingId || row.journal?.recordingId !== row.recordingId)
+    return undefined;
+  const observation = observedCheckIn(
+    row.recordingId,
+    key,
+    row.journal,
+    row.journal.observationsV1,
+  );
+  return observation.source === "explicit-check-in" &&
+    typeof observation.value === "boolean"
+    ? Number(observation.value)
+    : undefined;
+};
+type Factor = [
+  label: string,
+  read: (row: BPObservation) => number | null | undefined,
+  requiresExplicitDiary?: true,
+];
+const factors: Factor[] = [
   ["Jitter", (r) => r.night.acoustics?.jitterPct],
   ["Shimmer", (r) => r.night.acoustics?.shimmerPct],
   ["Спектральный наклон", (r) => r.night.acoustics?.tiltDb],
   ["Сдвиг спектра (MFCC)", (r) => r.night.mfccShift],
   [
     "Частота звуков, похожих на паузу",
-    (r) => r.pausesPerHour ?? r.night.cyclesPerHour,
+    (r) =>
+      r.pausesPerHour === undefined ? r.night.cyclesPerHour : r.pausesPerHour,
   ],
   ["Ночной пульс", (r) => r.hr],
   ["Ночная SpO₂", (r) => r.spo2],
@@ -106,11 +127,11 @@ const factors: [string, (row: BPObservation) => number | null | undefined][] = [
     "Вечерний пульс",
     (r) => (isValidVitals(r.evening) ? r.evening.hr : undefined),
   ],
-  ["Алкоголь", (r) => flag(r.journal?.alcohol)],
-  ["Кофеин", (r) => flag(r.journal?.caffeine)],
-  ["Никотин", (r) => flag(r.journal?.nicotine)],
-  ["Поздний ужин", (r) => flag(r.journal?.lateMeal)],
-  ["Вечерняя тренировка", (r) => flag(r.journal?.eveningExercise)],
+  ["Алкоголь", (r) => explicitHabit(r, "alcohol"), true],
+  ["Кофеин", (r) => explicitHabit(r, "caffeine"), true],
+  ["Никотин", (r) => explicitHabit(r, "nicotine"), true],
+  ["Поздний ужин", (r) => explicitHabit(r, "lateMeal"), true],
+  ["Вечерняя тренировка", (r) => explicitHabit(r, "eveningExercise"), true],
 ];
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const dot = (x: number[], y: number[]) =>
@@ -217,10 +238,21 @@ function fit(
   candidates: typeof factors,
   minimum: number,
 ) {
-  const features = candidates.flatMap(([label, read]) => {
-    const column = standardize(sample.map(read), minimum);
-    return column ? [{ label, read, ...column }] : [];
-  });
+  const features = candidates.flatMap(
+    ([label, read, requiresExplicitDiary]) => {
+      const raw = sample.map(read);
+      // No mean-imputation of categorical diary responses. A mixed cohort can
+      // still support measured continuous features, but not a habit comparison
+      // unless every night in it has the explicit response.
+      if (
+        requiresExplicitDiary &&
+        raw.some((value) => value !== 0 && value !== 1)
+      )
+        return [];
+      const column = standardize(raw, minimum);
+      return column ? [{ label, read, requiresExplicitDiary, ...column }] : [];
+    },
+  );
   const targets = (["sys", "dia"] as const).map((key) =>
     sample.map((row) => row.am[key] - (rise && row.pm ? row.pm[key] : 0)),
   );
@@ -263,10 +295,13 @@ export function correlateBP(rows: BPObservation[]): BPAssociation {
     return { mode: "insufficient", count: sample.length, insights: [] };
 
   const features = fit(sample, rise, factors, 5);
-  const candidates: typeof factors = features.map(({ label, read }) => [
-    label,
-    read,
-  ]);
+  const candidates: typeof factors = features.map(
+    ({ label, read, requiresExplicitDiary }) => [
+      label,
+      read,
+      requiresExplicitDiary,
+    ],
+  );
   const stable = features
     .map(({ label, count, weights }) => {
       const target = Math.abs(weights[0]) >= Math.abs(weights[1]) ? 0 : 1;

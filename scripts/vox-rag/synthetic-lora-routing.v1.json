@@ -1,0 +1,174 @@
+{
+  "format": "vox-lora-routing-v1",
+  "splitLocked": true,
+  "rows": [
+    {
+      "exampleId": "00000000000000000000000000000001",
+      "subjectId": "00000000000000000000000000000065",
+      "sourceGroupId": "000000000000000000000000000000c9",
+      "partition": "train",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "ru",
+      "topic": "snoring",
+      "task": "education"
+    },
+    {
+      "exampleId": "00000000000000000000000000000002",
+      "subjectId": "00000000000000000000000000000066",
+      "sourceGroupId": "000000000000000000000000000000ca",
+      "partition": "train",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "en",
+      "topic": "apnea",
+      "task": "missing"
+    },
+    {
+      "exampleId": "00000000000000000000000000000003",
+      "subjectId": "00000000000000000000000000000067",
+      "sourceGroupId": "000000000000000000000000000000cb",
+      "partition": "train",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "ru",
+      "topic": "ahi",
+      "task": "ambiguous"
+    },
+    {
+      "exampleId": "00000000000000000000000000000004",
+      "subjectId": "00000000000000000000000000000068",
+      "sourceGroupId": "000000000000000000000000000000cc",
+      "partition": "train",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "en",
+      "topic": "psg-hsat",
+      "task": "education"
+    },
+    {
+      "exampleId": "00000000000000000000000000000005",
+      "subjectId": "00000000000000000000000000000069",
+      "sourceGroupId": "000000000000000000000000000000cd",
+      "partition": "train",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "ru",
+      "topic": "spo2",
+      "task": "missing"
+    },
+    {
+      "exampleId": "00000000000000000000000000000006",
+      "subjectId": "0000000000000000000000000000006a",
+      "sourceGroupId": "000000000000000000000000000000ce",
+      "partition": "train",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "en",
+      "topic": "hrv-prv",
+      "task": "education"
+    },
+    {
+      "exampleId": "00000000000000000000000000000007",
+      "subjectId": "0000000000000000000000000000006b",
+      "sourceGroupId": "000000000000000000000000000000cf",
+      "partition": "train",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "ru",
+      "topic": "dbfs",
+      "task": "education"
+    },
+    {
+      "exampleId": "00000000000000000000000000000008",
+      "subjectId": "0000000000000000000000000000006c",
+      "sourceGroupId": "000000000000000000000000000000d0",
+      "partition": "train",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "en",
+      "topic": "window-coverage",
+      "task": "ambiguous"
+    },
+    {
+      "exampleId": "00000000000000000000000000000009",
+      "subjectId": "0000000000000000000000000000006d",
+      "sourceGroupId": "000000000000000000000000000000d1",
+      "partition": "calibration",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "ru",
+      "topic": "baseline",
+      "task": "education"
+    },
+    {
+      "exampleId": "0000000000000000000000000000000a",
+      "subjectId": "0000000000000000000000000000006e",
+      "sourceGroupId": "000000000000000000000000000000d2",
+      "partition": "calibration",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "en",
+      "topic": "missingness",
+      "task": "missing"
+    },
+    {
+      "exampleId": "0000000000000000000000000000000b",
+      "subjectId": "0000000000000000000000000000006f",
+      "sourceGroupId": "000000000000000000000000000000d3",
+      "partition": "holdout",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "ru",
+      "topic": "ai-limits",
+      "task": "education"
+    },
+    {
+      "exampleId": "0000000000000000000000000000000c",
+      "subjectId": "00000000000000000000000000000070",
+      "sourceGroupId": "000000000000000000000000000000d4",
+      "partition": "holdout",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "reviewed": true,
+      "language": "en",
+      "topic": "snoring",
+      "task": "ambiguous"
+    }
+  ]
+}

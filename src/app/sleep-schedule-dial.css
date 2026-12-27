@@ -82,7 +82,8 @@
   width: min(100%, 340px);
   aspect-ratio: 1;
   margin: 1px auto;
-  touch-action: none;
+  /* The inactive face scrolls the modal; only the arc and handles capture drag. */
+  touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
 }

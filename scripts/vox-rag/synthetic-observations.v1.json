@@ -1,0 +1,60 @@
+{
+  "format": "vox-structured-observations-v1",
+  "splitLocked": true,
+  "rows": [
+    {
+      "observationId": "11111111111111111111111111111111",
+      "subjectId": "44444444444444444444444444444444",
+      "sourceGroupId": "77777777777777777777777777777777",
+      "partition": "train",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "observation": {
+        "recordingState": "unknown",
+        "audioAvailability": "unknown",
+        "coverageBucket": "partial",
+        "speakerAttribution": "unknown",
+        "dataAvailability": "missing"
+      },
+      "educationalTopic": "window-coverage"
+    },
+    {
+      "observationId": "22222222222222222222222222222222",
+      "subjectId": "55555555555555555555555555555555",
+      "sourceGroupId": "88888888888888888888888888888888",
+      "partition": "validation",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "observation": {
+        "recordingState": "unknown",
+        "audioAvailability": "unknown",
+        "coverageBucket": "partial",
+        "speakerAttribution": "unknown",
+        "dataAvailability": "missing"
+      },
+      "educationalTopic": "window-coverage"
+    },
+    {
+      "observationId": "33333333333333333333333333333333",
+      "subjectId": "66666666666666666666666666666666",
+      "sourceGroupId": "99999999999999999999999999999999",
+      "partition": "holdout",
+      "provenance": "synthetic",
+      "consent": {
+        "kind": "synthetic"
+      },
+      "observation": {
+        "recordingState": "unknown",
+        "audioAvailability": "unknown",
+        "coverageBucket": "partial",
+        "speakerAttribution": "unknown",
+        "dataAvailability": "missing"
+      },
+      "educationalTopic": "window-coverage"
+    }
+  ]
+}

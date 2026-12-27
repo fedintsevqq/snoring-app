@@ -1667,12 +1667,23 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         const tabLayout = await mobileNav().evaluate((nav) =>
           [...nav.querySelectorAll("button")].map((button) => {
             const box = button.getBoundingClientRect();
-            const label = button.querySelector("span");
+            const labels = [
+              ...button.querySelectorAll(
+                "span.mobile-tab-label-full,span.mobile-tab-label-short",
+              ),
+            ].filter((label) => getComputedStyle(label).display !== "none");
+            const label = labels[0];
             const range = document.createRange();
-            range.selectNodeContents(label);
-            const lines = [...range.getClientRects()];
+            if (label) range.selectNodeContents(label);
+            const lines = label ? [...range.getClientRects()] : [];
+            const icon = button.querySelector("svg.aurora-icon");
             return {
-              label: label.textContent,
+              label: button.getAttribute("aria-label"),
+              visualLabel: label?.textContent ?? null,
+              labelCount: labels.length,
+              iconOnly:
+                !label && !!icon && icon.getBoundingClientRect().width > 0,
+              current: button.getAttribute("aria-current"),
               lines: lines.length,
               width: box.width,
               height: box.height,
@@ -1689,14 +1700,32 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
         check(
           tabLayout.every(
             (tab) =>
-              tab.width >= 44 - 0.01 && tab.height >= 44 - 0.01 && tab.fits,
+              tab.width >= 44 - 0.01 &&
+              tab.height >= 44 - 0.01 &&
+              tab.fits &&
+              ((tab.labelCount === 1 && tab.lines === 1) ||
+                (tab.iconOnly && tab.labelCount === 0)),
           ),
-          "Full tab labels fit accessible touch targets",
+          "Visible tab labels never split and icon fallback retains accessible touch targets",
+          tabLayout,
+        );
+        check(
+          JSON.stringify(tabLayout.map((tab) => tab.label)) ===
+            JSON.stringify([
+              "Сегодня",
+              "Запись",
+              "История",
+              "Динамика",
+              "Настройки",
+            ]) &&
+            tabLayout.filter((tab) => tab.current === "page").length === 1 &&
+            tabLayout[0].current === "page",
+          "Five full accessible names and exactly one active tab preserved",
           tabLayout,
         );
         if (profile.width >= 320 && profile.width <= 360 && !profile.fontScale)
           check(
-            tabLayout.every((tab) => tab.lines === 1),
+            tabLayout.every((tab) => tab.labelCount === 1 && tab.lines === 1),
             "Standard phone tab labels are single line",
             tabLayout,
           );
@@ -2318,6 +2347,455 @@ async function runProfile(browser, engine, profile, url, folder, screenshots) {
       // Restore initial overview route; the independent trends step opens it itself.
       await navigate("overview");
     });
+    await step("vox-medical-research", async () => {
+      await navigate("overview");
+      const vox = page.getByRole("region", {
+        name: "Локальный помощник Вокс",
+        exact: true,
+      });
+      const disclosure = vox.locator(".vox-details > summary");
+      const medical = vox.getByRole("region", {
+        name: "Медицинская справка Вокса",
+        exact: true,
+      });
+      const glossary = medical.locator(".vox-medical-glossary");
+      const feed = medical.getByRole("region", {
+        name: "Научные публикации Вокса",
+        exact: true,
+      });
+      const before = await syntheticInventory(page);
+      const counters = () =>
+        page.evaluate(() => ({
+          mic: window.__responsiveGuard.micAttempts,
+          native: window.__responsiveGuard.forbiddenNativeCalls.length,
+          starts: window.__responsiveGuard.audio.starts.length,
+        }));
+      const guardBefore = await counters();
+      const researchPath = "/research/vox-public-research-feed.json";
+      const requests = [];
+      const observer = (request) => {
+        if (new URL(request.url()).pathname === researchPath)
+          requests.push({
+            url: request.url(),
+            method: request.method(),
+            body: request.postData(),
+          });
+      };
+      page.on("request", observer);
+      const consoleBefore = report.consoleErrors.length;
+      const endpoint = new URL(researchPath, origin).href;
+      // Deliberately simulate a missing same-origin feed, not any assistant result.
+      const absent = (route) =>
+        route.fulfill({ status: 404, body: "Synthetic QA missing feed" });
+      try {
+        await reachable(disclosure, "Expand Vox medical help", { min: 44 });
+        await disclosure.click();
+        await visible(medical, "Vox medical educational reference");
+        await reachable(glossary.locator("summary"), "Open medical glossary", {
+          min: 44,
+        });
+        await glossary.locator("summary").click();
+        const topics = medical.getByRole("group", {
+          name: "Темы медицинской справки",
+          exact: true,
+        });
+        const expected = [
+          "snoring",
+          "apnea",
+          "ahi",
+          "psg-hsat",
+          "spo2",
+          "hrv-prv",
+          "dbfs",
+          "window-coverage",
+          "baseline",
+          "missingness",
+          "ai-limits",
+        ];
+        const cards = topics.locator("[data-vox-knowledge]");
+        check(
+          JSON.stringify(
+            await cards.evaluateAll((nodes) =>
+              nodes.map((n) => n.getAttribute("data-vox-knowledge")),
+            ),
+          ) === JSON.stringify(expected),
+          "Exactly 11 reviewed glossary topic controls",
+        );
+        const article = medical.locator(
+          "[data-vox-medical-answer='knowledge']",
+        );
+        for (const id of expected) {
+          const card = topics.locator('[data-vox-knowledge="' + id + '"]');
+          await reachable(card, "Vox medical topic " + id, { min: 44 });
+          const label = (await card.innerText()).trim();
+          await card.click();
+          await visible(
+            article.getByRole("heading", { name: label, exact: true }),
+            "Medical article " + id,
+          );
+          check(
+            (await card.getAttribute("aria-pressed")) === "true" &&
+              /не диагноз/i.test(await article.innerText()) &&
+              /Ограничения/.test(await article.innerText()),
+            "Medical article has explicit boundaries " + id,
+          );
+        }
+        const field = glossary.getByRole("textbox", {
+          name: "Найти медицинский термин",
+          exact: true,
+        });
+        const submit = glossary.getByRole("button", {
+          name: "Найти",
+          exact: true,
+        });
+        const query = async (value, status) => {
+          await reachable(field, "Medical local search input", { min: 44 });
+          await field.fill(value);
+          await reachable(submit, "Medical local search submit", { min: 44 });
+          await submit.click();
+          const result = medical.locator(
+            '[data-vox-medical-answer="' + status + '"]',
+          );
+          await visible(result, "Medical local result " + status);
+          check((await field.inputValue()) === "", "Medical raw query cleared");
+          return result;
+        };
+        await query("AHI", "knowledge");
+        await visible(
+          article.getByRole("heading", {
+            name: "AHI / АГИ — индекс апноэ-гипопноэ",
+            exact: true,
+          }),
+          "Exact glossary alias",
+        );
+        const sources = article.locator(".vox-medical-sources");
+        await reachable(
+          sources.locator("summary"),
+          "Medical article public sources",
+          { min: 44 },
+        );
+        await sources.locator("summary").click();
+        check(
+          (await sources.locator("li").count()) > 0 &&
+            (await sources
+              .locator("li")
+              .evaluateAll((rows) =>
+                rows.every(
+                  (r) =>
+                    !!r.querySelector("b")?.textContent?.trim() &&
+                    /Проверено: \d{4}-\d{2}-\d{2}/.test(r.textContent) &&
+                    r
+                      .querySelector("code")
+                      ?.textContent?.startsWith("https://") &&
+                    !r.querySelector("a"),
+                ),
+              )),
+          "Sources show readable title, verification date and plain URLs, no navigation",
+        );
+        const discovery = await query("Чем отличаются HRV и PRV", "discovery");
+        const hits = discovery.locator("[data-vox-discovery-topic]");
+        check(
+          (await hits.count()) >= 1 &&
+            (await hits.count()) <= 3 &&
+            /не оценку состояния здоровья/i.test(await discovery.innerText()),
+          "Paraphrase returns bounded discovery, no generated diagnosis",
+        );
+        const chosen = discovery.locator(
+          "[data-vox-discovery-topic='hrv-prv']",
+        );
+        await reachable(chosen, "Select HRV/PRV reviewed topic", { min: 44 });
+        await chosen.click();
+        await visible(
+          article.getByRole("heading", {
+            name: "HRV, PRV и оптические часы",
+            exact: true,
+          }),
+          "Chosen static HRV/PRV article",
+        );
+        check(
+          (await discovery.count()) === 0,
+          "Discovery replaced by selected article",
+        );
+        const sentinel = "qa-medical-opaque-sentinel";
+        const unsupported = await query(sentinel, "unsupported");
+        check(
+          /не означает, что состояние безопасно/.test(
+            await unsupported.innerText(),
+          ) &&
+            !(await medical.innerText()).includes(sentinel) &&
+            (await article.count()) === 0,
+          "Unsupported medical query not echoed, not a safety assessment",
+        );
+        const urgent = await query(
+          "у меня сейчас сильная боль в груди",
+          "urgent",
+        );
+        await visible(
+          urgent.getByRole("alert"),
+          "Explicit urgent request shows alert",
+        );
+        check(
+          /немедленно.*местную экстренную службу/i.test(
+            await urgent.innerText(),
+          ) &&
+            (await urgent
+              .locator("a[href],button[data-vox-action]")
+              .count()) === 0 &&
+            (await article.count()) === 0,
+          "Urgent guidance is explicit without auto-call or generated medical article",
+        );
+        await urgent
+          .getByRole("button", { name: "Не знаю / очистить", exact: true })
+          .click();
+        await urgent.waitFor({ state: "hidden" });
+        await stressAndOverflow("Vox medical glossary");
+        await capture("vox-medical-local-source");
+        const researchSummary = feed.locator(":scope > details > summary");
+        await reachable(researchSummary, "Open public research viewer", {
+          min: 44,
+        });
+        await researchSummary.click();
+        check(requests.length === 0, "No automatic public research requests");
+        await visible(
+          feed.getByText("Публикации пока не загружены.", { exact: true }),
+          "Research starts empty",
+        );
+        const ids = [
+          "sleep-apnea-acoustics",
+          "wearables-sleep",
+          "sleep-cardiovascular",
+          "sleep-clinical-guidelines",
+          "sleep-apnea-acoustic-evidence",
+        ];
+        const fixture = {
+          schema: "vox-public-research-feed/1",
+          generatedAt: "2026-12-27T09:00:00.000Z",
+          freshnessTargetHours: 24,
+          queryPolicy: "fixed-public-topics-no-personal-data",
+          clinicalRagEligible: false,
+          reviewPolicy:
+            "human-review-required; metadata-only; no abstract or full text",
+          complete: true,
+          sourceChecks: ids.flatMap((topicId) =>
+            ["pubmed", "europe-pmc"].map((source) => ({
+              topicId,
+              source,
+              status: "ok",
+            })),
+          ),
+          retractionChecks: [],
+          records: Array.from({ length: 6 }, (_, i) => ({
+            pmid: String(900001 + i),
+            doi: null,
+            title: "QA synthetic publication " + (i + 1),
+            journal: "Synthetic journal",
+            published: i === 0 ? "2027-01-03" : "2026-12-26",
+            publicationTypes:
+              i === 0 ? ["Preprint", "Retraction"] : ["Journal Article"],
+            evidenceClass: "publication-candidate",
+            sources: ["pubmed"],
+            topicIds: [i < 5 ? ids[0] : ids[1]],
+            referenceUrl: "https://invalid.example/never-open",
+            reviewStatus: "unreviewed",
+            clinicalRagEligible: false,
+            retractionStatus: "unknown",
+          })),
+        };
+        const file = feed.locator(
+          'input[type="file"][accept=".json,application/json"]',
+        );
+        check((await file.count()) === 1, "Unique research JSON picker");
+        await file.setInputFiles({
+          name: "qa-synthetic-publications.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(fixture)),
+        });
+        await visible(
+          feed.getByText("Загружено записей: 6.", { exact: true }),
+          "Six synthetic publication metadata entries imported locally",
+        );
+        const rows = feed.locator(".vox-research-row");
+        check((await rows.count()) === 5, "Research first page capped at five");
+        const first = rows.filter({ hasText: "QA synthetic publication 1" });
+        await reachable(
+          first.locator("summary"),
+          "Open synthetic future preprint",
+          { min: 44 },
+        );
+        await first.locator("summary").click();
+        const warnings = await first.innerText();
+        check(
+          /Препринт/.test(warnings) &&
+            /Дата позже даты выгрузки/.test(warnings) &&
+            /сигнал возможного отзыва/.test(warnings) &&
+            /Не используется в медицинских ответах Вокса/.test(warnings) &&
+            /pubmed.ncbi.nlm.nih.gov\/900001\//.test(warnings) &&
+            (await first.locator("a,img,iframe").count()) === 0,
+          "Future date, preprint, retraction and quarantine are explicit, canonical URL only",
+        );
+        await stressAndOverflow("Vox public research detail");
+        await capture("vox-public-research-quarantine");
+        const next = feed.getByRole("button", { name: "Далее", exact: true });
+        const prev = feed.getByRole("button", { name: "Назад", exact: true });
+        await reachable(next, "Research next page", { min: 44 });
+        await next.click();
+        await visible(
+          feed.getByText("Страница 2 из 2", { exact: true }),
+          "Second research page",
+        );
+        check(
+          (await rows.count()) === 1 &&
+            /QA synthetic publication 6/.test(await rows.innerText()) &&
+            (await next.isDisabled()),
+          "Last-page boundary",
+        );
+        await prev.click();
+        await visible(
+          feed.getByText("Страница 1 из 2", { exact: true }),
+          "Previous research page",
+        );
+        const filter = feed.locator(".vox-research-filter select");
+        await reachable(filter, "Research topic filter", { min: 44 });
+        check(
+          (await filter.locator("option").count()) === 6,
+          "Five fixed topics plus all",
+        );
+        await filter.selectOption("wearables-sleep");
+        check(
+          (await rows.count()) === 1 &&
+            /QA synthetic publication 6/.test(await rows.innerText()),
+          "Topic filter resets pagination",
+        );
+        await filter.selectOption("sleep-cardiovascular");
+        await visible(
+          feed.getByText(
+            "Нет метаданных по этой теме; это не подтверждает отсутствие исследований.",
+            { exact: true },
+          ),
+          "Honest empty research topic",
+        );
+        await filter.selectOption("all");
+        check(
+          (await rows.count()) === 5,
+          "Research all topics restores first page",
+        );
+        // Even reviewed-looking metadata is kept out: forged eligibility must fail closed.
+        await file.setInputFiles({
+          name: "qa-forged.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(
+            JSON.stringify({ ...fixture, clinicalRagEligible: true }),
+          ),
+        });
+        await visible(
+          feed.getByText(
+            /Файл не принят:.*Предыдущий список оставлен без изменений\./,
+          ),
+          "Clinical eligibility forgery rejected; previous public metadata preserved",
+        );
+        check(
+          (await rows.count()) === 5,
+          "No replaced research list after invalid import",
+        );
+        await page.route(endpoint, absent);
+        const refresh = feed.getByRole("button", {
+          name: "Обновить публикации",
+          exact: true,
+        });
+        await reachable(refresh, "Explicit same-origin public refresh", {
+          min: 44,
+        });
+        await refresh.click();
+        await visible(
+          feed.getByText(
+            /Обновление недоступно:.*Предыдущий список оставлен без изменений\./,
+          ),
+          "Missing same-origin feed fails gracefully",
+        );
+        check(
+          requests.length === 1 &&
+            requests[0].url === endpoint &&
+            requests[0].method === "GET" &&
+            requests[0].body === null &&
+            (await rows.count()) === 5,
+          "Single exact same-origin metadata GET; no personal body or list loss",
+        );
+        await feed
+          .getByRole("button", { name: "Очистить список", exact: true })
+          .click();
+        await visible(
+          feed.getByText("Публикации пока не загружены.", { exact: true }),
+          "Research session list cleared",
+        );
+        check((await rows.count()) === 0, "Research list removed from session");
+        check(
+          JSON.stringify(await syntheticInventory(page)) ===
+            JSON.stringify(before),
+          "Medical and research views preserve fixture metadata, diary and audio keys",
+        );
+        check(
+          JSON.stringify(await counters()) === JSON.stringify(guardBefore),
+          "No microphone/native/preview operation during medical and research flow",
+        );
+        const persisted = await page.evaluate(async (needle) => {
+          for (const store of [localStorage, sessionStorage])
+            for (let i = 0; i < store.length; i++) {
+              const key = store.key(i);
+              if (key?.includes(needle) || store.getItem(key)?.includes(needle))
+                return true;
+            }
+          const db = await new Promise((ok, fail) => {
+            const req = indexedDB.open("hrapnet-local");
+            req.onsuccess = () => ok(req.result);
+            req.onerror = () => fail(req.error);
+          });
+          try {
+            return await new Promise((ok, fail) => {
+              const names = [...db.objectStoreNames],
+                tx = db.transaction(names, "readonly");
+              const checks = names.flatMap((name) => {
+                const store = tx.objectStore(name);
+                return name === "parts"
+                  ? [store.getAllKeys()]
+                  : [store.getAllKeys(), store.getAll()];
+              });
+              tx.oncomplete = () =>
+                ok(
+                  checks.some((req) =>
+                    JSON.stringify(req.result).includes(needle),
+                  ),
+                );
+              tx.onerror = () => fail(tx.error);
+              tx.onabort = () => fail(tx.error);
+            });
+          } finally {
+            db.close();
+          }
+        }, sentinel);
+        check(
+          !persisted,
+          "Raw medical query absent from synthetic local storage and IndexedDB metadata",
+        );
+      } finally {
+        page.off("request", observer);
+        await page.unroute(endpoint, absent);
+        // Browser resource diagnostics for the one intentionally fulfilled 404
+        // are evidence, not application errors. Never suppress other messages.
+        if (requests.length === 1 && requests[0].url === endpoint) {
+          const fresh = report.consoleErrors.slice(consoleBefore);
+          const expected = fresh.filter(
+            (e) => e.location === endpoint && /404|not found/i.test(e.text),
+          );
+          report.expectedResearch404 = expected;
+          report.consoleErrors.splice(
+            consoleBefore,
+            fresh.length,
+            ...fresh.filter((e) => !expected.includes(e)),
+          );
+        }
+      }
+    });
+
     await step("trends", async () => {
       await navigate("trends", "Динамика");
       await visible(

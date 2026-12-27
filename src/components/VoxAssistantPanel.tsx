@@ -1,7 +1,11 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { VoxMascot } from "./VoxMascot";
+import { VoxMedicalHelpPanel } from "./VoxMedicalHelpPanel";
 import { buildVoxBrief } from "@/lib/vox-assistant";
+import { getVoxSafetyResponse } from "@/lib/vox-safety";
+import { snoreAnalysisAttribution } from "@/lib/snore-analysis-attribution";
+import type { PassportSource } from "@/lib/night-quality-passport";
 import {
   answerVoxQuestion,
   resolveVoxQuestion,
@@ -12,6 +16,53 @@ import {
 import type { Recording, NightJournal } from "@/lib/recordings";
 
 export type VoxPanelAction = VoxAnswer["actions"][number];
+
+const passportLabels: Record<PassportSource, string> = {
+  "recording-metadata": "Сохранённые метаданные записи",
+  "native-pcm-metadata-check":
+    "Сопоставление размера и длительности PCM по метаданным",
+  "stored-envelope": "Сохранённые отсчёты уровня звука",
+  "detector-window-counter":
+    "Счётчик обработанных окон модели, не доля времени",
+  "recorded-model-version": "Сохранённая версия модели",
+  "verified-part-manifest": "Проверенный список аудиофрагментов",
+  "verified-window-intervals": "Проверенные интервалы обработки модели",
+  unknown: "Источник не подтверждён",
+};
+
+export function voxEvidenceSourceLabel(source: string): string {
+  if (Object.prototype.hasOwnProperty.call(passportLabels, source))
+    return passportLabels[source as PassportSource];
+  if (source === "local:recording-duration-v1")
+    return "Метаданные длительности записи, не время сна";
+  if (source === "diary-confirmed-v1")
+    return "Явно подтверждённый ответ дневника";
+  if (source === "health:apple-health:watch:import-v1:hourly-median-v1")
+    return "Apple Health · наблюдения часов по часовым интервалам";
+  if (source === "health:health-connect:watch:import-v1:hourly-median-v1")
+    return "Health Connect · наблюдения часов по часовым интервалам";
+  const acoustic = /^acoustic:([^:]+):solo:raw-model-markers-v1$/.exec(source);
+  if (acoustic) {
+    const attribution = snoreAnalysisAttribution(acoustic[1], true);
+    if (attribution.family !== "unknown")
+      return `Отметки модели ${attribution.label} · одиночный режим`;
+    return "Источник акустических отметок не подтверждён";
+  }
+  const attribution = snoreAnalysisAttribution(source, true);
+  if (attribution.family !== "unknown")
+    return `Сохранённая модель ${attribution.label}`;
+  if (
+    [
+      "Метаданные записи",
+      "Подтверждённый чек-ин",
+      "Прежняя сохранённая положительная отметка",
+      "Сохранённые отметки; версия неизвестна",
+      "Сохранённые отметки ритма",
+    ].includes(source)
+  )
+    return source;
+  return "Источник не подтверждён";
+}
 
 function nightLabel(night: Recording, zone: string): string {
   try {
@@ -82,13 +133,22 @@ export function VoxAssistantPanel({
     askedAt: number;
     revision: number;
   } | null>(null);
-  const chooseQuestion = (intent: VoxIntent | "unsupported") =>
+  const [medicalRoute, setMedicalRoute] = useState<{
+    response: ReturnType<typeof getVoxSafetyResponse> | null;
+    revision: number;
+  }>({ response: null, revision: 0 });
+  const chooseQuestion = (intent: VoxIntent | "unsupported") => {
+    setMedicalRoute((previous) => ({
+      response: null,
+      revision: previous.revision + 1,
+    }));
     setSelection((previous) => ({
       intent,
       nightId: brief.nightId,
       askedAt: asOf ?? mountedAt,
       revision: (previous?.revision ?? 0) + 1,
     }));
+  };
   const answer = useMemo(
     () =>
       selection &&
@@ -160,8 +220,13 @@ export function VoxAssistantPanel({
       <details
         className="vox-details"
         onToggle={(event) => {
-          if (event.target === event.currentTarget)
-            setExpanded(event.currentTarget.open);
+          if (event.target !== event.currentTarget) return;
+          const open = event.currentTarget.open;
+          setExpanded(open);
+          if (!open)
+            setMedicalRoute((previous) =>
+              previous.response ? { ...previous, response: null } : previous,
+            );
         }}
       >
         <summary>
@@ -198,8 +263,15 @@ export function VoxAssistantPanel({
                 // Resolve only the bounded local allow-list. Keep neither the raw
                 // input nor an echo in the response or React state.
                 const resolved = resolveVoxQuestion(field.value);
+                const safety = getVoxSafetyResponse(field.value);
                 field.value = "";
-                chooseQuestion(resolved ?? "unsupported");
+                if (safety.kind === "urgent" || safety.kind === "refusal") {
+                  setSelection(null);
+                  setMedicalRoute((previous) => ({
+                    response: safety,
+                    revision: previous.revision + 1,
+                  }));
+                } else chooseQuestion(resolved ?? "unsupported");
               }}
             >
               <label>
@@ -217,7 +289,10 @@ export function VoxAssistantPanel({
               <button type="submit" className="vox-action">
                 Спросить
               </button>
-              <p>Понимаю эти шесть тем. Не отправляю текст на сервер.</p>
+              <p>
+                Понимаю эти шесть тем. Медицинские термины — в справке ниже. Не
+                отправляю текст на сервер.
+              </p>
             </form>
             {answer && (
               <div className="vox-response">
@@ -241,6 +316,12 @@ export function VoxAssistantPanel({
                     <p key={index}>{paragraph}</p>
                   ))}
                   <p className="vox-disclaimer">{answer.disclaimer}</p>
+                  {answer.status === "unsupported" && (
+                    <p className="vox-medical-note">
+                      Если состояние сейчас неотложное, не ждите ответа Вокса —
+                      обратитесь в местную экстренную службу.
+                    </p>
+                  )}
                 </div>
                 {actions.length > 0 && (
                   <div
@@ -283,7 +364,9 @@ export function VoxAssistantPanel({
                                 <dt>{row.label}</dt>
                                 <dd>
                                   {row.value}
-                                  <small>{row.source}</small>
+                                  <small>
+                                    {voxEvidenceSourceLabel(row.source)}
+                                  </small>
                                 </dd>
                               </div>
                             ))}
@@ -304,6 +387,18 @@ export function VoxAssistantPanel({
                 )}
               </div>
             )}
+            <VoxMedicalHelpPanel
+              key={medicalRoute.revision}
+              initialSafety={medicalRoute.response}
+              onChoice={() => {
+                setSelection(null);
+                setMedicalRoute((previous) =>
+                  previous.response
+                    ? { ...previous, response: null }
+                    : previous,
+                );
+              }}
+            />
           </div>
         )}
         {/* Preserve the brief even when collapsed; no action is mounted in a

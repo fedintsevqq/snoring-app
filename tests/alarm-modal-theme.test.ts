@@ -236,3 +236,9 @@ test("alarm text-field high contrast rule does not paint native radio circles ov
   assert.match(overlay, /border:\s*0;/);
   assert.doesNotMatch(overlay, /display:\s*none|visibility:\s*hidden/);
 });
+
+test("dial allows vertical modal scrolling outside active arc and endpoint hit targets", () => {
+  assert.match(block(".sleep-dial-graph"), /touch-action:\s*pan-y/);
+  assert.match(block(".sleep-dial-range-hit"), /touch-action:\s*none/);
+  assert.match(block(".sleep-dial-handle"), /touch-action:\s*none/);
+});

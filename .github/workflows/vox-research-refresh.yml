@@ -1,0 +1,37 @@
+name: Vox public research metadata review feed
+
+# Schedule applies only once this workflow is intentionally on the default
+# branch. It does NOT publish, sign/promote a corpus, train a model or release.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  public-research-metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source (no persisted credentials)
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Refresh fixed public scholarly topics only
+        run: node scripts/vox-rag/research-feed.mjs --refresh-public-metadata
+      - name: Preserve unreviewed metadata for human review
+        uses: actions/upload-artifact@v7
+        with:
+          name: vox-public-research-metadata-unreviewed
+          path: |
+            .qa/vox-rag/public-research-feed.json
+            .qa/vox-rag/public-research-feed-partial.json
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7

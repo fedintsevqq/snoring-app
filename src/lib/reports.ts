@@ -9,6 +9,11 @@ import {
   getValidSnoreEvents,
   getValidRespiratoryAcousticEvents,
 } from "./sleep-insights";
+import {
+  observedCheckIn,
+  type CheckInKey,
+  type Observation,
+} from "./morning-check-in";
 
 export function speakerLabelText(label: SnoreEvent["speakerLabel"]) {
   switch (label) {
@@ -52,8 +57,21 @@ const formatCsvDate = (time: number) => {
 const clampSignal = (value: number) => Math.max(0, Math.min(1, value));
 const nonnegativeInteger = (value: number) =>
   Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
-const journalFlag = (value: boolean | undefined) =>
-  value === undefined ? "" : value ? "yes" : "no";
+const journalFlag = (value: boolean | undefined | null) =>
+  typeof value !== "boolean" ? "" : value ? "yes" : "no";
+const diaryFields = [
+  ["alcohol_noted", "alcohol"],
+  ["caffeine_noted", "caffeine"],
+  ["late_meal_noted", "lateMeal"],
+  ["congestion_noted", "congestion"],
+  ["nicotine_noted", "nicotine"],
+  ["evening_exercise_noted", "eveningExercise"],
+  ["witnessed_breathing_pause_noted", "witnessedBreathingPause"],
+  ["daytime_sleepiness_noted", "daytimeSleepiness"],
+  ["morning_headache_noted", "morningHeadache"],
+  ["rested_rating", "rested"],
+  ["gasping_or_choking_noted", "gaspingOrChoking"],
+] as const satisfies readonly (readonly [string, CheckInKey])[];
 
 export function buildNightReportCsv(
   recordings: Recording[],
@@ -89,9 +107,35 @@ export function buildNightReportCsv(
     "rhythm_model_available",
     "rhythm_cycle_acoustic_intervals",
     "rhythm_interpretation",
+    // Append provenance columns; preserve positional compatibility of all
+    // existing fields. Explicit unknown and an unasked question are both blank
+    // values, with different evidence sources.
+    ...diaryFields.map(([column]) => column + "_source"),
+    "anti_snoring_devices_used_source",
   ];
   const rows = recordings.map((recording) => {
-    const journal = journals[recording.id];
+    const journal =
+      journals[recording.id]?.recordingId === recording.id
+        ? journals[recording.id]
+        : undefined;
+    const observations = Object.fromEntries(
+      diaryFields.map(([, key]) => [
+        key,
+        observedCheckIn(recording.id, key, journal, journal?.observationsV1),
+      ]),
+    ) as Record<CheckInKey, Observation>;
+    const diaryFlag = (key: CheckInKey) => {
+      const value = observations[key].value;
+      return journalFlag(typeof value === "boolean" ? value : null);
+    };
+    const rested = observations.rested.value;
+    const devices = Array.isArray(journal?.devicesUsed)
+      ? SLEEP_DEVICE_OPTIONS.filter((device) =>
+          journal.devicesUsed!.includes(device.id),
+        )
+          .map((device) => device.label)
+          .join("; ")
+      : "";
     const validDuration =
       Number.isFinite(recording.duration) && recording.duration > 0
         ? recording.duration
@@ -121,29 +165,19 @@ export function buildNightReportCsv(
       meanRms.toFixed(6),
       peakRms.toFixed(6),
       samples.length,
-      journalFlag(journal?.alcohol),
-      journalFlag(journal?.caffeine),
-      journalFlag(journal?.lateMeal),
-      journalFlag(journal?.congestion),
-      journalFlag(journal?.nicotine),
-      journalFlag(journal?.eveningExercise),
-      journalFlag(journal?.witnessedBreathingPause),
-      journalFlag(journal?.daytimeSleepiness),
-      journalFlag(journal?.morningHeadache),
+      diaryFlag("alcohol"),
+      diaryFlag("caffeine"),
+      diaryFlag("lateMeal"),
+      diaryFlag("congestion"),
+      diaryFlag("nicotine"),
+      diaryFlag("eveningExercise"),
+      diaryFlag("witnessedBreathingPause"),
+      diaryFlag("daytimeSleepiness"),
+      diaryFlag("morningHeadache"),
       journal?.position ?? "unknown",
-      Number.isInteger(journal?.rested) &&
-      journal!.rested >= 1 &&
-      journal!.rested <= 5
-        ? journal!.rested
-        : "",
-      journalFlag(journal?.gaspingOrChoking),
-      journal?.devicesUsed === undefined
-        ? ""
-        : SLEEP_DEVICE_OPTIONS.filter((device) =>
-            journal.devicesUsed!.includes(device.id),
-          )
-            .map((device) => device.label)
-            .join("; ") || "none",
+      typeof rested === "number" ? rested : "",
+      diaryFlag("gaspingOrChoking"),
+      devices,
       recording.bedroomMode ?? "unknown",
       recording.bedroomDiarizationStatus ?? "unknown",
       partnerMode
@@ -169,6 +203,8 @@ export function buildNightReportCsv(
         ? rhythmEvents.length
         : "",
       "experimental 60-second acoustic rhythm screening; not apnea diagnosis or proof of breathing cessation",
+      ...diaryFields.map(([, key]) => observations[key].source),
+      devices ? "recorded-selection" : "unknown",
     ];
   });
   return [header, ...rows]

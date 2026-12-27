@@ -239,6 +239,17 @@ function assembleAudioParts(parts: AudioPart[], recordingMimeType = ""): Blob {
   });
 }
 
+/** Exact writer key format; reject shared textual prefixes and invalid indices. */
+function isCanonicalRecordingPartKey(
+  id: string,
+  key: IDBValidKey,
+): key is string {
+  const prefix = id + ":";
+  if (typeof key !== "string" || !key.startsWith(prefix)) return false;
+  const suffix = key.slice(prefix.length);
+  return /^(0|[1-9]\d*)$/.test(suffix) && Number.isSafeInteger(Number(suffix));
+}
+
 // Query the index, then reconcile only canonical primary keys for this night.
 // A partially missing index is just as unsafe as an empty index: do not
 // assemble a truncated stream merely because its first fragment survived.
@@ -250,13 +261,8 @@ function readRecordingParts(
 ) {
   const store = tx.objectStore("parts");
   const prefix = id + ":";
-  const validKey = (key: IDBValidKey): key is string => {
-    if (typeof key !== "string" || !key.startsWith(prefix)) return false;
-    const suffix = key.slice(prefix.length);
-    return (
-      /^(0|[1-9]\d*)$/.test(suffix) && Number.isSafeInteger(Number(suffix))
-    );
-  };
+  const validKey = (key: IDBValidKey): key is string =>
+    isCanonicalRecordingPartKey(id, key);
   const validPart = (part: AudioPart | undefined): part is AudioPart =>
     !!part &&
     part.recordingId === id &&
@@ -1436,11 +1442,17 @@ export async function recoverInterruptedRecordings(
 export async function getRecordingBlob(id: string): Promise<Blob> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction("parts", "readonly");
+    // Existence and parts are checked in the same readonly transaction. A
+    // missing recording must never expose orphaned private audio.
+    const tx = db.transaction(["recordings", "parts"], "readonly");
     let parts: AudioPart[] = [];
-    readRecordingParts(tx, id, (rows) => {
-      parts = rows;
-    });
+    const recording = tx.objectStore("recordings").get(id);
+    recording.onsuccess = () => {
+      if (recording.result?.id !== id) return;
+      readRecordingParts(tx, id, (rows) => {
+        parts = rows;
+      });
+    };
     tx.oncomplete = () => {
       db.close();
       resolve(assembleAudioParts(parts));
@@ -2363,10 +2375,19 @@ export async function removeHealthDeviceImport(
 export async function removeRecording(id: string) {
   const db = await openDb();
   return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(
-      ["recordings", "parts", "journal", "settings"],
-      "readwrite",
-    );
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(
+        ["recordings", "parts", "journal", "settings"],
+        "readwrite",
+        { durability: "strict" },
+      );
+    } catch {
+      tx = db.transaction(
+        ["recordings", "parts", "journal", "settings"],
+        "readwrite",
+      );
+    }
     const recordings = tx.objectStore("recordings");
     const parts = tx.objectStore("parts");
     let failure: Error | undefined;
@@ -2388,15 +2409,39 @@ export async function removeRecording(id: string) {
       };
       recordings.delete(id);
       tx.objectStore("journal").delete(id);
+      // Delete owned index rows, including older noncanonical keys. Then
+      // reconcile the exact canonical primary-key scope: an index can omit
+      // surviving private fragments. The primary cursor loads one owned
+      // candidate at a time; neighboring textual prefixes are never read.
       const request = parts
         .index("by-recording")
-        .openKeyCursor(IDBKeyRange.only(id));
+        .openCursor(IDBKeyRange.only(id));
       request.onsuccess = () => {
         const cursor = request.result;
         if (cursor) {
-          parts.delete(cursor.primaryKey);
+          if (cursor.value?.recordingId === id) parts.delete(cursor.primaryKey);
           cursor.continue();
+          return;
         }
+        const prefix = id + ":";
+        const fallback = parts.openKeyCursor(
+          IDBKeyRange.bound(prefix, prefix + "\uffff"),
+        );
+        fallback.onsuccess = () => {
+          const keyCursor = fallback.result;
+          if (!keyCursor) return;
+          const key = keyCursor.primaryKey;
+          if (!isCanonicalRecordingPartKey(id, key)) {
+            keyCursor.continue();
+            return;
+          }
+          const direct = parts.get(key);
+          direct.onsuccess = () => {
+            // Validate owner from the actual row, not merely its key prefix.
+            if (direct.result?.recordingId === id) parts.delete(key);
+            keyCursor.continue();
+          };
+        };
       };
     };
     recordingRequest.onerror = () => {

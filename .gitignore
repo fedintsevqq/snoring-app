@@ -35,3 +35,6 @@ public/models/*.onnx.tmp-*
 # Local Python research caches.
 __pycache__/
 *.pyc
+
+# Local-only public research snapshot for development/QA; never commit.
+/public/research/vox-public-research-feed.json

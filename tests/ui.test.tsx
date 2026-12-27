@@ -3180,3 +3180,54 @@ test("Vox doctor action opens the local period report without recording or provi
     await clearTestDatabase();
   }
 });
+
+test("surviving audio with zero-size metadata is offered only as explicit partial download", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, within, userEvent, Home, store } =
+    await ui();
+  const night = {
+    ...makeNight("zero-metadata-surviving-parts", Date.now() - 9_000, "ready"),
+    duration: 9,
+    endedAt: Date.now(),
+    size: 0,
+  };
+  await store.createRecording(night);
+  await store.saveNativeImportPart(
+    night.id,
+    0,
+    new Blob(["synthetic recoverable bytes"], { type: night.mimeType }),
+  );
+  await prepareSettings(store);
+  const view = render(React.createElement(Home));
+  const oldConfirm = dom.window.confirm;
+  try {
+    await waitForStorageInit(screen, waitFor);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /История ночей/ }));
+    await user.click(
+      await screen.findByRole("button", { name: "Открыть запись" }),
+    );
+    const detail = await screen.findByRole("dialog");
+    const download = await within(detail).findByRole("button", {
+      name: "Скачать доступные фрагменты",
+    });
+    assert.equal(download.hasAttribute("disabled"), false);
+    assert.equal(
+      within(detail).queryByRole("button", { name: "Воспроизвести" }),
+      null,
+    );
+    let confirmations = 0;
+    dom.window.confirm = (message) => {
+      assert.match(message ?? "", /без гарантии полноты/);
+      confirmations++;
+      return false;
+    };
+    await user.click(download);
+    await waitFor(() => assert.equal(confirmations, 1));
+    assert.equal((await store.getRecording(night.id))?.size, 0);
+  } finally {
+    dom.window.confirm = oldConfirm;
+    view.unmount();
+    await clearTestDatabase();
+  }
+});

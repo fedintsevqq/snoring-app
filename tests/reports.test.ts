@@ -50,13 +50,10 @@ test("CSV report exports useful aggregates without audio or free-text notes", ()
   assert.match(rows[0], /started_at_iso/);
   assert.match(rows[0], /mean_signal_rms/);
   assert.match(rows[1], /"0\.300000","0\.700000","2"/);
-  assert.match(
-    rows[1],
-    /"yes","no","yes","no","yes","no","yes","yes","no","side","4"/,
-  );
+  assert.match(rows[1], /"yes","","yes","","yes","","yes","yes","","side","4"/);
   assert.match(rows[0], /gasping_or_choking_noted/);
   assert.match(rows[0], /anti_snoring_devices_used/);
-  assert.equal(rows[1].split(",")[18], '"no"');
+  assert.equal(rows[1].split(",")[18], '""');
   assert.equal(rows[1].split(",")[19], '"Назальная полоска / расширитель"');
   assert.match(rows[0], /witnessed_breathing_pause_noted/);
   assert.match(rows[0], /rested_rating/);
@@ -238,4 +235,76 @@ test("partner CSV distinguishes confirmed, likely, partner and unknown without e
   assert.doesNotMatch(csv, /12345\]/);
   const old = buildNightReportCsv([sampleRecording], {});
   assert.match(old, /"unknown","unknown","","","","","",""/);
+});
+
+function csvValues(journal: NightJournal) {
+  const [header, row] = buildNightReportCsv([sampleRecording], {
+    [sampleRecording.id]: journal,
+  })
+    .split("\r\n")
+    .map((line) => line.slice(1, -1).split('","'));
+  return Object.fromEntries(header.map((key, index) => [key, row[index]]));
+}
+
+test("CSV does not turn a BP-only journal into negative symptoms or a neutral rating", () => {
+  const values = csvValues({
+    ...sampleJournal,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    nicotine: false,
+    eveningExercise: false,
+    witnessedBreathingPause: false,
+    daytimeSleepiness: false,
+    morningHeadache: false,
+    gaspingOrChoking: false,
+    morningVitals: { sys: 120, dia: 80 },
+    devicesUsed: [],
+    rested: 3,
+  });
+  for (const key of [
+    "alcohol_noted",
+    "gasping_or_choking_noted",
+    "rested_rating",
+    "witnessed_breathing_pause_noted",
+    "anti_snoring_devices_used",
+  ]) {
+    assert.equal(values[key], "", key);
+    assert.equal(values[key + "_source"], "unknown", key);
+  }
+});
+
+test("CSV distinguishes explicit no, unknown, and legacy positive observations", () => {
+  const values = csvValues({
+    ...sampleJournal,
+    observationsV1: {
+      version: 1,
+      recordingId: sampleRecording.id,
+      updatedAt: 1,
+      answers: { alcohol: null, caffeine: false, rested: null },
+    },
+  });
+  assert.equal(values.alcohol_noted, "");
+  assert.equal(values.alcohol_noted_source, "explicit-check-in");
+  assert.equal(values.caffeine_noted, "no");
+  assert.equal(values.caffeine_noted_source, "explicit-check-in");
+  assert.equal(values.rested_rating, "");
+  assert.equal(values.rested_rating_source, "explicit-check-in");
+  assert.equal(values.witnessed_breathing_pause_noted, "yes");
+  assert.equal(
+    values.witnessed_breathing_pause_noted_source,
+    "legacy-nondefault",
+  );
+  assert.equal(values.gasping_or_choking_noted, "");
+  assert.equal(values.gasping_or_choking_noted_source, "unknown");
+  assert.equal(values.anti_snoring_devices_used_source, "recorded-selection");
+});
+
+test("CSV does not attribute another night's diary to this recording", () => {
+  const values = csvValues({ ...sampleJournal, recordingId: "another-night" });
+  assert.equal(values.witnessed_breathing_pause_noted, "");
+  assert.equal(values.rested_rating, "");
+  assert.equal(values.anti_snoring_devices_used, "");
+  assert.equal(values.sleeping_position, "unknown");
 });

@@ -6625,7 +6625,7 @@ function NightDetail({
           <button
             type="button"
             className="outline-button"
-            disabled={!night.size}
+            disabled={!night.size && audioReadStatus !== "partial"}
             onClick={onDownload}
           >
             <Download size={14} />{" "}

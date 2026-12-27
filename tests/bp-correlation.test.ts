@@ -247,3 +247,87 @@ test("unknown comparison context is explicitly disclosed and midnight window sta
     ),
   );
 });
+
+function habitObservations(
+  source: "legacy" | "explicit" | "unknown" | "one-missing" | "wrong-night",
+): BPObservation[] {
+  return observations().map((row, i) => {
+    const recordingId = "night-" + i;
+    const alcohol = i >= 3;
+    const journalId = source === "wrong-night" ? "unrelated-" + i : recordingId;
+    return {
+      ...row,
+      recordingId,
+      hr: undefined,
+      duration: 28_800,
+      morning: {
+        sys: alcohol ? 155 : 110,
+        dia: 80,
+        time: "07:00",
+        medication: false,
+      },
+      evening: { sys: 110, dia: 80, time: "22:00", medication: false },
+      journal: {
+        recordingId: journalId,
+        alcohol,
+        caffeine: false,
+        lateMeal: false,
+        congestion: false,
+        position: "unknown",
+        rested: 3,
+        note: "",
+        updatedAt: 1,
+        ...(source !== "legacy"
+          ? {
+              observationsV1: {
+                version: 1 as const,
+                recordingId: journalId,
+                updatedAt: 1,
+                answers: {
+                  alcohol:
+                    source === "unknown" ||
+                    (source === "one-missing" && i === 0)
+                      ? null
+                      : alcohol,
+                },
+              },
+            }
+          : {}),
+      },
+    };
+  });
+}
+
+test("Ridge does not interpret legacy default, explicit unknown or unrelated diary as measured alcohol exposure", () => {
+  for (const source of [
+    "legacy",
+    "unknown",
+    "wrong-night",
+    "one-missing",
+  ] as const) {
+    const result = correlateBP(habitObservations(source));
+    assert.equal(result.count, 6);
+    assert.doesNotMatch(result.insights.join(" "), /Алкоголь/, source);
+  }
+});
+
+test("Ridge keeps a stable association with six explicit comparable yes/no answers", () => {
+  const result = correlateBP(habitObservations("explicit"));
+  assert.equal(result.count, 6);
+  assert.match(
+    result.insights.join(" "),
+    /Алкоголь.*положительная.*Ночей с данными — 6/,
+  );
+});
+
+test("Ridge cannot resurrect an explicitly unavailable pause rate from fallback cycle metadata", () => {
+  const rows = observations();
+  rows.forEach((row, i) => {
+    row.hr = undefined;
+    row.night.cyclesPerHour = i;
+    row.pausesPerHour = null;
+    row.morning = { sys: 120 + 10 * i, dia: 80 };
+    row.evening = { sys: 110, dia: 80 };
+  });
+  assert.doesNotMatch(correlateBP(rows).insights.join(" "), /Частота звуков/);
+});

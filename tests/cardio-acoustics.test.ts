@@ -270,6 +270,11 @@ test("История учитывает только предыдущие спо
       ...recording(),
       id,
       startedAt,
+      endedAt: startedAt + 60_000,
+      bedroomMode: "solo",
+      snoreAnalysisStatus: "ready",
+      snoreAnalysisCoverage: 1,
+      snoreAnalysisModelVersion: "v6.2",
       biometrics: [
         { timestamp: startedAt, heartRate: 60, spo2: 96 },
         { timestamp: startedAt + 1000, heartRate: 66, spo2: 98 },
@@ -278,6 +283,7 @@ test("История учитывает только предыдущие спо
       snoreEvents: [
         {
           ...episode(0, 4),
+          model: "v6.2",
           acoustics: {
             mfcc: Array(13).fill(value),
             jitterPct: value,
@@ -286,7 +292,7 @@ test("История учитывает только предыдущие спо
             shimmerPct: 1,
           },
         },
-        episode(5, 9),
+        { ...episode(5, 9), model: "v6.2" },
       ],
       respiratoryAcousticEvents: [],
     };
@@ -317,6 +323,32 @@ test("История учитывает только предыдущие спо
     history.rows.find((row) => row.recording.id === "4")?.night.baseline,
     null,
   );
+  // The same signatures without proven coverage, comparable model, or a
+  // measurable pause rate are not calm references. Do not equate null to zero.
+  for (const patch of [
+    { snoreAnalysisCoverage: undefined },
+    { snoreAnalysisCoverage: 0.9499 },
+    { snoreAnalysisCoverage: 1.01 },
+    { snoreAnalysisModelVersion: undefined },
+    { snoreAnalysisModelVersion: "approved-snore-head-v4" },
+    { samples: [] },
+    { bedroomMode: "partner" as const },
+  ]) {
+    const changed = nights.map((n) => (n.id === "4" ? { ...n, ...patch } : n));
+    const result = buildCardioHistory(changed, journals).rows.find(
+      (row) => row.recording.id === "5",
+    );
+    assert.equal(result?.jitterBaseline, null, JSON.stringify(patch));
+    assert.equal(result?.night.baseline, null, JSON.stringify(patch));
+  }
+  const unknownTarget = buildCardioHistory(
+    nights.map((n) =>
+      n.id === "5" ? { ...n, snoreAnalysisCoverage: undefined } : n,
+    ),
+    journals,
+  ).rows.find((row) => row.recording.id === "5");
+  assert.equal(unknownTarget?.night.baseline, null);
+  assert.equal(unknownTarget?.pausesPerHour, null);
 });
 
 test("IndexedDB сохраняет признаки при завершении записи и отбрасывает повреждённый MFCC без потери эпизода", async () => {

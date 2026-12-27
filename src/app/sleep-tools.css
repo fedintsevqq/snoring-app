@@ -1532,7 +1532,9 @@
   gap: 4px;
   align-items: center;
   justify-content: center;
-  min-width: 0;
+  container-name: mobile-tab;
+  container-type: inline-size;
+  min-width: 44px;
   min-height: 54px;
   padding: 5px 2px;
   border: 1px solid transparent;
@@ -1542,13 +1544,13 @@
   font-size: 11px;
   font-weight: 650;
   line-height: 1.15;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow-wrap: normal;
   text-align: center;
 }
-/* Keep full Russian labels legible on compact phones. Longer labels get
-   progressively wider tracks; every target remains at least 44 CSS px.
-   Do not force nowrap: enlarged accessibility text can wrap naturally. */
+/* Full Russian labels remain the default. A tab's content width relative
+   to its own font size chooses compact text or icon-only at extreme sizes.
+   The accessible name is always the full label; the button never shrinks. */
 @media (max-width: 360px) {
   .mobile-glass-tabs {
     width: calc(100% - 12px);
@@ -1558,11 +1560,42 @@
       minmax(44px, 0.94fr) minmax(44px, 0.84fr) minmax(44px, 0.94fr)
       minmax(44px, 1.08fr) minmax(44px, 1.2fr);
   }
-  .mobile-glass-tab > span {
-    min-width: 0;
-    max-width: 100%;
+}
+.mobile-tab-label-full,
+.mobile-tab-label-short {
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mobile-tab-label-short {
+  display: none;
+}
+@container mobile-tab (inline-size < 4.45em) {
+  .mobile-tab-label-full {
+    display: none;
+  }
+  .mobile-tab-label-short {
+    display: block;
   }
 }
+@container mobile-tab (inline-size < 5.3em) {
+  [data-label-width="long"] > .mobile-tab-label-full {
+    display: none;
+  }
+  [data-label-width="long"] > .mobile-tab-label-short {
+    display: block;
+  }
+}
+@container mobile-tab (inline-size < 3.4em) {
+  .mobile-tab-label-full,
+  .mobile-tab-label-short,
+  [data-label-width="long"] > .mobile-tab-label-short {
+    display: none;
+  }
+}
+
 .mobile-glass-tab.is-active {
   color: #adebff;
   border-color: rgba(179, 205, 255, 0.24);

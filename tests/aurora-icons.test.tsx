@@ -45,6 +45,17 @@ test("five mobile routes use the same decorative Aurora glyphs and retain labell
   );
   try {
     assert.equal(screen.getAllByRole("button").length, 5);
+    for (const [label] of nav) {
+      const button = screen.getByRole("button", { name: label });
+      assert.equal(button.getAttribute("aria-label"), label);
+      assert.equal(
+        button.querySelector(".mobile-tab-label-full")?.textContent,
+        label,
+      );
+      const short = button.querySelector(".mobile-tab-label-short");
+      assert.ok(short?.textContent && short.textContent.length <= label.length);
+      assert.equal(short.getAttribute("aria-hidden"), "true");
+    }
     for (const [label, glyph] of nav) {
       const button = screen.getByRole("button", { name: label });
       const icon = button.querySelector("svg.aurora-icon");
@@ -160,4 +171,27 @@ test("desktop nav uses shared glyph from existing page id, styles preserve activ
   assert.match(css, /\.nav-link\[aria-current="page"\]/);
   assert.match(css, /\.journal-flag\[aria-pressed="true"\]/);
   assert.match(css, /@media\s*\(forced-colors:\s*active\)/);
+});
+
+test("mobile tabs use actual text-scaled container sizing, never split words, retain touch and focus", () => {
+  const css = readFileSync(
+    new URL("../src/app/sleep-tools.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    css,
+    /\.mobile-glass-tab\s*\{[^}]*container-type:\s*inline-size/,
+  );
+  assert.match(css, /\.mobile-glass-tab\s*\{[^}]*min-width:\s*44px/);
+  assert.match(
+    css,
+    /\.mobile-tab-label-full,\s*\.mobile-tab-label-short\s*\{[^}]*white-space:\s*nowrap/,
+  );
+  assert.match(css, /@container mobile-tab \(inline-size < 4\.45em\)/);
+  assert.match(css, /@container mobile-tab \(inline-size < 5\.3em\)/);
+  assert.match(
+    css,
+    /@container mobile-tab \(inline-size < 3\.4em\)\s*\{[^}]*display:\s*none/,
+  );
+  assert.match(css, /\.mobile-glass-tab:focus-visible\s*\{[^}]*outline:/);
 });

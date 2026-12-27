@@ -318,3 +318,302 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Vox medical education and safety */
+.vox-medical-help {
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #53617b;
+  overflow-wrap: anywhere;
+}
+.vox-medical-safety,
+.vox-medical-glossary,
+.vox-medical-answer {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid #53617b;
+  border-radius: 14px;
+  background: #162033;
+  padding: 12px;
+  color: #d7dff0;
+  overflow-wrap: anywhere;
+}
+.vox-medical-safety h3,
+.vox-medical-answer h4 {
+  color: #eef1ff;
+  font-size: 1rem;
+  margin: 0 0 8px;
+  line-height: 1.4;
+}
+.vox-medical-help p {
+  color: #d7dff0;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  margin: 8px 0;
+}
+.vox-medical-help .vox-medical-note {
+  color: #bdc9df;
+  font-size: 0.8rem;
+}
+.vox-medical-help .vox-medical-limit-label {
+  font-weight: 700;
+  color: #c9d9f0;
+}
+.vox-medical-urgent,
+.vox-medical-sources {
+  border-top: 1px solid #45516a;
+  margin-top: 12px;
+  min-width: 0;
+}
+.vox-medical-glossary {
+  margin-top: 10px;
+}
+.vox-medical-help summary {
+  min-height: 44px;
+  padding: 10px 0;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.vox-medical-signs,
+.vox-medical-topics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.vox-medical-topic {
+  min-width: 0;
+  max-width: 100%;
+}
+.vox-medical-topic > .vox-question,
+.vox-medical-signs > .vox-question {
+  width: 100%;
+  min-height: 44px;
+}
+.vox-medical-answer {
+  margin-block: 8px;
+  background: #101a2d;
+}
+.vox-medical-answer-urgent {
+  border-color: #dfc096;
+  background: #282432;
+}
+.vox-medical-answer-urgent .vox-response-caption {
+  color: #ffe0ad;
+}
+.vox-medical-sources ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding-inline-start: 16px;
+  margin: 4px 0;
+}
+.vox-medical-sources li {
+  min-width: 0;
+}
+.vox-medical-sources li > * {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.vox-medical-sources li span {
+  color: #bdc9df;
+  font-size: 0.8rem;
+}
+.vox-medical-sources code {
+  color: #a4e6f2;
+  font: inherit;
+  font-size: 0.8rem;
+  user-select: text;
+  white-space: normal;
+}
+.vox-medical-clear {
+  margin-top: 8px;
+  min-height: 44px;
+}
+@media (min-width: 680px) {
+  .vox-medical-topics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .vox-medical-topic:has(.vox-medical-answer) {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 360px) {
+  .vox-medical-safety,
+  .vox-medical-glossary,
+  .vox-medical-answer {
+    padding: 10px;
+  }
+  .vox-medical-clear {
+    width: 100%;
+  }
+}
+
+/* Local retrieval discovery, no algorithmic score or clinical confidence UI. */
+.vox-retrieval-results,
+.vox-discovery-cards,
+.vox-discovery-card {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.vox-discovery-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 12px 0;
+  padding-inline-start: 18px;
+}
+.vox-discovery-card {
+  border: 1px solid #53617b;
+  border-radius: 12px;
+  background: #19263b;
+  padding: 12px;
+}
+.vox-discovery-card h4 {
+  margin: 0;
+}
+.vox-discovery-card .vox-discovery-citations {
+  color: #b8d7e8;
+  font-size: 0.8rem;
+}
+.vox-discovery-card > .vox-action {
+  width: 100%;
+  min-height: 44px;
+  height: auto;
+  margin-top: 8px;
+}
+@media (max-width: 360px) {
+  .vox-discovery-card {
+    padding: 10px;
+  }
+  .vox-discovery-cards {
+    padding-inline-start: 14px;
+  }
+}
+
+/* Quarantined public research metadata viewer. No ranking by medical evidence. */
+.vox-research-feed,
+.vox-research-metadata,
+.vox-research-row,
+.vox-research-actions,
+.vox-research-import,
+.vox-research-filter {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.vox-research-feed {
+  padding: 12px;
+  margin-top: 10px;
+  border: 1px solid #53617b;
+  border-radius: 14px;
+  background: #162033;
+  color: #d7dff0;
+}
+.vox-research-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-block: 10px;
+}
+.vox-research-import,
+.vox-research-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: #d7dff0;
+}
+.vox-research-import {
+  position: relative;
+  min-height: 44px;
+  height: auto;
+  padding: 9px 12px;
+  border: 1px solid #57617d;
+  border-radius: 12px;
+  background: #232d43;
+  color: #e8edff;
+  cursor: pointer;
+}
+.vox-research-import:focus-within {
+  outline: 2px solid #91e9f2;
+  outline-offset: 3px;
+}
+.vox-research-import input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 44px;
+  opacity: 0;
+  cursor: pointer;
+}
+.vox-research-filter select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding: 8px;
+  border: 1px solid #57617d;
+  border-radius: 12px;
+  background: #101a2d;
+  color: #e8edff;
+}
+.vox-research-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  list-style: none;
+  padding: 0 !important;
+}
+.vox-research-row {
+  border: 1px solid #53617b;
+  border-radius: 12px;
+  padding: 10px;
+  background: #101a2d;
+}
+.vox-research-row dl {
+  margin: 0;
+}
+.vox-research-row dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 6px 0;
+  border-bottom: 1px solid #39465d;
+}
+.vox-research-row dt {
+  color: #bdc9df;
+}
+.vox-research-row dd {
+  margin: 0;
+}
+.vox-research-row dd small {
+  display: block;
+  color: #bdc9df;
+}
+.vox-research-row code {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  color: #a4e6f2;
+  font: inherit;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  user-select: text;
+}
+@media (min-width: 680px) {
+  .vox-research-row dl > div {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+}

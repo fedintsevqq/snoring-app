@@ -92,7 +92,7 @@ type SnoreHeadArtifact = {
   bias: number;
   threshold?: number;
 };
-type LoadedAudioHeads = {
+export type LoadedAudioHeads = {
   snore: SnoreHeadArtifact | null;
   respiratoryAcousticPattern: SnoreHeadArtifact | null;
   embeddingDimensions: number;
@@ -398,7 +398,7 @@ export class SnoreEventTracker {
   }
 }
 
-class RespiratoryPatternTracker {
+export class RespiratoryPatternTracker {
   private candidate: {
     start: number;
     end: number;
@@ -715,28 +715,14 @@ export async function selectAudioBackend<T>(
   return load(DEFAULT_AUDIO_ENCODER_CONFIG, false);
 }
 
-export async function attachSnoreDetection(
-  context: AudioContext,
-  stream: MediaStream,
-  onEvent: (event: SnoreEvent) => void,
-  onError?: (error: Error) => void,
-  threshold = YAMNET_SCORE_THRESHOLD,
+export async function loadSnoreBackend(
   options: {
-    onReviewCandidate?: (candidate: SnoreReviewCandidate) => void;
-    onRespiratoryPattern?: (event: RespiratoryAcousticEvent) => void;
-    mode?: SnoreGateMode;
-    breathingCycle?: Partial<BreathingCycleConfig>;
     encoder?: AudioEncoderConfig;
     headArtifactUrl?: string;
     bedroomMode?: "solo" | "partner";
-    onRhythmAvailability?: (available: boolean) => void;
+    onRespiratoryPattern?: (event: RespiratoryAcousticEvent) => void;
   } = {},
-): Promise<SnoreDetectionSession> {
-  if (!isValidModelScore(threshold))
-    throw new Error("Порог детектора должен быть числом от 0 до 1.");
-  if (!context.audioWorklet || typeof AudioWorkletNode === "undefined")
-    throw new Error("Этот браузер не поддерживает локальный анализ микрофона.");
-
+) {
   const loadBackend = async (
     encoderConfig: AudioEncoderConfig,
     exactDefault: boolean,
@@ -818,10 +804,32 @@ export async function attachSnoreDetection(
     }
     return { encoder, headArtifact };
   };
-  const { encoder, headArtifact } = await selectAudioBackend(
-    loadBackend,
-    options.encoder,
-  );
+  return selectAudioBackend(loadBackend, options.encoder);
+}
+
+export async function attachSnoreDetection(
+  context: AudioContext,
+  stream: MediaStream,
+  onEvent: (event: SnoreEvent) => void,
+  onError?: (error: Error) => void,
+  threshold = YAMNET_SCORE_THRESHOLD,
+  options: {
+    onReviewCandidate?: (candidate: SnoreReviewCandidate) => void;
+    onRespiratoryPattern?: (event: RespiratoryAcousticEvent) => void;
+    mode?: SnoreGateMode;
+    breathingCycle?: Partial<BreathingCycleConfig>;
+    encoder?: AudioEncoderConfig;
+    headArtifactUrl?: string;
+    bedroomMode?: "solo" | "partner";
+    onRhythmAvailability?: (available: boolean) => void;
+  } = {},
+): Promise<SnoreDetectionSession> {
+  if (!isValidModelScore(threshold))
+    throw new Error("Порог детектора должен быть числом от 0 до 1.");
+  if (!context.audioWorklet || typeof AudioWorkletNode === "undefined")
+    throw new Error("Этот браузер не поддерживает локальный анализ микрофона.");
+
+  const { encoder, headArtifact } = await loadSnoreBackend(options);
   const head = headArtifact.snore;
   let personalLayer: PersonalLayer | null = null;
   try {

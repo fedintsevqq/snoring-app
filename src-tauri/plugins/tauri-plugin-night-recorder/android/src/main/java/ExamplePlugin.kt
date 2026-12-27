@@ -1,0 +1,214 @@
+package com.plugin.night_recorder
+
+import android.Manifest
+import android.app.Activity
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Base64
+import android.view.View
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+
+@InvokeArg
+class ReadChunkArgs {
+    var sessionId: String = ""
+    var index: Int = -1
+}
+
+@InvokeArg
+class DiscardArgs {
+    var sessionId: String = ""
+}
+
+@TauriPlugin(permissions = [
+    Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"),
+    Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notification")
+])
+class ExamplePlugin(private val activity: Activity) : Plugin(activity) {
+    private val context = activity.applicationContext
+    private val storage = NightStorage(File(context.noBackupFilesDir, "night-recorder"))
+
+    @Command
+    fun start(invoke: Invoke) {
+        activity.runOnUiThread {
+            if (!visible()) { invoke.resolve(result(null, "error", error = "visible_activity_required")); return@runOnUiThread }
+            if (!granted(Manifest.permission.RECORD_AUDIO)) {
+                requestPermissionForAlias("microphone", invoke, "microphoneResult")
+            } else ensureNotification(invoke)
+        }
+    }
+
+    @PermissionCallback
+    fun microphoneResult(invoke: Invoke) {
+        activity.runOnUiThread {
+            if (!granted(Manifest.permission.RECORD_AUDIO)) {
+                invoke.resolve(result(null, "error", error = "microphone_permission_denied"))
+            } else activity.window.decorView.postDelayed({ ensureNotification(invoke) }, 200)
+        }
+    }
+
+    private fun ensureNotification(invoke: Invoke) {
+        if (!visible()) { invoke.resolve(result(null, "error", error = "visible_activity_required")); return }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
+            requestPermissionForAlias("notification", invoke, "notificationResult")
+        } else begin(invoke)
+    }
+
+    @PermissionCallback
+    fun notificationResult(invoke: Invoke) {
+        activity.runOnUiThread { activity.window.decorView.postDelayed({ begin(invoke) }, 200) }
+    }
+
+    private fun visible(): Boolean = !activity.isFinishing && !activity.isDestroyed &&
+        activity.window.decorView.windowVisibility == View.VISIBLE && activity.hasWindowFocus()
+    private fun granted(permission: String) = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun begin(invoke: Invoke) {
+        // Permission dialog callbacks can be delivered before the activity has focus.
+        // Never start from a background activity; user may tap Start again.
+        if (!visible()) { invoke.resolve(result(null, "error", error = "visible_activity_required")); return }
+        if (!granted(Manifest.permission.RECORD_AUDIO)) { invoke.resolve(result(null, "error", error = "microphone_permission_denied")); return }
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled() ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                manager.getNotificationChannel("night-recorder-active")?.importance == NotificationManager.IMPORTANCE_NONE)) {
+            invoke.resolve(result(null, "error", error = "notification_permission_denied")); return
+        }
+        // Only lightweight allocation here. The service runs recording and disk IO away from UI.
+        val s: NightSession
+        try {
+            synchronized(NightState) {
+                val live = NightState.active
+                if (live != null) {
+                    invoke.resolve(snapshot())
+                    return
+                }
+                val prior = storage.existing()
+                if (prior != null) {
+                    invoke.resolve(snapshot())
+                    return
+                }
+                s = NightSession(storage.newSession())
+                NightState.active = s
+                try {
+                    ContextCompat.startForegroundService(context,
+                        Intent(context, NightRecorderService::class.java)
+                            .setAction(NightRecorderService.ACTION_START)
+                            .putExtra(NightRecorderService.EXTRA_SESSION, s.id))
+                } catch (_: Exception) {
+                    s.error = "foreground_start_failed"
+                    runCatching { storage.finish(s.id, s.error) }
+                    s.started.countDown(); s.finished.countDown()
+                }
+            }
+        } catch (_: Exception) {
+            invoke.resolve(result(null, "error", error = "storage_unavailable")); return
+        }
+        // Wait off the UI thread; callback resolves after actual microphone activation.
+        submit(invoke) {
+            if (!s.started.await(12, TimeUnit.SECONDS)) {
+                s.stopRequested = true
+                invoke.resolve(result(s.id, "error", s.chunks, s.bytes / 32, "start_timeout"))
+            } else resolveSnapshot(invoke)
+        }
+    }
+
+    @Command
+    fun status(invoke: Invoke) = task(invoke) { snapshot() }
+
+    @Command
+    fun stop(invoke: Invoke) {
+        val active = synchronized(NightState) { NightState.active }
+        active?.stopRequested = true
+        submit(invoke) {
+            if (active != null && !active.finished.await(15, TimeUnit.SECONDS)) {
+                invoke.resolve(result(active.id, "error", active.chunks, active.bytes / 32, "stop_timeout"))
+            } else resolveSnapshot(invoke)
+        }
+    }
+
+    @Command
+    fun readChunk(invoke: Invoke) = task(invoke) {
+        val args = invoke.parseArgs(ReadChunkArgs::class.java)
+        val bytes = synchronized(NightState) {
+            require(args.sessionId == (NightState.active?.id ?: storage.existing())) { "unknown_session" }
+            storage.read(args.sessionId, args.index)
+        }
+        JSObject().apply {
+            put("wavBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            put("durationMs", (bytes.size - HEADER_BYTES) / 32)
+        }
+    }
+
+    @Command
+    fun discard(invoke: Invoke) = task(invoke) {
+        val args = invoke.parseArgs(DiscardArgs::class.java)
+        synchronized(NightState) {
+            val live = NightState.active
+            require(live == null || live.finished.count == 0L) { "recording_active" }
+            require(args.sessionId == (live?.id ?: storage.existing())) { "unknown_session" }
+            storage.discard(args.sessionId)
+            if (live?.id == args.sessionId) NightState.active = null
+        }
+        JSObject()
+    }
+
+    private fun snapshot(): JSObject = synchronized(NightState) {
+        val live = NightState.active
+        if (live != null && live.finished.count != 0L) {
+            return@synchronized result(live.id, "recording", live.chunks, live.bytes / 32)
+        }
+        val id = live?.id ?: storage.existing() ?: return@synchronized result(null, "idle")
+        val error = storage.recover(id) ?: live?.error
+        return@synchronized result(id, if (error == null) "stopped" else "error",
+            storage.count(id), storage.durationMs(id), error)
+    }
+
+    private fun submit(invoke: Invoke, block: () -> Unit) {
+        try { queue.execute { block() } }
+        catch (_: RejectedExecutionException) { invoke.reject("night_recorder_busy") }
+    }
+
+    private fun resolveSnapshot(invoke: Invoke) {
+        try { invoke.resolve(snapshot()) }
+        catch (_: Exception) { invoke.resolve(result(null, "error", error = "storage_unavailable")) }
+    }
+
+    private fun task(invoke: Invoke, block: () -> JSObject) {
+        submit(invoke) {
+            try { invoke.resolve(block()) }
+            catch (_: Exception) { invoke.reject("night_recorder_failed") }
+        }
+    }
+
+    private fun result(id: String?, state: String, chunks: Int = 0, duration: Long = 0,
+                       error: String? = null) = JSObject().apply {
+        put("sessionId", id ?: JSONObject.NULL)
+        put("state", state)
+        put("chunks", chunks)
+        put("durationMs", duration)
+        if (error != null) put("error", error)
+    }
+
+    companion object {
+        private val queue = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue<Runnable>(8))
+    }
+}

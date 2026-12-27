@@ -1,0 +1,7 @@
+{
+  "identifier": "mobile-night-recorder",
+  "description": "Native local recording in the main mobile window only",
+  "platforms": ["android", "iOS"],
+  "windows": ["main"],
+  "permissions": ["night-recorder:default"]
+}

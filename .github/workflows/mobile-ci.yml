@@ -1,0 +1,133 @@
+name: Mobile development builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/mobile-local]
+  pull_request:
+    branches: [main, feat/cardio-diary-local]
+    paths:
+      - "src-tauri/**"
+      - "src/**"
+      - "tests/mobile*"
+      - "scripts/mobile-*"
+      - ".github/workflows/mobile-ci.yml"
+      - "package*.json"
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Mobile frontend checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check && npm run lint && npm run typecheck && npm test
+      - run: npm run build
+      - run: node scripts/fetch-snore-model.mjs --verify-packaged
+
+  android:
+    name: Android ARM64 debug APK
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Set up Android toolchain
+        run: |
+          sdkmanager --install "platforms;android-37" "ndk;28.2.13676358" "platform-tools"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          rustup update stable
+          rustup default stable
+          rustup target add aarch64-linux-android
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/fetch-snore-model.mjs --verify-packaged
+      - name: Initialize Android project
+        run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Disable automatic Android backups of local audio and diaries
+        run: node scripts/mobile-android-manifest.mjs
+      - name: Build debug APK with local frontend and YAMNet
+        run: npm run tauri -- android build --ci --debug --apk --target aarch64 --config src-tauri/security.generated.conf.json
+      - name: Run Android JVM tests
+        working-directory: src-tauri/gen/android
+        run: ./gradlew testDebugUnitTest --stacktrace
+      - name: Verify APK exists and local recording permissions
+        run: |
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -print -quit)
+          test -n "$apk"
+          apkanalyzer manifest print "$apk" > "$RUNNER_TEMP/android-manifest.xml"
+          grep -q 'android:allowBackup="false"' "$RUNNER_TEMP/android-manifest.xml"
+          grep -q 'android.permission.RECORD_AUDIO' "$RUNNER_TEMP/android-manifest.xml"
+          grep -q 'android.permission.FOREGROUND_SERVICE_MICROPHONE' "$RUNNER_TEMP/android-manifest.xml"
+          grep -q 'NightRecorderService' "$RUNNER_TEMP/android-manifest.xml"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-arm64-debug-apk
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    name: iOS Apple Silicon simulator (unsigned)
+    needs: quality
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Set up Apple tooling
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          rustup update stable
+          rustup default stable
+          rustup target add aarch64-apple-ios-sim
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/fetch-snore-model.mjs --verify-packaged
+      - name: Configure generated mobile CSP
+        run: node scripts/mobile-apply-csp.mjs ios
+      - name: Initialize iOS project
+        run: npm run tauri -- ios init --ci --skip-targets-install
+      - name: Build unsigned simulator app
+        run: |
+          project=$(find src-tauri/gen/apple -maxdepth 1 -name '*.xcodeproj' -print -quit)
+          test -n "$project"
+          scheme=$(xcodebuild -project "$project" -list -json | python3 -c 'import json,sys; print(next(s for s in json.load(sys.stdin)["project"]["schemes"] if s.endswith("_iOS")))')
+          test -n "$scheme"
+          xcodebuild -project "$project" -scheme "$scheme" -configuration debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+            -derivedDataPath "$RUNNER_TEMP/xrapanet-ios" build
+      - name: Verify physical bundle declarations and package simulator candidate
+        run: |
+          app=$(find "$RUNNER_TEMP/xrapanet-ios/Build/Products" -maxdepth 2 -name '*.app' -type d -print -quit)
+          test -n "$app"
+          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$app/Info.plist" | grep -q audio
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/xrapanet-ios-simulator.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-arm64-unsigned-simulator
+          path: ${{ runner.temp }}/xrapanet-ios-simulator.zip
+          if-no-files-found: error
+          retention-days: 7

@@ -24,3 +24,6 @@ public/models/*.onnx
 public/models/*-head.json
 public/models/snore-head-*.json
 public/models/*.onnx.tmp-*
+
+# Tauri mobile projects are generated from the pinned CLI in CI.
+/src-tauri/gen/

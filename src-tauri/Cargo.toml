@@ -5,14 +5,21 @@ description = "ХрапаНет — личный дневник ночных з�
 authors = ["ХрапаНет"]
 edition = "2021"
 
+[lib]
+name = "xrapa_net_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 rfd = "0.15"
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-night-recorder = { path = "plugins/tauri-plugin-night-recorder" }
 
 [features]
 default = ["custom-protocol"]

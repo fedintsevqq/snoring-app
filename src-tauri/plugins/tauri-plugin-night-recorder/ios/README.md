@@ -1,0 +1,10 @@
+# Native night recorder (iOS)
+
+Tauri initializer: `init_plugin_night_recorder`. Native entry points: `start`, `status`, `stop`, `readChunk({sessionId,index})`, `discard({sessionId})`.
+
+- Explicit foreground start and system microphone permission; an off-screen start is refused. No background auto-start or automatic restart after interruption. Background continuation depends on the host's `UIBackgroundModes = audio` and normal iOS audio policy. A lock screen does not initiate a stop.
+- Captures the actual AVAudioEngine input route then converts to 16 kHz, mono signed 16-bit little-endian PCM. Commits up to 60 seconds per standard WAV, final shorter WAV on a clean stop, 24-hour limit. These are sample counts, not guaranteed elapsed wall time. Timestamp discontinuity, route change, interruption, audio service reset, buffer loss or stalled capture stop with an error.
+- App-private Application Support/NightRecorder; excluded from backups. Protection `completeUntilFirstUserAuthentication` permits access while locked after the first unlock. Each chunk and the session manifest is atomically written. An abrupt termination can lose the uncommitted last partial minute; committed contiguous chunks are recoverable as an error session rather than mislabeled continuous. Existing pending session must be imported/discarded explicitly before a new one starts.
+- No network, external storage, arbitrary file paths, auto-start, or credentials. `readChunk` accepts lowercase canonical UUID plus a bounded zero-based index and returns only a committed chunk as base64 and its sample duration.
+
+The included XCTest target tests WAV bytes, duration, invalid IDs and indices, backup-independent temporary storage, committed-prefix recovery, and explicit cleanup. Run via Xcode on an iOS simulator once Tauri has materialized its Swift API dependency under `../.tauri/tauri-api`. The locked-screen capture, route changes and real microphone permission still require a physical iPhone test; Windows cannot compile or verify these AVFoundation paths.

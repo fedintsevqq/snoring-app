@@ -88,6 +88,7 @@ export type Recording = {
   snoreReviewCandidates?: SnoreReviewCandidate[];
   snoreAnalysisStatus?: SnoreAnalysisStatus;
   snoreAnalysisCoverage?: number;
+  snoreAnalysisModelVersion?: string;
   note?: string;
 };
 export function hasContinuousAudioClock(recording: Recording): boolean {
@@ -2054,5 +2055,120 @@ export async function exportRecording(id: string) {
       db.close();
       reject(tx.error ?? new Error("Чтение записи для экспорта прервано."));
     };
+  });
+}
+
+// Native imports use deterministic IDs. Parts remain invisible until final commit.
+export async function saveNativeImportPart(
+  recordingId: string,
+  index: number,
+  data: Blob,
+) {
+  const db = await openDb();
+  return new Promise<void>((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction("parts", "readwrite", { durability: "strict" });
+    } catch {
+      tx = db.transaction("parts", "readwrite");
+    }
+    tx.objectStore("parts").put({
+      key: `${recordingId}:${index}`,
+      recordingId,
+      index,
+      data,
+    } satisfies AudioPart);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onabort = tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error("Native part save failed"));
+    };
+  });
+}
+export async function getNativeImportPart(recordingId: string, index: number) {
+  const part = await run<AudioPart | undefined>(
+    "parts",
+    (tx) => tx.objectStore("parts").get(`${recordingId}:${index}`),
+    "readonly",
+  );
+  return part?.data;
+}
+export async function commitNativeImport(recording: Recording, header: Blob) {
+  const db = await openDb();
+  return new Promise<void>((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(["parts", "recordings"], "readwrite", {
+        durability: "strict",
+      });
+    } catch {
+      tx = db.transaction(["parts", "recordings"], "readwrite");
+    }
+    tx.objectStore("parts").put({
+      key: `${recording.id}:0`,
+      recordingId: recording.id,
+      index: 0,
+      data: header,
+    } satisfies AudioPart);
+    // add instead of put: a prior successful import must not overwrite edits.
+    tx.objectStore("recordings").add(sanitizeBedroomRecording(recording));
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onabort = tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error("Native import commit failed"));
+    };
+  });
+}
+
+export function countNativeImportParts(recordingId: string) {
+  return run<number>(
+    "parts",
+    (tx) => tx.objectStore("parts").index("by-recording").count(recordingId),
+    "readonly",
+  );
+}
+
+/** Commit only analysis fields for an imported native night. Never overwrite reviews. */
+export function commitNativeNightAnalysis(
+  original: Recording,
+  result: Pick<
+    Recording,
+    | "snoreEvents"
+    | "respiratoryAcousticEvents"
+    | "snoreReviewCandidates"
+    | "cardioRms"
+    | "rhythmModelAvailable"
+    | "snoreAnalysisStatus"
+    | "snoreAnalysisCoverage"
+    | "bedroomMode"
+    | "bedroomDiarizationStatus"
+  > & { snoreAnalysisModelVersion?: string },
+  signal?: AbortSignal,
+) {
+  return updateRecording(original.id, (row) => {
+    if (signal?.aborted) throw new Error("Анализ отменён");
+    if (
+      !row.id.startsWith("native-night-") ||
+      row.mimeType !== "audio/wav" ||
+      row.status === "recording" ||
+      row.status !== original.status ||
+      row.duration !== original.duration ||
+      row.size !== original.size ||
+      row.snoreAnalysisStatus === "ready" ||
+      (row.snoreEvents?.length ?? 0) > 0 ||
+      (row.snoreReviewCandidates?.length ?? 0) > 0 ||
+      (row.respiratoryAcousticEvents?.length ?? 0) > 0 ||
+      (row.cardioRms?.length ?? 0) > 0
+    )
+      throw new Error(
+        "Запись изменилась или уже содержит результаты. Анализ не был заменён.",
+      );
+    return { ...row, ...result };
   });
 }

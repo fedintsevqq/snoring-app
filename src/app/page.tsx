@@ -46,6 +46,9 @@ import {
   X,
 } from "lucide-react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { MobileNightRecorder } from "@/components/MobileNightRecorder";
+import { MobileNightAnalysisPanel } from "@/components/MobileNightAnalysisPanel";
+import { isNativeMobile } from "@/lib/mobile-night-recorder";
 import { createAsyncLock } from "@/lib/async-lock";
 import { usesMacNativeServices } from "@/lib/desktop-platform";
 import { createSingleFlight } from "@/lib/single-flight";
@@ -290,9 +293,14 @@ function profileHasInvalidValues(profile: UserProfile) {
 }
 
 export default function Home() {
-  const desktopNativeServices = isTauri();
+  const nativeMobile = useSyncExternalStore(
+    () => () => {},
+    isNativeMobile,
+    () => false,
+  );
+  const desktopNativeServices = isTauri() && !nativeMobile;
   const macNativeServices = usesMacNativeServices(
-    isTauri(),
+    isTauri() && !nativeMobile,
     typeof navigator === "undefined" ? undefined : navigator.platform,
   );
   const [page, setPage] = useState<Page>("overview");
@@ -974,6 +982,11 @@ export default function Home() {
   };
 
   const startRecordingImpl = async (): Promise<boolean> => {
+    if (nativeMobile || isNativeMobile()) {
+      setShowBedtimeScene(false);
+      setPage("record");
+      return false;
+    }
     if (!settingsLoaded) {
       setNotice({
         text: "Подождите, пока загрузятся настройки и локальные записи.",
@@ -2147,175 +2160,181 @@ export default function Home() {
     </>
   );
 
-  const renderRecordCard = (compact = false) => (
-    <section
-      className={`record-card ${mode === "recording" ? "is-recording" : ""} ${compact ? "compact" : ""}`}
-    >
-      <div className="record-card-top">
-        <div className="record-title">
-          <span
-            className={`record-status ${mode === "recording" ? "is-live" : ""}`}
-          />
-          {mode === "recording"
-            ? paused
-              ? "ЗАПИСЬ НА ПАУЗЕ"
-              : "ИДЁТ ЗАПИСЬ"
-            : mode === "saving"
-              ? "СОХРАНЯЕМ"
-              : mode === "preparing"
-                ? "ГОТОВИМ ЗАПИСЬ"
-                : "ЗАПИСЬ НОЧИ"}
-        </div>
-        <div className="local-pill">
-          <LockKeyhole size={12} /> НА ЭТОМ УСТРОЙСТВЕ
-        </div>
-      </div>
-      <div className="record-main">
-        {mode === "recording" ? (
-          <div className="record-visual active">
-            <div className="visual-orbit orbit-one" />
-            <div className="visual-orbit orbit-two" />
-            <div className="visual-core">
-              <Moon size={34} fill="currentColor" strokeWidth={1.4} />
-            </div>
-            <div
-              className="sound-ripple"
-              style={{
-                transform: `scale(${1 + level * 0.18})`,
-                opacity: 0.25 + level * 0.65,
-              }}
+  const renderRecordCard = (compact = false) =>
+    nativeMobile ? (
+      <MobileNightRecorder
+        onImported={refresh}
+        threshold={settings.snoreThreshold}
+      />
+    ) : (
+      <section
+        className={`record-card ${mode === "recording" ? "is-recording" : ""} ${compact ? "compact" : ""}`}
+      >
+        <div className="record-card-top">
+          <div className="record-title">
+            <span
+              className={`record-status ${mode === "recording" ? "is-live" : ""}`}
             />
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="record-visual record-moon-cta"
-            aria-label={
-              mode === "saving"
-                ? "Сохраняем запись"
+            {mode === "recording"
+              ? paused
+                ? "ЗАПИСЬ НА ПАУЗЕ"
+                : "ИДЁТ ЗАПИСЬ"
+              : mode === "saving"
+                ? "СОХРАНЯЕМ"
                 : mode === "preparing"
-                  ? "Подготовка…"
+                  ? "ГОТОВИМ ЗАПИСЬ"
+                  : "ЗАПИСЬ НОЧИ"}
+          </div>
+          <div className="local-pill">
+            <LockKeyhole size={12} /> НА ЭТОМ УСТРОЙСТВЕ
+          </div>
+        </div>
+        <div className="record-main">
+          {mode === "recording" ? (
+            <div className="record-visual active">
+              <div className="visual-orbit orbit-one" />
+              <div className="visual-orbit orbit-two" />
+              <div className="visual-core">
+                <Moon size={34} fill="currentColor" strokeWidth={1.4} />
+              </div>
+              <div
+                className="sound-ripple"
+                style={{
+                  transform: `scale(${1 + level * 0.18})`,
+                  opacity: 0.25 + level * 0.65,
+                }}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="record-visual record-moon-cta"
+              aria-label={
+                mode === "saving"
+                  ? "Сохраняем запись"
+                  : mode === "preparing"
+                    ? "Подготовка…"
+                    : settingsLoaded
+                      ? "Начать запись"
+                      : "Загружаем настройки…"
+              }
+              onClick={() => {
+                setAlarmStartIntent(true);
+                setShowAlarmPanel(true);
+              }}
+              disabled={
+                !settingsLoaded || mode === "saving" || mode === "preparing"
+              }
+            >
+              <span className="visual-orbit orbit-one" />
+              <span className="visual-orbit orbit-two" />
+              <span className="visual-core">
+                <Moon size={34} fill="currentColor" strokeWidth={1.4} />
+              </span>
+              <span className="record-moon-prompt" aria-hidden="true">
+                {mode === "saving" || mode === "preparing"
+                  ? "Подождите…"
                   : settingsLoaded
                     ? "Начать запись"
-                    : "Загружаем настройки…"
-            }
-            onClick={() => {
-              setAlarmStartIntent(true);
-              setShowAlarmPanel(true);
-            }}
-            disabled={
-              !settingsLoaded || mode === "saving" || mode === "preparing"
-            }
-          >
-            <span className="visual-orbit orbit-one" />
-            <span className="visual-orbit orbit-two" />
-            <span className="visual-core">
-              <Moon size={34} fill="currentColor" strokeWidth={1.4} />
-            </span>
-            <span className="record-moon-prompt" aria-hidden="true">
-              {mode === "saving" || mode === "preparing"
-                ? "Подождите…"
-                : settingsLoaded
-                  ? "Начать запись"
-                  : "Загружаем…"}
-            </span>
-          </button>
-        )}
-        <div className="record-state">
-          {mode === "saving"
-            ? "Бережно сохраняем фрагменты"
-            : mode === "preparing"
-              ? "Проверяем микрофон и готовим локальный анализ"
-              : mode === "recording"
-                ? paused
-                  ? "Запись приостановлена"
-                  : "Ночь под наблюдением"
-                : "Готовы ко сну?"}
-        </div>
-        <div
-          className={`record-clock ${mode === "recording" ? "clock-live" : ""}`}
-        >
-          {elapsedLabel(elapsed)}
-        </div>
-        <div className="record-support">
-          {mode === "recording"
-            ? paused
-              ? "Время паузы не попадёт в длительность"
-              : "Запись и анализ звука идут локально"
-            : mode === "saving"
-              ? "Подождите завершения сохранения"
+                    : "Загружаем…"}
+              </span>
+            </button>
+          )}
+          <div className="record-state">
+            {mode === "saving"
+              ? "Бережно сохраняем фрагменты"
               : mode === "preparing"
-                ? "Подготовка занимает несколько секунд; аудио не отправляется"
-                : "Положите устройство рядом с кроватью"}
-        </div>
-        {mode === "recording" && (
-          <>
-            <div className="record-meter">
-              <span>ЗВУК КОМНАТЫ</span>
-              <div className="meter-line">
-                <i style={{ width: `${Math.max(2, level * 100)}%` }} />
-              </div>
-              <b>{level > 0.04 ? "ЕСТЬ ЗВУК" : "ТИШИНА"}</b>
-            </div>
-            <p className="snore-live-count" aria-live="polite">
-              Отмечено предполагаемых эпизодов: {snoreEventCount}
-            </p>
-          </>
-        )}
-        <div className="record-buttons">
+                ? "Проверяем микрофон и готовим локальный анализ"
+                : mode === "recording"
+                  ? paused
+                    ? "Запись приостановлена"
+                    : "Ночь под наблюдением"
+                  : "Готовы ко сну?"}
+          </div>
+          <div
+            className={`record-clock ${mode === "recording" ? "clock-live" : ""}`}
+          >
+            {elapsedLabel(elapsed)}
+          </div>
+          <div className="record-support">
+            {mode === "recording"
+              ? paused
+                ? "Время паузы не попадёт в длительность"
+                : "Запись и анализ звука идут локально"
+              : mode === "saving"
+                ? "Подождите завершения сохранения"
+                : mode === "preparing"
+                  ? "Подготовка занимает несколько секунд; аудио не отправляется"
+                  : "Положите устройство рядом с кроватью"}
+          </div>
           {mode === "recording" && (
             <>
-              <button className="button-pause" onClick={togglePause}>
-                {paused ? (
-                  <Play size={16} fill="currentColor" />
-                ) : (
-                  <Pause size={16} fill="currentColor" />
-                )}
-                {paused ? "Продолжить" : "Пауза"}
-              </button>
-              <button className="button-stop" onClick={stopRecording}>
-                <Square size={14} fill="currentColor" /> Завершить ночь
-              </button>
+              <div className="record-meter">
+                <span>ЗВУК КОМНАТЫ</span>
+                <div className="meter-line">
+                  <i style={{ width: `${Math.max(2, level * 100)}%` }} />
+                </div>
+                <b>{level > 0.04 ? "ЕСТЬ ЗВУК" : "ТИШИНА"}</b>
+              </div>
+              <p className="snore-live-count" aria-live="polite">
+                Отмечено предполагаемых эпизодов: {snoreEventCount}
+              </p>
             </>
           )}
+          <div className="record-buttons">
+            {mode === "recording" && (
+              <>
+                <button className="button-pause" onClick={togglePause}>
+                  {paused ? (
+                    <Play size={16} fill="currentColor" />
+                  ) : (
+                    <Pause size={16} fill="currentColor" />
+                  )}
+                  {paused ? "Продолжить" : "Пауза"}
+                </button>
+                <button className="button-stop" onClick={stopRecording}>
+                  <Square size={14} fill="currentColor" /> Завершить ночь
+                </button>
+              </>
+            )}
+          </div>
+          <button
+            type="button"
+            className="record-alarm-shortcut"
+            onClick={() => setShowAlarmPanel(true)}
+          >
+            <Clock3 size={15} />
+            <span>
+              <b>
+                {settings.alarm.enabled
+                  ? `Будильник включён · ${settings.alarm.time}`
+                  : firstEnabledExtraAlarm
+                    ? `${firstEnabledExtraAlarm.label} включён · ${firstEnabledExtraAlarm.time}`
+                    : "Выбрать будильник"}
+              </b>
+              <small>Время подъёма, отхода ко сну и дни повтора</small>
+            </span>
+            <ChevronRight size={15} />
+          </button>
+          {mode === "idle" && !isTauri() && !secureContext && (
+            <p className="secure-hint">
+              <TriangleAlert size={13} /> Для доступа к микрофону нужен HTTPS
+              или localhost.
+            </p>
+          )}
         </div>
-        <button
-          type="button"
-          className="record-alarm-shortcut"
-          onClick={() => setShowAlarmPanel(true)}
-        >
-          <Clock3 size={15} />
+        <div className="record-foot">
           <span>
-            <b>
-              {settings.alarm.enabled
-                ? `Будильник включён · ${settings.alarm.time}`
-                : firstEnabledExtraAlarm
-                  ? `${firstEnabledExtraAlarm.label} включён · ${firstEnabledExtraAlarm.time}`
-                  : "Выбрать будильник"}
-            </b>
-            <small>Время подъёма, отхода ко сну и дни повтора</small>
+            <ShieldCheck size={14} /> Звук не отправляется в интернет
           </span>
-          <ChevronRight size={15} />
-        </button>
-        {mode === "idle" && !isTauri() && !secureContext && (
-          <p className="secure-hint">
-            <TriangleAlert size={13} /> Для доступа к микрофону нужен HTTPS или
-            localhost.
-          </p>
-        )}
-      </div>
-      <div className="record-foot">
-        <span>
-          <ShieldCheck size={14} /> Звук не отправляется в интернет
-        </span>
-        <span className="encoding-note">
-          {mode === "recording"
-            ? "ЗАПИСЬ АКТИВНА"
-            : `${audioFormat} · ~${Math.round(settings.bitrate / 1000)} КБИТ/С`}
-        </span>
-      </div>
-    </section>
-  );
+          <span className="encoding-note">
+            {mode === "recording"
+              ? "ЗАПИСЬ АКТИВНА"
+              : `${audioFormat} · ~${Math.round(settings.bitrate / 1000)} КБИТ/С`}
+          </span>
+        </div>
+      </section>
+    );
 
   const renderOverview = () => (
     <>
@@ -2484,177 +2503,194 @@ export default function Home() {
     </>
   );
 
-  const renderRecordPage = () => (
-    <>
-      <PageHeading
-        eyebrow="ТИШИНА. МЫ СЛУШАЕМ."
-        title="Запись ночи"
-        subtitle="Вся ночь сохраняется на вашем устройстве. Её можно прослушать утром."
-      />
-      {isEmbeddedPreview && (
-        <div className="notice-disclaimer" role="note">
-          <TriangleAlert size={16} />
-          <p>
-            Preview открыт внутри Arena. Встроенное окно может блокировать
-            микрофон.
-            <button
-              type="button"
-              className="text-action"
-              onClick={() =>
-                window.open(
-                  window.location.href,
-                  "_blank",
-                  "noopener,noreferrer",
-                )
-              }
-            >
-              Открыть приложение в отдельной вкладке
-            </button>
-          </p>
-        </div>
-      )}
-      {renderRecordCard()}
-      <section
-        className="settings-card evening-checklist"
-        aria-labelledby="evening-title"
-      >
-        <div className="settings-heading">
-          <div className="settings-icon">
-            <Moon size={18} />
-          </div>
-          <div>
-            <h2 id="evening-title">Перед сном</h2>
+  const renderRecordPage = () =>
+    nativeMobile ? (
+      <>
+        <PageHeading
+          eyebrow="Локальная запись (alpha)"
+          title="Запись сна"
+          subtitle="Аудио остаётся на устройстве. Локальный анализ запускается после сохранения."
+        />
+        {renderRecordCard()}
+        <button
+          type="button"
+          className="outline-button"
+          onClick={() => setPage("nights")}
+        >
+          История записей
+        </button>
+      </>
+    ) : (
+      <>
+        <PageHeading
+          eyebrow="ТИШИНА. МЫ СЛУШАЕМ."
+          title="Запись ночи"
+          subtitle="Вся ночь сохраняется на вашем устройстве. Её можно прослушать утром."
+        />
+        {isEmbeddedPreview && (
+          <div className="notice-disclaimer" role="note">
+            <TriangleAlert size={16} />
             <p>
-              Отметьте вечерние факторы — они сохранятся вместе с этой ночью и
-              помогут сравнивать наблюдения.
+              Preview открыт внутри Arena. Встроенное окно может блокировать
+              микрофон.
+              <button
+                type="button"
+                className="text-action"
+                onClick={() =>
+                  window.open(
+                    window.location.href,
+                    "_blank",
+                    "noopener,noreferrer",
+                  )
+                }
+              >
+                Открыть приложение в отдельной вкладке
+              </button>
+            </p>
+          </div>
+        )}
+        {renderRecordCard()}
+        <section
+          className="settings-card evening-checklist"
+          aria-labelledby="evening-title"
+        >
+          <div className="settings-heading">
+            <div className="settings-icon">
+              <Moon size={18} />
+            </div>
+            <div>
+              <h2 id="evening-title">Перед сном</h2>
+              <p>
+                Отметьте вечерние факторы — они сохранятся вместе с этой ночью и
+                помогут сравнивать наблюдения.
+              </p>
+            </div>
+          </div>
+          {!isValidVitals(eveningVitals) && (
+            <p className="sleep-safety-note" role="alert">
+              Проверьте вечерние измерения в раскрытом разделе или очистите их
+              перед записью.
+            </p>
+          )}
+          <Disclosure
+            title={
+              "Вечерние АД и пульс (необязательно)" +
+              (Object.keys(eveningVitals).length ? " · введены данные" : "")
+            }
+            defaultOpen={Object.keys(eveningVitals).length > 0}
+            forceOpen={!isValidVitals(eveningVitals)}
+          >
+            <VitalsFields
+              period="evening"
+              value={eveningVitals}
+              disabled={mode !== "idle"}
+              onChange={setEveningVitals}
+            />
+          </Disclosure>
+          <div className="evening-factor-list">
+            {(
+              [
+                ["alcohol", "Алкоголь"],
+                ["nicotine", "Никотин / курение"],
+                ["caffeine", "Кофеин"],
+                ["lateMeal", "Поздний ужин"],
+                ["eveningExercise", "Интенсивный спорт вечером"],
+                ["congestion", "Заложенность носа"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`journal-flag ${eveningContext[key] ? "checked" : ""}`}
+                aria-pressed={eveningContext[key]}
+                onClick={() =>
+                  setEveningContext((current) => ({
+                    ...current,
+                    [key]: !current[key],
+                  }))
+                }
+              >
+                {eveningContext[key] ? <Check size={14} /> : <Plus size={14} />}
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="journal-flag-group bedtime-devices">
+            <span className="journal-flag-group-title">
+              Средства и устройства этой ночью
+            </span>
+            <p className="device-use-hint">
+              Отметьте всё, что планируете использовать во время сна. Ничего не
+              выбрано — приложение запишет «без отмеченного устройства».
+            </p>
+            <div className="journal-flags">
+              {SLEEP_DEVICE_OPTIONS.map(({ id, label }) => {
+                const selected = eveningDevices.includes(id);
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`journal-flag ${selected ? "checked" : ""}`}
+                    aria-pressed={selected}
+                    onClick={() =>
+                      setEveningDevices((current) =>
+                        current.includes(id)
+                          ? current.filter((device) => device !== id)
+                          : [...current, id],
+                      )
+                    }
+                  >
+                    {selected ? <Check size={14} /> : <Plus size={14} />}
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <p className="journal-privacy">
+            Отметки нужны для личной аналитики, а не для выбора лечения. Не
+            начинайте и не прекращайте назначенное лечение по данным приложения.
+          </p>
+          <button
+            className="outline-button"
+            onClick={() => setShowBedtimeScene(true)}
+          >
+            <Sparkles size={14} /> Открыть спокойный экран
+          </button>
+        </section>
+        <div className="before-record-grid">
+          <div className="surface-card">
+            <div className="surface-icon">
+              <ShieldCheck size={18} />
+            </div>
+            <h3>Приватно и без интернета</h3>
+            <p>
+              Аудио сохраняется на этом устройстве частями по 10 секунд. Мы не
+              отправляем звук в облако.
+            </p>
+          </div>
+          <div className="surface-card">
+            <div className="surface-icon gold">
+              <Sun size={18} />
+            </div>
+            <h3>Подготовьте устройство</h3>
+            <p>
+              Положите его на тумбочку и подключите к питанию. Mac не уснёт во
+              время записи.
             </p>
           </div>
         </div>
-        {!isValidVitals(eveningVitals) && (
-          <p className="sleep-safety-note" role="alert">
-            Проверьте вечерние измерения в раскрытом разделе или очистите их
-            перед записью.
-          </p>
-        )}
-        <Disclosure
-          title={
-            "Вечерние АД и пульс (необязательно)" +
-            (Object.keys(eveningVitals).length ? " · введены данные" : "")
-          }
-          defaultOpen={Object.keys(eveningVitals).length > 0}
-          forceOpen={!isValidVitals(eveningVitals)}
-        >
-          <VitalsFields
-            period="evening"
-            value={eveningVitals}
-            disabled={mode !== "idle"}
-            onChange={setEveningVitals}
-          />
-        </Disclosure>
-        <div className="evening-factor-list">
-          {(
-            [
-              ["alcohol", "Алкоголь"],
-              ["nicotine", "Никотин / курение"],
-              ["caffeine", "Кофеин"],
-              ["lateMeal", "Поздний ужин"],
-              ["eveningExercise", "Интенсивный спорт вечером"],
-              ["congestion", "Заложенность носа"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`journal-flag ${eveningContext[key] ? "checked" : ""}`}
-              aria-pressed={eveningContext[key]}
-              onClick={() =>
-                setEveningContext((current) => ({
-                  ...current,
-                  [key]: !current[key],
-                }))
-              }
-            >
-              {eveningContext[key] ? <Check size={14} /> : <Plus size={14} />}
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="journal-flag-group bedtime-devices">
-          <span className="journal-flag-group-title">
-            Средства и устройства этой ночью
-          </span>
-          <p className="device-use-hint">
-            Отметьте всё, что планируете использовать во время сна. Ничего не
-            выбрано — приложение запишет «без отмеченного устройства».
-          </p>
-          <div className="journal-flags">
-            {SLEEP_DEVICE_OPTIONS.map(({ id, label }) => {
-              const selected = eveningDevices.includes(id);
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className={`journal-flag ${selected ? "checked" : ""}`}
-                  aria-pressed={selected}
-                  onClick={() =>
-                    setEveningDevices((current) =>
-                      current.includes(id)
-                        ? current.filter((device) => device !== id)
-                        : [...current, id],
-                    )
-                  }
-                >
-                  {selected ? <Check size={14} /> : <Plus size={14} />}
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <p className="journal-privacy">
-          Отметки нужны для личной аналитики, а не для выбора лечения. Не
-          начинайте и не прекращайте назначенное лечение по данным приложения.
-        </p>
-        <button
-          className="outline-button"
-          onClick={() => setShowBedtimeScene(true)}
-        >
-          <Sparkles size={14} /> Открыть спокойный экран
-        </button>
-      </section>
-      <div className="before-record-grid">
-        <div className="surface-card">
-          <div className="surface-icon">
-            <ShieldCheck size={18} />
-          </div>
-          <h3>Приватно и без интернета</h3>
+        <div className="notice-disclaimer">
+          <Info size={16} />
           <p>
-            Аудио сохраняется на этом устройстве частями по 10 секунд. Мы не
-            отправляем звук в облако.
+            <b>Важно</b> — пока приложение открыто, не закрывайте вкладку
+            браузера и не выключайте компьютер. Веб-браузер не может
+            гарантировать запись при закрытой вкладке.
           </p>
         </div>
-        <div className="surface-card">
-          <div className="surface-icon gold">
-            <Sun size={18} />
-          </div>
-          <h3>Подготовьте устройство</h3>
-          <p>
-            Положите его на тумбочку и подключите к питанию. Mac не уснёт во
-            время записи.
-          </p>
-        </div>
-      </div>
-      <div className="notice-disclaimer">
-        <Info size={16} />
-        <p>
-          <b>Важно</b> — пока приложение открыто, не закрывайте вкладку браузера
-          и не выключайте компьютер. Веб-браузер не может гарантировать запись
-          при закрытой вкладке.
-        </p>
-      </div>
-      <AppFooter persistent={persistent} />
-    </>
-  );
+        <AppFooter persistent={persistent} />
+      </>
+    );
 
   const renderNights = () => (
     <>
@@ -3797,6 +3833,20 @@ export default function Home() {
         <NightDetail
           key={selectedNight.id}
           night={selectedNight}
+          nativeAnalysis={
+            nativeMobile
+              ? {
+                  threshold: settings.snoreThreshold,
+                  onUpdated: async (row) => {
+                    if (selectedNightRef.current?.id === row.id) {
+                      selectedNightRef.current = row;
+                      setSelectedNight(row);
+                    }
+                    await refresh();
+                  },
+                }
+              : undefined
+          }
           journal={journals[selectedNight.id]}
           cardio={selectedCardio}
           url={playerUrl}
@@ -4856,6 +4906,7 @@ function NightDetail({
   onSaveAbpm,
   onClearBiometrics,
   onConfirmSpeaker,
+  nativeAnalysis,
 }: {
   night: Recording;
   journal?: NightJournal;
@@ -4874,6 +4925,10 @@ function NightDetail({
   onSaveAbpm: (session: AbpmSession | null) => Promise<void>;
   onClearBiometrics: () => Promise<void>;
   onConfirmSpeaker: (clusterId: 0 | 1) => Promise<void>;
+  nativeAnalysis?: {
+    threshold: number;
+    onUpdated: (row: Recording) => Promise<void>;
+  };
 }) {
   const dialogRef = useModalFocus<HTMLElement>();
   const [playing, setPlaying] = useState(false);
@@ -5140,6 +5195,9 @@ function NightDetail({
             <LockKeyhole size={13} /> Только локально
           </span>
         </div>
+        {nativeAnalysis && night.id.startsWith("native-night-") && (
+          <MobileNightAnalysisPanel night={night} {...nativeAnalysis} />
+        )}
         <div className="night-playback">
           <audio
             ref={audioRef}

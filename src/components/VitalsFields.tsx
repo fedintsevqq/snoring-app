@@ -110,19 +110,26 @@ export function VitalsFields({
           return (
             <label key={key} style={{ minWidth: 0 }}>
               Время {label} замера
-              <input
-                type="time"
-                step={60}
-                aria-label={title + " — время " + label + " замера"}
-                aria-describedby={hintId}
-                aria-invalid={invalid}
-                value={value[key] ?? ""}
-                onChange={({ currentTarget }) =>
-                  update(key, currentTarget.value || undefined)
-                }
-                className="vitals-time-input"
-                style={{ ...fieldStyle, colorScheme: "dark" }}
-              />
+              <span className="date-time-field">
+                <input
+                  type="time"
+                  step={60}
+                  aria-label={title + " — время " + label + " замера"}
+                  aria-describedby={hintId}
+                  aria-invalid={invalid}
+                  value={value[key] ?? ""}
+                  onChange={({ currentTarget }) =>
+                    update(key, currentTarget.value || undefined)
+                  }
+                  className="vitals-time-input"
+                  style={{ ...fieldStyle, colorScheme: "dark" }}
+                />
+                {!value[key] && (
+                  <span aria-hidden="true" className="empty-date-time-hint">
+                    ЧЧ:ММ
+                  </span>
+                )}
+              </span>
             </label>
           );
         })}

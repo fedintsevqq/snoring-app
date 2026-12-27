@@ -1,9 +1,12 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Moon } from "lucide-react";
 import { MobileNightAnalysisPanel } from "./MobileNightAnalysisPanel";
 import type { Recording } from "@/lib/recordings";
 import {
+  acquireNativeNightOperation,
+  getNativeNightBusy,
+  subscribeNativeNightBusy,
   describeMobileNightError,
   importNativeNight,
   nativeNightBridge,
@@ -19,22 +22,30 @@ export function MobileNightRecorder({
 }) {
   const [status, setStatus] = useState<NativeNightStatus | null>(null);
   const [lastImported, setLastImported] = useState<Recording | null>(null);
-  const [busy, setBusy] = useState(false);
+  const busy = useSyncExternalStore(
+    subscribeNativeNightBusy,
+    getNativeNightBusy,
+    () => false,
+  );
   const [message, setMessage] = useState("");
-  const busyRef = useRef(false);
   const live = useRef(false);
   useEffect(() => {
     live.current = true;
     let active = true;
     let fetching = false;
     const poll = async () => {
-      if (busyRef.current || fetching) return;
+      if (getNativeNightBusy() || fetching) return;
       fetching = true;
       try {
         const result = await nativeNightBridge.status();
-        if (active && !busyRef.current) setStatus(result);
+        if (active && !getNativeNightBusy()) {
+          setStatus(result);
+          setMessage((previous) =>
+            previous === "Мобильная служба записи недоступна." ? "" : previous,
+          );
+        }
       } catch {
-        if (active && !busyRef.current) {
+        if (active && !getNativeNightBusy()) {
           setStatus(null);
           setMessage("Мобильная служба записи недоступна.");
         }
@@ -53,9 +64,8 @@ export function MobileNightRecorder({
   const perform = async (
     action: "start" | "stop" | "import" | "discard-empty",
   ) => {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
+    const release = acquireNativeNightOperation();
+    if (!release) return;
     setMessage("");
     try {
       // Re-read native state rather than relying on stale UI after navigation.
@@ -110,8 +120,7 @@ export function MobileNightRecorder({
       } catch {
         if (live.current) setStatus(null);
       }
-      busyRef.current = false;
-      if (live.current) setBusy(false);
+      release();
     }
   };
   const recoverable =
@@ -132,25 +141,25 @@ export function MobileNightRecorder({
         <span className="local-pill">Локально</span>
       </div>
       <div className="record-main mobile-night-main">
-        {canStart ? (
-          <>
-            <button
-              type="button"
-              className="record-visual record-moon-cta"
-              aria-label="Начать запись"
-              disabled={busy}
-              onClick={() => void perform("start")}
-            >
+        {canStart || !status ? (
+          <button
+            type="button"
+            className="mobile-night-start-action"
+            aria-label={canStart ? "Начать запись" : "Проверяем службу записи"}
+            disabled={busy || !canStart}
+            onClick={() => void perform("start")}
+          >
+            <span className="record-visual" aria-hidden="true">
               <span className="visual-orbit orbit-one" />
               <span className="visual-orbit orbit-two" />
               <span className="visual-core">
                 <Moon size={34} fill="currentColor" strokeWidth={1.4} />
               </span>
-            </button>
-            <span className="mobile-night-start-label" aria-hidden="true">
-              Начать запись
             </span>
-          </>
+            <span className="mobile-night-start-label">
+              {canStart ? "Начать запись" : "Проверяем…"}
+            </span>
+          </button>
         ) : recording ? (
           <div className="record-visual active" aria-hidden="true">
             <span className="visual-orbit orbit-one" />
@@ -160,7 +169,12 @@ export function MobileNightRecorder({
             </span>
           </div>
         ) : null}
-        <div className="record-state">
+        <div
+          className="record-state"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        >
           {busy
             ? "Выполняется операция"
             : status?.state === "recording"

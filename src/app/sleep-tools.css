@@ -490,7 +490,16 @@
 .profile-settings textarea,
 .profile-onboarding input:not([type="checkbox"]):not([type="range"]),
 .profile-onboarding select,
-.profile-onboarding textarea,
+.profile-onboarding textarea {
+  color: #e8edff !important;
+  background-color: #101525 !important;
+  -webkit-text-fill-color: #e8edff;
+  border: 1px solid #66738e !important;
+  color-scheme: dark;
+  font-size: 14px;
+  line-height: 1.45;
+  opacity: 1;
+}
 .alarm-panel
   input:not([type="checkbox"]):not([type="range"]):not([type="file"]),
 .alarm-panel select,
@@ -498,6 +507,7 @@
   color: #182820 !important;
   background-color: #fff !important;
   -webkit-text-fill-color: #182820;
+  color-scheme: light;
   border: 1px solid #b8c5b8 !important;
   font-size: 14px;
   line-height: 1.45;
@@ -507,7 +517,8 @@
 .profile-settings textarea::placeholder,
 .profile-onboarding input::placeholder,
 .profile-onboarding textarea::placeholder {
-  color: #6a776d;
+  color: #aebbd7;
+  -webkit-text-fill-color: #aebbd7;
   opacity: 1;
 }
 .profile-settings textarea,
@@ -1071,26 +1082,87 @@
   background: #111727;
   color: #e8edff;
 }
+.peak-timeline h3,
+.peak-timeline h4,
+.peak-timeline p {
+  margin: 0;
+}
 .peak-timeline p {
   font-size: 12px;
   line-height: 1.5;
   color: #aab7d2;
 }
-.peak-timeline-overview {
+.peak-timeline-toolbar {
   display: flex;
-  align-items: flex-end;
-  gap: 1px;
-  height: 56px;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.peak-timeline-toolbar button {
+  min-height: 44px;
+}
+.peak-timeline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 11px;
+  color: #dce5fa;
+}
+.peak-timeline-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.timeline-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+  flex: 0 0 10px;
+  background: #78869f;
+}
+.timeline-swatch.quiet,
+.peak-timeline-bin.quiet > .timeline-snore-mark {
+  background: #74cfff;
+}
+.timeline-swatch.light,
+.peak-timeline-bin.light > .timeline-snore-mark {
+  background: #78e0a4;
+}
+.timeline-swatch.loud,
+.peak-timeline-bin.loud > .timeline-snore-mark {
+  background: #ffd166;
+}
+.timeline-swatch.very-loud,
+.peak-timeline-bin.very-loud > .timeline-snore-mark {
+  background: #ff7087;
+}
+.timeline-swatch.noise,
+.peak-timeline-bin.noise > span {
+  background: #8794ac;
+}
+.timeline-swatch.unknown,
+.peak-timeline-bin.unknown > .timeline-snore-mark {
+  border: 1px dashed #cebcff;
+  background: transparent;
+}
+.timeline-swatch.missing,
+.peak-timeline-bin.missing > span {
+  border-bottom: 1px dashed #7d879c;
+  background: transparent;
+}
+.peak-timeline-player {
+  border-top: 1px solid #343d56;
+  padding-top: 8px;
   min-width: 0;
 }
-.peak-timeline-overview > span {
-  flex: 1 1 0;
-  min-width: 0;
-  border-radius: 2px 2px 0 0;
-  background: #76cfdc;
+.peak-timeline-player .audio-controls {
+  margin: 4px 0;
 }
-.peak-timeline-overview > span.is-snore {
-  background: #b6a4ff;
+.peak-list-item > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .peak-timeline-scroll-hint,
 .peak-timeline-current {
@@ -1103,8 +1175,8 @@
 .peak-timeline-bars {
   display: grid;
   grid-template-columns: repeat(var(--bin-count), minmax(0, 1fr));
-  min-width: max(100%, calc(var(--bin-count) * 14px));
-  gap: 2px;
+  min-width: 100%;
+  gap: 1px;
   align-items: end;
   min-height: 108px;
   padding: 5px 0;
@@ -1117,25 +1189,30 @@
   min-width: 0;
   height: 108px;
   background: transparent;
-  padding: 2px;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: 5px;
 }
 .peak-timeline-bin > span {
   width: 100%;
-  background: #76cfdc;
   border-radius: 3px 3px 0 0;
 }
-.peak-timeline-bin.is-snore > span {
-  background: #b6a4ff;
+.peak-timeline-bin > .timeline-sound-bed {
+  background: #8794ac;
 }
-.peak-timeline-bin.is-snore > i {
+.peak-timeline-bin > .timeline-snore-mark {
   position: absolute;
-  top: 0;
-  height: 6px;
-  width: 6px;
-  border-radius: 50%;
-  background: #dbcfff;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  pointer-events: none;
+}
+.peak-timeline-bin.missing > .timeline-sound-bed {
+  background: transparent;
+}
+.peak-timeline-bin.unknown > .timeline-snore-mark {
+  background: transparent;
 }
 .peak-timeline-bin.is-selected,
 .peak-timeline-bin.is-current {
@@ -1187,11 +1264,16 @@
   border-radius: 12px;
   padding: 8px;
 }
+.peak-timeline-scroll.is-zoomed .peak-timeline-bars {
+  grid-template-columns: repeat(var(--bin-count), minmax(24px, 1fr));
+  min-width: max(100%, calc(var(--bin-count) * 26px));
+  gap: 2px;
+}
 @media (pointer: coarse) {
-  .peak-timeline-bin {
+  .peak-timeline-scroll.is-zoomed .peak-timeline-bin {
     min-width: 44px;
   }
-  .peak-timeline-bars {
+  .peak-timeline-scroll.is-zoomed .peak-timeline-bars {
     grid-template-columns: repeat(var(--bin-count), minmax(44px, 1fr));
     min-width: max(100%, calc(var(--bin-count) * 46px));
   }
@@ -1204,6 +1286,7 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: none;
+  scroll-padding-block: 76px calc(142px + env(safe-area-inset-bottom, 0px));
 }
 
 /* Medical safety copy must be high contrast in the night skin. */
@@ -1225,7 +1308,7 @@
   min-width: 0;
 }
 .native-mobile .page-content {
-  padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(132px + env(safe-area-inset-bottom, 0px));
 }
 .native-mobile .topbar .breadcrumb-context,
 .native-mobile .topbar .breadcrumb-divider,
@@ -1274,10 +1357,12 @@
   border-radius: 24px;
   background: transparent;
   color: #e0e8f7;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 650;
   line-height: 1.15;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 .mobile-glass-tab.is-active {
   color: #adebff;
@@ -1383,4 +1468,120 @@
 .vitals-time-input::-webkit-date-and-time-value {
   min-width: 0;
   text-align: left;
+}
+
+/* Native iOS editable controls must not trigger WKWebView focus zoom.
+   Safe-area insets remain owned by the native viewport; do not stack padding. */
+@supports (-webkit-touch-callout: none) {
+  .native-mobile
+    input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not(
+      [type="hidden"]
+    ),
+  .native-mobile select,
+  .native-mobile textarea {
+    min-height: 44px;
+    font-size: 16px;
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+.timeline-clock-note {
+  color: #aab7d2;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.peak-timeline-axis {
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.journal-modal .sleep-safety-note,
+.profile-settings .profile-metric {
+  background: #171d2e;
+  color: #d3ddf2;
+  border: 1px solid #53617d;
+}
+.journal-flag {
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 360px) {
+  .journal-flags,
+  .evening-factor-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.mobile-night-start-action {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  gap: 18px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px 12px 12px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: #e2e8ff;
+  cursor: pointer;
+}
+.mobile-night-start-action .record-visual {
+  margin: 0;
+}
+.mobile-night-start-action .mobile-night-start-label {
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  font-size: 16px;
+}
+.mobile-night-start-action:focus-visible {
+  outline: 3px solid #72e6ff;
+  outline-offset: 3px;
+}
+.startup-screen {
+  min-height: 100dvh;
+  width: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+  background: #080b14;
+  color: #e8edff;
+  text-align: center;
+}
+.startup-mark {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  background: #211d39;
+  color: #c6baff;
+  border: 1px solid #665b94;
+}
+
+.date-time-field {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.empty-date-time-hint {
+  display: none;
+}
+@supports (-webkit-touch-callout: none) {
+  .native-mobile .empty-date-time-hint {
+    display: block;
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    pointer-events: none;
+    color: #aebbd7;
+    font-size: 13px;
+    font-weight: 500;
+  }
 }

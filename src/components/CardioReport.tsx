@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Printer } from "lucide-react";
 import { printLocalMobileReport } from "@/lib/mobile-print-report";
+import { nightClockLabel } from "@/lib/audio-timeline";
 import { isNativeMobile } from "@/lib/mobile-night-recorder";
 import { Disclosure } from "./Disclosure";
 import type { NightJournal, Recording } from "@/lib/recordings";
@@ -404,12 +405,20 @@ body > .night-print-report.doctor-report {font:9pt/1.3 Arial,sans-serif; padding
         {episodes.length ? (
           <>
             <p>
-              Дата начала записи · время от начала (чч:мм:сс) · оценка модели
+              Дата начала записи · местные часы (≈ — расчётное время, не
+              медицинская синхронизация) · время от начала (чч:мм:сс) · оценка
+              модели
             </p>
             {episodes.map(({ row, event }) => (
               <p key={row.recording.id + ":" + event.id}>
-                {day(row.date)} · {timestamp(event.startSecond)}–
-                {timestamp(event.endSecond)} · {number(event.score, 2)}
+                {day(row.date)} ·{" "}
+                {nightClockLabel(row.recording, event.startSecond) ??
+                  "время неизвестно"}
+                –
+                {nightClockLabel(row.recording, event.endSecond) ??
+                  "время неизвестно"}{" "}
+                · +{timestamp(event.startSecond)}–{timestamp(event.endSecond)} ·{" "}
+                {number(event.score, 2)}
               </p>
             ))}
           </>

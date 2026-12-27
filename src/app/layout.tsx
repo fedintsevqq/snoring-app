@@ -1,10 +1,12 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import "./theme.css";
 import "./snore-detection.css";
 import "./sleep-tools.css";
 import "./security-tools.css";
 import "./feedback-tools.css";
+
+export const viewport: Viewport = { themeColor: "#080b14" };
 
 export const metadata: Metadata = {
   title: "ХрапаНет — xrapa.net",

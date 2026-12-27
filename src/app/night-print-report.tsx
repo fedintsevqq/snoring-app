@@ -1,6 +1,8 @@
 "use client";
 import { createPortal } from "react-dom";
 import { useState } from "react";
+import { nightClockLabel } from "@/lib/audio-timeline";
+import { hasContinuousAudioClock } from "@/lib/recordings";
 import { printLocalMobileReport } from "@/lib/mobile-print-report";
 import { isNativeMobile } from "@/lib/mobile-night-recorder";
 import type { NightJournal, Recording } from "@/lib/recordings";
@@ -39,6 +41,12 @@ export function NightPrintReport({
         Период: {formatTime(night.startedAt)} —{" "}
         {formatTime(night.endedAt ?? night.startedAt + night.duration * 1000)}
       </p>
+      {(!hasContinuousAudioClock(night) || night.status === "interrupted") && (
+        <p>
+          ≈ — расчётные часы; паузы и восстановление записи могут нарушать
+          точное сопоставление с медицинскими измерениями.
+        </p>
+      )}
       <p>
         Длительность записи: {Math.floor(Math.max(0, night.duration) / 60)} мин.
         Статус:{" "}
@@ -119,8 +127,12 @@ export function NightPrintReport({
           <tbody>
             {rhythm.map((e) => (
               <tr key={e.id}>
-                <td>{formatTime(night.startedAt + e.startSecond * 1000)}</td>
-                <td>{formatTime(night.startedAt + e.endSecond * 1000)}</td>
+                <td>
+                  {nightClockLabel(night, e.startSecond, true) ?? "Неизвестно"}
+                </td>
+                <td>
+                  {nightClockLabel(night, e.endSecond, true) ?? "Неизвестно"}
+                </td>
                 <td>
                   {Math.round(e.startSecond)}–{Math.round(e.endSecond)}
                 </td>

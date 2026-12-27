@@ -387,6 +387,60 @@ test("journal editor refreshes untouched entries without discarding a local draf
   }
 });
 
+test("journal confirms before discarding an edited draft", async () => {
+  const { render, screen, userEvent, JournalEditor } = await ui();
+  const night = makeNight("dirty-diary", Date.now(), "ready");
+  const initial = {
+    recordingId: night.id,
+    alcohol: false,
+    caffeine: false,
+    lateMeal: false,
+    congestion: false,
+    position: "unknown" as const,
+    rested: 3,
+    note: "",
+    updatedAt: 1,
+  };
+  const user = userEvent.setup();
+  let closeCount = 0;
+  let confirmCount = 0;
+  let accept = false;
+  const oldConfirm = dom.window.confirm;
+  dom.window.confirm = () => {
+    confirmCount++;
+    return accept;
+  };
+  const view = render(
+    React.createElement(JournalEditor, {
+      night,
+      initial,
+      onSave: async () => {},
+      onClose: () => {
+        closeCount++;
+      },
+    }),
+  );
+  try {
+    await user.click(screen.getByRole("button", { name: "Алкоголь" }));
+    await user.click(screen.getByRole("button", { name: "Закрыть" }));
+    assert.equal(closeCount, 0);
+    assert.equal(confirmCount, 1);
+    assert.equal(
+      screen
+        .getByRole("button", { name: "Алкоголь" })
+        .getAttribute("aria-pressed"),
+      "true",
+    );
+    accept = true;
+    await user.click(screen.getByRole("button", { name: "Закрыть" }));
+    assert.equal(closeCount, 1);
+    assert.equal(confirmCount, 2);
+  } finally {
+    view.unmount();
+    dom.window.confirm = oldConfirm;
+  }
+});
+
 test("profile setup locks its fields and prevents duplicate saves while persistence is pending", async () => {
   const { render, screen, userEvent, act, ProfileSetupDialog, store } =
     await ui();
@@ -414,6 +468,11 @@ test("profile setup locks its fields and prevents duplicate saves while persiste
     }),
   );
   try {
+    assert.equal(
+      document.activeElement?.id,
+      "profile-onboarding-title",
+      "initial focus must not trigger the iOS keyboard or input zoom",
+    );
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Имя или обращение"), "Ирина");
     const saveButton = screen.getByRole("button", {
@@ -1136,6 +1195,11 @@ test("history search, date/status filters and CSV export work together", async (
     await user.click(screen.getByRole("button", { name: /История ночей/ }));
     await screen.findByRole("heading", { name: "Ночи." });
     await screen.findByText(/Показано 2 из 2/);
+    assert.ok(
+      screen.getByRole("option", { name: "Любое" }),
+      "mobile status text must fit its compact selector",
+    );
+    assert.ok(screen.getByRole("option", { name: "7 дней" }));
     assert.ok(screen.getByText("14.0 ч"));
     assert.ok(
       screen.getByText(/Экспериментальная модель может отмечать звуки/),
@@ -1193,6 +1257,90 @@ test("history search, date/status filters and CSV export work together", async (
   } finally {
     view.unmount();
     await clearTestDatabase();
+  }
+});
+
+test("unified acoustic timeline shows all five colors and zooms without a second graph", async () => {
+  const { render, screen, userEvent } = await ui();
+  const { AudioPeakTimeline } =
+    await import("../src/components/AudioPeakTimeline");
+  const start = Date.now();
+  const samples = [0.002, 0.01, 0.07, 0.5, 0.9].map((peak, i) => ({
+    second: 60 + i * 120,
+    rms: peak / 2,
+    peak,
+  }));
+  const night = {
+    ...makeNight("synthetic-color-qa", start, "ready"),
+    duration: 3600,
+    endedAt: start + 3_600_000,
+    samples: [...samples, { second: 61, rms: 0.45, peak: 0.9 }],
+    snoreEvents: samples.slice(0, 4).map((sample, i) => ({
+      id: `event-${i}`,
+      startSecond: sample.second,
+      endSecond: sample.second + 1,
+      score: 0.8,
+      model: "synthetic-qa",
+    })),
+  };
+  const clips: { startSecond: number; endSecond: number }[] = [];
+  const view = render(
+    React.createElement(
+      AudioPeakTimeline,
+      {
+        night,
+        current: 0,
+        enabled: true,
+        onPlay: (next) => {
+          clips.push(next);
+        },
+      },
+      React.createElement("button", {}, "Плеер"),
+    ),
+  );
+  try {
+    const graph = screen.getByRole("group", {
+      name: "Интерактивный график уровня звука",
+    });
+    for (const tone of ["quiet", "light", "loud", "very-loud", "noise"])
+      assert.ok(
+        graph.querySelector(`.peak-timeline-bin.${tone}`),
+        `missing ${tone} severity`,
+      );
+    const quiet = graph.querySelector(".peak-timeline-bin.quiet")!;
+    const soundBed = quiet.querySelector<HTMLElement>(".timeline-sound-bed")!;
+    const snoreMark = quiet.querySelector<HTMLElement>(".timeline-snore-mark")!;
+    assert.ok(
+      soundBed && snoreMark,
+      "same bin must show background and snore separately",
+    );
+    assert.ok(
+      parseFloat(soundBed.style.height) > parseFloat(snoreMark.style.height),
+      "unrelated loud noise must not inflate the colored snore peak",
+    );
+    const user = userEvent.setup();
+    const loud = graph.querySelector<HTMLButtonElement>(
+      ".peak-timeline-bin.very-loud",
+    )!;
+    await user.click(loud);
+    assert.ok(clips[0]);
+    assert.ok(clips[0].endSecond - clips[0].startSecond <= 12);
+    await user.click(screen.getByRole("button", { name: "Увеличить график" }));
+    assert.equal(document.querySelectorAll(".peak-timeline-bars").length, 1);
+    assert.ok(screen.getByText("Выбранный участок"));
+    await user.click(
+      screen.getByRole("button", { name: "Следующий участок таймлайна" }),
+    );
+    assert.ok(
+      screen.getByRole("button", { name: "Показать всю запись" }),
+      "empty zoom window cannot trap the user",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Показать всю запись" }),
+    );
+    assert.ok(screen.getByText("Вся запись"));
+  } finally {
+    view.unmount();
   }
 });
 
@@ -1261,9 +1409,25 @@ test("history shows model-marked events and plays only their nearby audio interv
       1,
       "samples beyond the saved duration must not distort the waveform timeline",
     );
-    assert.ok(
-      screen.getByRole("img", { name: "Обзор уровня звука по всей записи" }),
+    const singleTimeline = screen.getByRole("group", {
+      name: "Интерактивный график уровня звука",
+    });
+    assert.equal(document.querySelectorAll(".peak-timeline-bars").length, 1);
+    assert.equal(
+      document.querySelectorAll(".peak-timeline-overview, .snore-timeline")
+        .length,
+      0,
+      "one acoustic timeline without duplicate charts",
     );
+    const timelinePlayer = screen.getByRole("button", {
+      name: "Воспроизвести",
+    });
+    assert.ok(
+      singleTimeline.compareDocumentPosition(timelinePlayer) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      "player must follow the graph",
+    );
+    assert.ok(screen.getByRole("button", { name: "Увеличить график" }));
     assert.ok(screen.getByText("Вся запись"));
     const clinicSections = [
       "Дневник и акустические признаки",
@@ -1297,7 +1461,7 @@ test("history shows model-marked events and plays only their nearby audio interv
     assert.ok(screen.getByText("Оценка модели 0.42"));
     assert.equal(
       screen.queryByRole("button", {
-        name: "Прослушать фрагмент предполагаемого храпа около 420:00",
+        name: /Прослушать фрагмент предполагаемого храпа около .*\+07:00:00/,
       }),
       null,
       "events at or beyond the saved audio duration must not be shown as playable",
@@ -1317,12 +1481,11 @@ test("history shows model-marked events and plays only their nearby audio interv
     );
     await user.click(playButton);
     assert.equal(playCalls, 0);
-    const timelineMarker = screen.getByRole("button", {
+    const timelineMarkers = screen.getAllByRole("button", {
       name: /Прослушать предполагаемый эпизод/,
     });
-    assert.equal(
-      timelineMarker.hasAttribute("disabled"),
-      true,
+    assert.ok(
+      timelineMarkers.every((marker) => marker.hasAttribute("disabled")),
       "timeline markers must not start overlapping playback while audio loads",
     );
     deferMetadata = false;

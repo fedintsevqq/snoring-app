@@ -234,9 +234,14 @@ test("focus trap skips CSS-hidden and disabled fields and restores escaped focus
     assert.equal(document.activeElement, last);
     assert.equal(fireEvent.keyDown(document, { key: "Tab" }), false);
     assert.equal(document.activeElement, first);
-    screen.getByRole("button", { name: "Outside" }).focus();
-    assert.equal(fireEvent.keyDown(document, { key: "Tab" }), false);
+    const outside = screen.getByRole("button", {
+      name: "Outside",
+      hidden: true,
+    });
+    assert.equal(outside.hasAttribute("inert"), true);
+    outside.focus();
     assert.equal(document.activeElement, first);
+    assert.equal(fireEvent.keyDown(document, { key: "Tab" }), true);
     assert.equal(
       isTopmostModalEscape(
         new dom.window.KeyboardEvent("keydown", {
@@ -253,7 +258,7 @@ test("focus trap skips CSS-hidden and disabled fields and restores escaped focus
     });
     handled.preventDefault();
     assert.equal(isTopmostModalEscape(handled, dialog), false);
-    screen.getByRole("button", { name: "Outside" }).focus();
+    outside.focus();
     assert.equal(
       isTopmostModalEscape(
         new dom.window.KeyboardEvent("keydown", { key: "Escape" }),
@@ -292,6 +297,59 @@ test("dismissing a background modal preserves the foreground focus", async () =>
     assert.equal(document.activeElement, foreground);
     view.rerender(<Stack outer={false} />);
     assert.equal(document.activeElement, foreground);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("nested dialog inerts only siblings and restores outer and background on close", async () => {
+  const { render, screen } = await import("@testing-library/react");
+  const { useModalFocus } = await import("../src/app/modal-focus");
+  function Inner() {
+    const ref = useModalFocus<HTMLElement>();
+    return (
+      <section ref={ref} role="dialog" aria-modal="true">
+        <button>Inner</button>
+      </section>
+    );
+  }
+  function Outer({ nested }: { nested: boolean }) {
+    const ref = useModalFocus<HTMLElement>();
+    return (
+      <section ref={ref} role="dialog" aria-modal="true">
+        <button>Outer</button>
+        {nested && <Inner />}
+      </section>
+    );
+  }
+  function App({ open, nested }: { open: boolean; nested: boolean }) {
+    return (
+      <>
+        <button>Background</button>
+        <button inert>Already inert</button>
+        {open && <Outer nested={nested} />}
+      </>
+    );
+  }
+  const view = render(<App open nested />);
+  try {
+    const background = screen.getByText("Background");
+    const already = screen.getByText("Already inert");
+    const outer = screen.getByText("Outer");
+    const inner = screen.getByText("Inner");
+    assert.equal(background.hasAttribute("inert"), true);
+    assert.equal(outer.hasAttribute("inert"), true);
+    assert.equal(inner.closest("[inert]"), null);
+    assert.equal(document.activeElement, inner);
+    outer.focus();
+    assert.equal(document.activeElement, inner);
+    view.rerender(<App open nested={false} />);
+    assert.equal(background.hasAttribute("inert"), true);
+    assert.equal(outer.hasAttribute("inert"), false);
+    assert.equal(document.activeElement, outer);
+    view.rerender(<App open={false} nested={false} />);
+    assert.equal(background.hasAttribute("inert"), false);
+    assert.equal(already.hasAttribute("inert"), true);
   } finally {
     view.unmount();
   }

@@ -78,6 +78,29 @@ export const nativeNightBridge: NightBridge = {
   discard: (sessionId) =>
     invoke("plugin:night-recorder|discard", { payload: { sessionId } }),
 };
+// The page can remount the recorder when switching mobile tabs. Keep the
+// operation guard outside the component, including during data deletion.
+let nativeOperationBusy = false;
+const nativeOperationListeners = new Set<() => void>();
+export const getNativeNightBusy = () => nativeOperationBusy;
+export function subscribeNativeNightBusy(listener: () => void) {
+  nativeOperationListeners.add(listener);
+  return () => {
+    nativeOperationListeners.delete(listener);
+  };
+}
+export function acquireNativeNightOperation(): (() => void) | null {
+  if (nativeOperationBusy) return null;
+  nativeOperationBusy = true;
+  for (const listener of nativeOperationListeners) listener();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    nativeOperationBusy = false;
+    for (const listener of nativeOperationListeners) listener();
+  };
+}
 const BYTE_RATE = 32000;
 const MAX_CHUNK_BYTES = BYTE_RATE * 60 + 44;
 const MAX_WAV_DATA = 0xffffffff - 36;

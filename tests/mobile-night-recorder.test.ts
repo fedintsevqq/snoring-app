@@ -2,6 +2,9 @@ import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { indexedDB, IDBKeyRange } from "fake-indexeddb";
 import {
+  acquireNativeNightOperation,
+  getNativeNightBusy,
+  subscribeNativeNightBusy,
   decodeNativeChunk,
   PcmSoundEnvelope,
   describeMobileNightError,
@@ -60,6 +63,31 @@ function bridge(
     discard,
   };
 }
+test("native record operations remain exclusive across recorder remounts and deletion", () => {
+  const states: boolean[] = [];
+  const unsubscribe = subscribeNativeNightBusy(() =>
+    states.push(getNativeNightBusy()),
+  );
+  const release = acquireNativeNightOperation();
+  assert.ok(release);
+  try {
+    assert.equal(getNativeNightBusy(), true);
+    assert.equal(acquireNativeNightOperation(), null);
+  } finally {
+    release();
+  }
+  const next = acquireNativeNightOperation();
+  assert.ok(next);
+  try {
+    release(); // Old unmount cannot unlock a later operation.
+    assert.equal(getNativeNightBusy(), true);
+    assert.deepEqual(states, [true, false, true]);
+  } finally {
+    next();
+    unsubscribe();
+  }
+  assert.equal(getNativeNightBusy(), false);
+});
 test("native mobile is not web PWA or desktop", () => {
   assert.equal(isNativeMobile(false, "Android"), false);
   assert.equal(isNativeMobile(true, "Android"), true);

@@ -3084,7 +3084,7 @@ button {
     grid-column: 2 / 3;
   }
 }
-@media (max-width: 420px) {
+@media (max-width: 360px) {
   .history-tools {
     grid-template-columns: 1fr;
   }
@@ -3418,5 +3418,82 @@ button {
   .night-row .delete-button {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+.notice,
+.notice-success {
+  background: #142a23;
+  color: #a9edce;
+  border-color: #407a67;
+  font-size: 12px;
+}
+.notice-info {
+  background: #18263c;
+  color: #c1e0ff;
+  border-color: #526e98;
+}
+.notice-warning {
+  background: #302719;
+  color: #ffe0a3;
+  border-color: #927740;
+}
+.notice-error {
+  background: #351d2a;
+  color: #ffb7c5;
+  border-color: #a85b72;
+}
+.notice > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notice button {
+  min-width: 44px;
+  flex: 0 0 auto;
+}
+.security-card li {
+  color: #d3ddf2;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.security-card li svg {
+  color: #80e5db;
+  flex: 0 0 auto;
+}
+.warning-card b {
+  color: #ffe0a3;
+}
+.rating-value {
+  color: #d4caff;
+  font-size: 12px;
+  font-weight: 650;
+}
+.journal-fields input[type="range"] {
+  min-height: 44px;
+  accent-color: #b6a4ff;
+}
+.journal-modal,
+.night-detail-modal {
+  border-color: #66738e;
+  overscroll-behavior: contain;
+  scroll-padding-block: 18px;
+}
+@media (max-width: 760px) {
+  .history-tools .history-export,
+  .history-tools .history-reset {
+    white-space: normal;
+    min-width: 0;
+    padding-inline: 8px;
+  }
+  .data-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .data-actions button {
+    width: 100%;
+    min-width: 0;
+    white-space: normal;
+    text-align: center;
+    justify-content: center;
   }
 }

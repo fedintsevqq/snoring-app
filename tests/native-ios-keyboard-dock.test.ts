@@ -104,7 +104,10 @@ test("opt-in keyboard trace is geometry-only and does not add IPC or page querie
   const source = readFileSync(ios + "NativeKeyboardDock.swift", "utf8");
   assert.match(source, /arguments\.contains\("--qa-keyboard-dock-trace"\)/);
   assert.match(source, /guard traceEnabled else \{ return \}/);
-  assert.match(source, /NSStringFromCGRect\(window\.bounds\)/);
+  assert.match(source, /NSCoder\.string\(for: window\.bounds\)/);
+  assert.match(source, /frame\.map \{ NSCoder\.string\(for: \$0\) \}/);
+  assert.match(source, /guide\.map \{ NSCoder\.string\(for: \$0\) \}/);
+  assert.doesNotMatch(source, /NSStringFromCGRect/);
   assert.doesNotMatch(
     source,
     /document\.activeElement|querySelector|input\.value|addScriptMessageHandler/,

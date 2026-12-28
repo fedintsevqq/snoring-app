@@ -425,8 +425,8 @@ import WebKit
     private func trace(_ event: String, window: UIWindow, frame: CGRect?, guide: CGRect?) {
         guard traceEnabled else { return }
         NSLog("XrapaNet keyboard QA: %@ bounds=%@ frame=%@ guide=%@ visible=%@ active=%@ pending=%@ protected=%@ origin=%@",
-              event, NSStringFromCGRect(window.bounds), frame.map(NSStringFromCGRect) ?? "none",
-              guide.map(NSStringFromCGRect) ?? "none", String(state.visible),
+              event, NSCoder.string(for: window.bounds), frame.map { NSCoder.string(for: $0) } ?? "none",
+              guide.map { NSCoder.string(for: $0) } ?? "none", String(state.visible),
               String(state.sceneActive), String(state.pendingDismissal), String(state.transitionProtected),
               state.dismissalOrigin.map { String(describing: $0) } ?? "none")
     }

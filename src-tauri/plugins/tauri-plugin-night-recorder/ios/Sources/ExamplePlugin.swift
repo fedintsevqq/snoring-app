@@ -60,11 +60,14 @@ private final class ActiveNight {
 }
 
 class ExamplePlugin: Plugin {
+    private var nativeKeyboardDock: NativeKeyboardDock?
+
     // Tauri invokes this public hook after Wry creates the native webview.
     // Do not touch the recorder, HealthKit, alarm or IPC capabilities.
     override func load(webview: WKWebView) {
-        DispatchQueue.main.async { [weak webview] in
-            guard let webview = webview else { return }
+        DispatchQueue.main.async { [weak self, weak webview] in
+            guard let self = self, let webview = webview else { return }
+            self.nativeKeyboardDock = NativeKeyboardDock(webview: webview)
             if NativeStatusBarCover.install(above: webview) == nil {
                 NSLog("XrapaNet: native status-area host unavailable")
             }

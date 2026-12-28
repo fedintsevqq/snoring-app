@@ -3,7 +3,13 @@ import { test } from "node:test";
 import { settledActionability } from "./actionability.mjs";
 
 async function withFakeDom(
-  { transient = false, modal = false, covered = false, focused = true },
+  {
+    transient = false,
+    modal = false,
+    covered = false,
+    focused = true,
+    frameDelay = 3,
+  },
   fn,
 ) {
   const saved = Object.fromEntries(
@@ -75,7 +81,7 @@ async function withFakeDom(
       setTimeout(() => {
         tick++;
         cb();
-      }, 3),
+      }, frameDelay),
     cancelAnimationFrame: clearTimeout,
   });
   try {
@@ -92,6 +98,25 @@ test("transient moving overlay must settle for two real frame samples", async ()
     assert.equal(result.hit, true);
     assert.ok(result.frames >= 4);
     assert.equal(result.rect.y, 30);
+  }));
+test("slow real frame cadence can settle without weakening hit or geometry checks", async () =>
+  withFakeDom({ frameDelay: 280 }, async (el) => {
+    const result = await settledActionability(el, {
+      timeoutMs: 1500,
+      includeSuccessDiagnostics: true,
+    });
+    assert.equal(result.passed, true);
+    assert.equal(result.hit, true);
+    assert.equal(result.frames, 2);
+  }));
+test("frame starvation remains a failure even if the single hit is unobscured", async () =>
+  withFakeDom({ frameDelay: 100 }, async (el) => {
+    const result = await settledActionability(el, { timeoutMs: 150 });
+    assert.equal(result.passed, false);
+    assert.equal(result.hit, true);
+    assert.equal(result.frames, 1);
+    assert.equal(result.failureReason, "frame-starved");
+    assert.equal(result.frameTimesMs.length, 1);
   }));
 test("persistently covered target stays FAIL with actual occluder", async () =>
   withFakeDom({ covered: true }, async (el) => {

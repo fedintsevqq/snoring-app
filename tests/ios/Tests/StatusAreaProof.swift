@@ -6,6 +6,7 @@ import XCTest
 /// No microphone, health read, audio, alarm, external link, export or mutation.
 final class StatusAreaProof: XCTestCase {
     private var evidence: [(name: String, center: Int, clock: Int, icons: Int)] = []
+    private var keyboardDockEvidence: [(name: String, hidden: Bool, restored: Bool)] = []
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -116,9 +117,16 @@ final class StatusAreaProof: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(stable, 2, "Native Search action is not hittable")
         try capture(app, screenshot)
+        // Absence from accessibility, not merely a transparent or covered dock.
+        let tabLabels = ["Сегодня", "Запись", "История", "Динамика", "Настройки"]
+        let hidden = tabLabels.allSatisfy { !app.buttons[$0].exists }
         search.tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         XCTAssertFalse(String(describing: field.value ?? "").contains(query))
+        let restored = app.buttons["История"].waitForExistence(timeout: 5) &&
+            tabLabels.allSatisfy { app.buttons[$0].exists }
+        keyboardDockEvidence.append((screenshot, hidden, restored))
+        print("Native keyboard dock proof \(screenshot): hidden=\(hidden), restored=\(restored)")
     }
 
     func testVoxStatusAreaVisualAndSearch() throws {
@@ -153,5 +161,8 @@ final class StatusAreaProof: XCTestCase {
         XCTAssertEqual(evidence.count, 5)
         let failures = evidence.filter { $0.center != 0 || $0.clock < 200 || $0.icons < 200 }
         XCTAssertTrue(failures.isEmpty, "Status overlap or missing system chrome: \(failures)")
+        XCTAssertEqual(keyboardDockEvidence.count, 2)
+        let dockFailures = keyboardDockEvidence.filter { !$0.hidden || !$0.restored }
+        XCTAssertTrue(dockFailures.isEmpty, "Keyboard navigation dock not hidden/restored: \(dockFailures)")
     }
 }

@@ -3,13 +3,13 @@
 export async function settledActionability(
   element,
   {
-    timeoutMs = 500,
+    timeoutMs = 1500,
     allowCenterScroll = true,
     requireFocus = false,
     includeSuccessDiagnostics = false,
   } = {},
 ) {
-  const deadlineMs = Math.max(1, Math.min(500, timeoutMs));
+  const deadlineMs = Math.max(1, Math.min(2000, timeoutMs));
   const identity = (node) => ({
     tag: node?.tagName ?? null,
     id: node?.id?.slice(0, 100) ?? null,
@@ -81,6 +81,7 @@ export async function settledActionability(
   const started = performance.now();
   let previous = null;
   let frames = 0;
+  const frameTimesMs = [];
   const stable = (a, b) =>
     ["x", "y", "width", "height"].every(
       (key) => Math.abs(a[key] - b[key]) <= 0.25,
@@ -139,6 +140,18 @@ export async function settledActionability(
         frames,
         elapsedMs: Math.round(performance.now() - started),
         centeredIn,
+        frameBudgetMs: deadlineMs,
+        frameTimesMs,
+        visibilityState: document.visibilityState ?? null,
+        failureReason: passed
+          ? null
+          : frames < 2
+            ? "frame-starved"
+            : !current.hit
+              ? "occluded-or-offscreen"
+              : requireFocus && !current.focused
+                ? "focus-missing"
+                : "not-stable-before-deadline",
         occluders: hits,
         ancestry,
         visualViewport: visual
@@ -155,6 +168,8 @@ export async function settledActionability(
     const frame = () => {
       const current = sample();
       frames++;
+      if (frameTimesMs.length < 8)
+        frameTimesMs.push(Math.round(performance.now() - started));
       if (performance.now() - started >= deadlineMs)
         return finish(current, false);
       if (

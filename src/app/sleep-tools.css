@@ -1563,6 +1563,13 @@
 .native-android[data-native-android-ime="true"] {
   scroll-padding-bottom: 12px;
 }
+/* Native iOS keyboard notifications drive this UI-only state. Hide the
+   dock from both layout and accessibility until the software keyboard closes. */
+html[data-native-ios-keyboard="true"]
+  .native-mobile:not(.native-android)
+  .mobile-glass-tabs {
+  display: none;
+}
 /* WKWebView expanded the accessibility hit rectangles of each tab to the
    ancestor backdrop's blur bounds (overlapping 242px frames in a 390px
    viewport). Native iOS keeps the tinted glass silhouette, highlights and

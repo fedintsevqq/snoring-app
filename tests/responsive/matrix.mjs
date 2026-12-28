@@ -852,7 +852,7 @@ async function runProfile(
     // Actual center hit and geometry must settle for two animation frames.
     // The helper may center-scroll inside a real modal; never force a click.
     const actionability = await locator.evaluate(settledActionability, {
-      timeoutMs: 500,
+      timeoutMs: 1500,
     });
     const rect = actionability.rect;
     check(
@@ -1867,7 +1867,7 @@ async function runProfile(
         const focusGeometry = await settingsEntry.evaluate(
           settledActionability,
           {
-            timeoutMs: 500,
+            timeoutMs: 1500,
             allowCenterScroll: false,
             requireFocus: true,
             includeSuccessDiagnostics: true,

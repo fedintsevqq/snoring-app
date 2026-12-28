@@ -1,0 +1,3 @@
+# Local scope
+
+The upstream `condition-based-waiting-example.ts` is an example from a different project's TypeScript namespace; it is intentionally not vendored into this application's compiler tree. The upstream `find-polluter.sh` invokes project tests; it is intentionally not vendored or executable in this pilot. Both are referenced by the unchanged upstream skill documentation and may be inspected at [the exact pinned source commit](https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/systematic-debugging) if separately approved. No script execution is implied.

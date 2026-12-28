@@ -16,6 +16,10 @@ import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { readAndVerifySourcePin } from "./source-pin.mjs";
 import {
+  verifyChromeStableHost,
+  verifyActualSandbox,
+} from "./chrome-stable.mjs";
+import {
   chromiumLaunchDiagnostic,
   expectedTimes,
   pdfGeometryChecks,
@@ -32,6 +36,7 @@ const summary = {
   actualNativePrinter: false,
   browser: "chromium",
   launch: {
+    channel: "chrome",
     headless: true,
     chromiumSandbox: true,
     ignoreDefaultArgs: ["--disable-back-forward-cache"],
@@ -393,6 +398,8 @@ async function printScenario(width) {
 
 try {
   summary.sourcePin = readAndVerifySourcePin();
+  setupStage = "chrome-stable-preflight";
+  summary.chromeStable = verifyChromeStableHost();
   setupStage = "tooling";
   assert.ok(process.env.PLAYWRIGHT_MODULE, "playwright-module-required");
   const { chromium } = await import(
@@ -469,11 +476,20 @@ try {
   // default argument; no forced cache, no relaxed browser safety flags.
   setupStage = "chromium-launch";
   browser = await chromium.launch({
+    channel: "chrome",
     headless: true,
     chromiumSandbox: true,
     ignoreDefaultArgs: ["--disable-back-forward-cache"],
   });
-  summary.browserVersion = browser.version();
+  setupStage = "chrome-stable-version";
+  const actualVersion = browser.version();
+  check(
+    actualVersion === summary.chromeStable.binaryVersion,
+    "chrome-stable-version-mismatch",
+  );
+  summary.browserVersion = actualVersion;
+  setupStage = "sandbox-status";
+  summary.sandboxAdequate = await verifyActualSandbox(browser);
   for (const [name, run] of [
     ["family-preview", () => familyScenario("preview")],
     ["family-key", () => familyScenario("key")],

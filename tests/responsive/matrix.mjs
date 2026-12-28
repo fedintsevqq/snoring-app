@@ -2209,15 +2209,56 @@ async function runProfile(
         dialog.getByRole("button", { name: "Показать всю запись" }),
         "Timeline zoom activated",
       );
-      // Keyboard traversal only: do not activate audio playback.
+      // Opening a night is metadata-only. Bins become playable only after
+      // explicit preparation; exercise the real UI without starting playback.
       const bins = graph.getByRole("button");
       check((await bins.count()) > 0, "Rendered timeline bins");
+      check(
+        await bins.evaluateAll((elements) =>
+          elements.every((el) => el.disabled && el.tabIndex === -1),
+        ),
+        "Timeline bins are disabled before audio preparation",
+      );
+      const audio = dialog.locator(".night-playback > audio");
+      check(
+        await audio.evaluate((el) => {
+          el.dataset.qaHistoryPlayEvents = "0";
+          el.addEventListener("play", () => {
+            el.dataset.qaHistoryPlayEvents = String(
+              Number(el.dataset.qaHistoryPlayEvents) + 1,
+            );
+          });
+          return !el.getAttribute("src") && el.paused;
+        }),
+        "Metadata-only night has no loaded or playing audio",
+      );
+      const prepare = dialog.getByRole("button", {
+        name: "Подготовить аудио",
+        exact: true,
+      });
+      await reachable(prepare, "Explicit audio preparation", { min: 32 });
+      await prepare.click();
+      await dialog
+        .locator('.night-playback > audio[src^="blob:"]')
+        .waitFor({ state: "attached" });
       const first = graph.locator('button[tabindex="0"]');
+      await first.waitFor({ state: "visible" });
+      check(await first.isEnabled(), "Prepared timeline bin is enabled");
       await first.focus();
       await page.keyboard.press("ArrowRight");
       check(
         await graph.evaluate((el) => el.contains(document.activeElement)),
         "Timeline keyboard focus",
+      );
+      check(
+        await audio.evaluate(
+          (el) =>
+            el.getAttribute("src")?.startsWith("blob:") &&
+            el.paused &&
+            el.currentTime === 0 &&
+            el.dataset.qaHistoryPlayEvents === "0",
+        ),
+        "Audio prepared locally without playback or seek",
       );
       await dialog.getByRole("button", { name: "Показать всю запись" }).click();
       const speaker = dialog.getByLabel("Показать события");

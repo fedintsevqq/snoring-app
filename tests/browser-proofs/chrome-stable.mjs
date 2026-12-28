@@ -1,0 +1,150 @@
+// Read-only gate for the installed official Chrome Stable on Ubuntu 24.04.
+// Never change AppArmor, sysctls, package state, or launch without its sandbox.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync } from "node:fs";
+
+const chrome = "/opt/google/chrome/chrome";
+const profile = "/etc/apparmor.d/chrome";
+const packageName = "google-chrome-stable";
+const dirs = [
+  "/",
+  "/opt",
+  "/opt/google",
+  "/opt/google/chrome",
+  "/etc",
+  "/etc/apparmor.d",
+];
+const versionFormat = /^(\d+\.\d+\.\d+\.\d+)-\d+$/u;
+const require = (condition) => {
+  if (!condition) throw new Error("chrome-stable-host-unverified");
+};
+
+// Injectable only for deterministic tests; real caller always uses fixed paths
+// and fixed executable argv. There is no shell or environment override.
+export function verifyChromeStableHost({
+  platform = process.platform,
+  uid = process.getuid?.(),
+  stat = lstatSync,
+  read = (path) => readFileSync(path, "utf8"),
+  execute = (file, args) =>
+    execFileSync(file, args, {
+      encoding: "utf8",
+      timeout: 10000,
+      maxBuffer: 1024 * 1024,
+    }),
+  hosted = process.env.GITHUB_ACTIONS === "true",
+} = {}) {
+  const trusted = (path, directory) => {
+    const record = stat(path);
+    require(
+      record.uid === 0 &&
+        (record.mode & 0o022) === 0 &&
+        (directory ? record.isDirectory() : record.isFile()),
+    );
+  };
+  require(platform === "linux" && Number.isInteger(uid) && uid > 0);
+  for (const dir of dirs) trusted(dir, true);
+  trusted(chrome, false);
+  trusted(profile, false);
+  const query = (...args) => execute("/usr/bin/dpkg-query", args).trim();
+  require(query("-S", chrome) === `${packageName}: ${chrome}`);
+  const [status, packageVersion] = query(
+    "-W",
+    "-f=${db:Status-Status}\t${Version}",
+    packageName,
+  ).split("\t");
+  const version = versionFormat.exec(packageVersion ?? "")?.[1];
+  require(status === "installed" && !!version);
+  require(query("-S", profile) === `apparmor: ${profile}`);
+  const profileText = read(profile);
+  // The documented Ubuntu profile attaches to this exact executable. Accept the
+  // named and unnamed official forms; never accept an arbitrary path or fallback.
+  const policy = profileText.replace(/#[^\n]*/gu, "");
+  require(
+    /^\s*(?:profile\s+chrome\s+)?\/opt\/google\/chrome\/chrome\s+flags=\(unconfined\)\s*\{[^}]*^\s*userns\s*,\s*$/mu.test(
+      policy,
+    ),
+  );
+  require(!/\bdeny\s+userns\b/u.test(policy));
+  const conffiles = query("-W", "-f=${Conffiles}", "apparmor");
+  const checksum =
+    /^\s*\/etc\/apparmor\.d\/chrome\s+([0-9a-f]{32})(?:\s|$)/mu.exec(
+      conffiles,
+    )?.[1];
+  if (checksum)
+    require(createHash("md5").update(profileText).digest("hex") === checksum);
+  require(read("/sys/module/apparmor/parameters/enabled").trim() === "Y");
+  require(
+    read("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").trim() ===
+      "1",
+  );
+  let loaded;
+  try {
+    loaded = read("/sys/kernel/security/apparmor/profiles");
+  } catch {
+    require(hosted);
+    // Existing kernel profile list, read-only on the authorized hosted job.
+    // Do not load, edit or disable a security profile to satisfy this gate.
+    loaded = execute("/usr/bin/sudo", [
+      "-n",
+      "/usr/bin/cat",
+      "/sys/kernel/security/apparmor/profiles",
+    ]);
+  }
+  const mode =
+    /^(?:chrome|\/opt\/google\/chrome\/chrome) \((enforce|unconfined)\)$/mu.exec(
+      loaded,
+    )?.[1];
+  require(!!mode);
+  // Only after file, package, and profile provenance checks execute --version.
+  require(execute(chrome, ["--version"]).trim() === `Google Chrome ${version}`);
+  return {
+    package: packageName,
+    packageVersion,
+    binaryVersion: version,
+    rootOwnedNonWritable: true,
+    packageOwned: true,
+    existingProfile: true,
+    profileLoaded: true,
+    profileMode: mode,
+    usernsAllowedByProfile: true,
+    systemUsernsRestrictionEnabled: true,
+  };
+}
+
+// Chrome's own internal page is a separate, read-only runtime oracle. Its
+// adequacy calculation requires both a first-layer sandbox and seccomp-BPF.
+// Do not return or log page contents, command lines or system details.
+export async function verifyActualSandbox(browser) {
+  const context = await browser.newContext({
+    locale: "en-US",
+    serviceWorkers: "block",
+    permissions: [],
+    acceptDownloads: false,
+  });
+  let blocked = 0;
+  try {
+    await context.route("**/*", async (route) => {
+      if (new URL(route.request().url()).protocol === "chrome:")
+        await route.continue();
+      else {
+        blocked++;
+        await route.abort("blockedbyclient");
+      }
+    });
+    const page = await context.newPage();
+    await page.goto("chrome://sandbox", { timeout: 7500 });
+    await page
+      .getByText("You are adequately sandboxed.", { exact: true })
+      .waitFor({ state: "visible", timeout: 7500 });
+    require(
+      !(await page
+        .getByText("You are not adequately sandboxed!", { exact: true })
+        .isVisible()) && blocked === 0,
+    );
+    return true;
+  } finally {
+    await context.close();
+  }
+}

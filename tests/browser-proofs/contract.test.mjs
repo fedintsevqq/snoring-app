@@ -133,3 +133,17 @@ test("QA proof rejects unauthorized repo, main, event and SHA before execution",
     ).sourcePinsVerified,
   );
 });
+
+test("stable browser has a fail-closed read-only host and actual sandbox proof", () => {
+  assert.match(runner, /channel: "chrome"/);
+  assert.match(runner, /summary\.chromeStable = verifyChromeStableHost\(\)/);
+  assert.match(
+    runner,
+    /summary\.sandboxAdequate = await verifyActualSandbox\(browser\)/,
+  );
+  assert.match(runner, /browser\.version\(\)/);
+  assert.doesNotMatch(
+    workflow,
+    /install --with-deps chromium|apparmor_parser|sysctl|--no-sandbox/,
+  );
+});

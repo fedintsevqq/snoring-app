@@ -67,3 +67,29 @@ exit errors; unknown stays unknown. It never writes raw error text, stack, paths
 command lines or environment contents. Classification is a routing hint, not proof
 of the underlying host cause. Any supported host/browser setup change requires
 separate review; no weakening of the sandbox or OS security policy to obtain PASS.
+
+## R4 official Chrome Stable host route
+
+The R3 hosted run reported `sandbox-unavailable` before any browser cases. R4
+uses Playwright's documented `channel: "chrome"` with the preinstalled official
+Chrome Stable. It does not install a different browser. Source pin checks precede
+a read-only host gate: Linux non-root process, root-owned non-writable executable
+and parents, installed `google-chrome-stable` package/ownership and exact version,
+root-owned package-owned existing Ubuntu `/etc/apparmor.d/chrome` profile with the
+exact executable and `userns` rule, enabled AppArmor and system userns restriction,
+and the actually loaded profile. If necessary the hosted runner reads the kernel
+profile list using a fixed read-only command. No sysctl or profile changes.
+
+After launch with the same sandbox options, the actual browser version must
+match the package binary. A separate fresh context checks Chrome's internal
+`chrome://sandbox` adequacy indicator; only Boolean proof is retained. The official
+Chrome implementation requires first-layer and seccomp-BPF protection for that
+indicator. The sandbox proof is mandatory before any of the four existing
+synthetic BFCache/PDF cases, whose assertions are unchanged. Any missing host
+prerequisite, launch or runtime sandbox confirmation is BLOCKED, never a fallback.
+
+Primary references: [Ubuntu 24.04 release notes](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions),
+[Chromium AppArmor guidance](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md),
+[Chromium sandbox status implementation](https://chromium.googlesource.com/chromium/src/+/main/chrome/browser/ui/webui/sandbox/sandbox_internals_ui.cc),
+[Playwright browsers](https://playwright.dev/docs/browsers). Host availability is
+only proven by the actual workflow run.

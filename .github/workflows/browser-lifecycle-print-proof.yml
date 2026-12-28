@@ -32,15 +32,13 @@ jobs:
       - name: Verify source guard and pure evidence checks
         run: |
           node node_modules/prettier/bin/prettier.cjs --check tests/browser-proofs/* .github/workflows/browser-lifecycle-print-proof.yml
-          node --test tests/browser-proofs/evidence.test.mjs tests/browser-proofs/contract.test.mjs
+          node --test tests/browser-proofs/evidence.test.mjs tests/browser-proofs/contract.test.mjs tests/browser-proofs/chrome-stable.test.mjs
       - name: Install isolated pinned browser tooling
         run: |
           npm install --prefix "$RUNNER_TEMP/browser-proof-playwright" --no-save --package-lock=false --ignore-scripts playwright@1.66.0
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/browser-proof-playwright/node_modules/playwright" >> "$GITHUB_ENV"
-      - name: Install Chromium and PDF text inspection
-        run: |
-          node "$PLAYWRIGHT_MODULE/cli.js" install --with-deps chromium
-          sudo apt-get install -y poppler-utils
+      - name: Install PDF text inspection (Chrome Stable is preinstalled)
+        run: sudo apt-get install -y poppler-utils
       - name: Actual synthetic browser proof (no native printing or training)
         run: node tests/browser-proofs/run.mjs
       - name: Upload only bounded synthetic Boolean and status summary

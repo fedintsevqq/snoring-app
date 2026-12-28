@@ -2,7 +2,10 @@ import { test, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { JSDOM } from "jsdom";
-import { VOX_KNOWLEDGE_SOURCES, VOX_KNOWLEDGE_TOPICS } from "../src/lib/vox-knowledge";
+import {
+  VOX_KNOWLEDGE_SOURCES,
+  VOX_KNOWLEDGE_TOPICS,
+} from "../src/lib/vox-knowledge";
 import { VOX_SAFETY_FALLBACK } from "../src/lib/vox-safety";
 
 const dom = new JSDOM("<!doctype html><html lang='ru'><body></body></html>", {
@@ -37,7 +40,8 @@ for (const missing of [true, false]) {
     const { render, fireEvent, VoxMedicalHelpPanel } = await ui;
     const source = VOX_KNOWLEDGE_SOURCES["fda-oximetry"];
     try {
-      if (missing) Reflect.deleteProperty(VOX_KNOWLEDGE_SOURCES, "fda-oximetry");
+      if (missing)
+        Reflect.deleteProperty(VOX_KNOWLEDGE_SOURCES, "fda-oximetry");
       else
         Reflect.set(VOX_KNOWLEDGE_SOURCES, "fda-oximetry", {
           ...source,
@@ -45,16 +49,35 @@ for (const missing of [true, false]) {
         });
       const view = render(<VoxMedicalHelpPanel />);
       openGlossary(view.container);
-      const field = view.getByRole("textbox", { name: "Найти медицинский термин" });
+      const field = view.getByRole("textbox", {
+        name: "Найти медицинский термин",
+      });
       fireEvent.change(field, { target: { value: "spo2" } });
       fireEvent.submit(field.closest("form")!);
-      assert.ok(view.container.querySelector('[data-vox-medical-answer="unavailable"]'));
-      assert.equal(view.container.querySelector('[data-vox-medical-answer="knowledge"]'), null);
+      assert.ok(
+        view.container.querySelector('[data-vox-medical-answer="unavailable"]'),
+      );
+      assert.equal(
+        view.container.querySelector('[data-vox-medical-answer="knowledge"]'),
+        null,
+      );
       assert.ok(view.getByText(VOX_SAFETY_FALLBACK));
-      fireEvent.click(view.container.querySelector('[data-vox-knowledge="spo2"]')!);
-      assert.ok(view.container.querySelector(".vox-medical-topic [data-vox-medical-answer='unavailable']"));
-      assert.equal(view.container.querySelector('[data-vox-medical-answer="knowledge"]'), null);
-      assert.equal(view.container.textContent?.includes("example.invalid"), false);
+      fireEvent.click(
+        view.container.querySelector('[data-vox-knowledge="spo2"]')!,
+      );
+      assert.ok(
+        view.container.querySelector(
+          ".vox-medical-topic [data-vox-medical-answer='unavailable']",
+        ),
+      );
+      assert.equal(
+        view.container.querySelector('[data-vox-medical-answer="knowledge"]'),
+        null,
+      );
+      assert.equal(
+        view.container.textContent?.includes("example.invalid"),
+        false,
+      );
     } finally {
       Reflect.set(VOX_KNOWLEDGE_SOURCES, "fda-oximetry", source);
     }
@@ -67,12 +90,19 @@ test("open educational choice is rechecked on rerender after losing its source",
   const view = render(<VoxMedicalHelpPanel />);
   openGlossary(view.container);
   fireEvent.click(view.container.querySelector('[data-vox-knowledge="spo2"]')!);
-  assert.ok(view.container.querySelector('[data-vox-medical-answer="knowledge"]'));
+  assert.ok(
+    view.container.querySelector('[data-vox-medical-answer="knowledge"]'),
+  );
   try {
     Reflect.deleteProperty(VOX_KNOWLEDGE_SOURCES, "fda-oximetry");
     view.rerender(<VoxMedicalHelpPanel />);
-    assert.ok(view.container.querySelector('[data-vox-medical-answer="unavailable"]'));
-    assert.equal(view.container.querySelector('[data-vox-medical-answer="knowledge"]'), null);
+    assert.ok(
+      view.container.querySelector('[data-vox-medical-answer="unavailable"]'),
+    );
+    assert.equal(
+      view.container.querySelector('[data-vox-medical-answer="knowledge"]'),
+      null,
+    );
     assert.ok(view.getByText(VOX_SAFETY_FALLBACK));
   } finally {
     Reflect.set(VOX_KNOWLEDGE_SOURCES, "fda-oximetry", source);
@@ -87,13 +117,20 @@ test("discovery choice rechecks source before display and selection", async () =
   const field = view.getByRole("textbox", { name: "Найти медицинский термин" });
   fireEvent.change(field, { target: { value: "Чем отличаются HRV и PRV?" } });
   fireEvent.submit(field.closest("form")!);
-  const button = view.container.querySelector('[data-vox-discovery-topic="hrv-prv"]')!;
+  const button = view.container.querySelector(
+    '[data-vox-discovery-topic="hrv-prv"]',
+  )!;
   assert.ok(button);
   try {
     Reflect.deleteProperty(VOX_KNOWLEDGE_SOURCES, "hrv-prv-study");
     fireEvent.click(button);
-    assert.ok(view.container.querySelector('[data-vox-medical-answer="unavailable"]'));
-    assert.equal(view.container.querySelector('[data-vox-medical-answer="knowledge"]'), null);
+    assert.ok(
+      view.container.querySelector('[data-vox-medical-answer="unavailable"]'),
+    );
+    assert.equal(
+      view.container.querySelector('[data-vox-medical-answer="knowledge"]'),
+      null,
+    );
   } finally {
     Reflect.set(VOX_KNOWLEDGE_SOURCES, "hrv-prv-study", source);
   }
@@ -106,15 +143,28 @@ test("ordinary menu stays renderable with a sparse or malformed slot and stale c
   const view = render(<VoxMedicalHelpPanel />);
   openGlossary(view.container);
   fireEvent.click(view.container.querySelector('[data-vox-knowledge="spo2"]')!);
-  assert.ok(view.container.querySelector('[data-vox-medical-answer="knowledge"]'));
+  assert.ok(
+    view.container.querySelector('[data-vox-medical-answer="knowledge"]'),
+  );
   try {
-    for (const corrupt of [null, undefined, { ...prior, title: "Synthetic unreviewed title" }]) {
+    for (const corrupt of [
+      null,
+      undefined,
+      { ...prior, title: "Synthetic unreviewed title" },
+    ]) {
       Reflect.set(VOX_KNOWLEDGE_TOPICS, position, corrupt);
       view.rerender(<VoxMedicalHelpPanel />);
-      const button = view.container.querySelector('[data-vox-knowledge="spo2"]')!;
+      const button = view.container.querySelector(
+        '[data-vox-knowledge="spo2"]',
+      )!;
       assert.equal(button.textContent, prior.title);
-      assert.equal(view.container.textContent?.includes("Synthetic unreviewed title"), false);
-      assert.ok(view.container.querySelector('[data-vox-medical-answer="unavailable"]'));
+      assert.equal(
+        view.container.textContent?.includes("Synthetic unreviewed title"),
+        false,
+      );
+      assert.ok(
+        view.container.querySelector('[data-vox-medical-answer="unavailable"]'),
+      );
       assert.ok(view.getByText(VOX_SAFETY_FALLBACK));
     }
     Reflect.deleteProperty(VOX_KNOWLEDGE_TOPICS, position);
@@ -136,7 +186,9 @@ test("explicit-safety QA shell retains emergency directions with malformed educa
     Reflect.deleteProperty(VOX_KNOWLEDGE_SOURCES, "nhs-breathing");
     const view = render(<VoxExplicitSafetyQaPanel />);
     assert.ok(view.getByText(VOX_SAFETY_FALLBACK));
-    assert.ok(view.container.querySelector('[data-qa-sign="severe-breathing"]'));
+    assert.ok(
+      view.container.querySelector('[data-qa-sign="severe-breathing"]'),
+    );
     // Native trusted-event education navigation is covered separately;
     // this synthetic shell test deliberately does not bypass isTrusted.
   } finally {

@@ -81,9 +81,9 @@ function UnavailableReference({ onClear }: { onClear: () => void }) {
   return (
     <div className="vox-medical-answer" data-vox-medical-answer="unavailable">
       <p role="status">
-        Справка недоступна: источник или версия материала не подтверждены.
-        Вокс не показывает непроверенное описание. Обсудите медицинский вопрос
-        с врачом; отсутствие справки не означает отсутствие опасности.
+        Справка недоступна: источник или версия материала не подтверждены. Вокс
+        не показывает непроверенное описание. Обсудите медицинский вопрос с
+        врачом; отсутствие справки не означает отсутствие опасности.
       </p>
       <button type="button" className="vox-action" onClick={onClear}>
         Не знаю / очистить
@@ -141,10 +141,7 @@ function ChoiceAnswer({
     // without scrolling or selecting a medical action.
     if (transferFocus) headingRef.current?.focus({ preventScroll: true });
   }, [transferFocus]);
-  if (
-    choice.kind === "knowledge" &&
-    !hasVoxKnowledgeProvenance(choice.topic)
-  )
+  if (choice.kind === "knowledge" && !hasVoxKnowledgeProvenance(choice.topic))
     return <UnavailableReference onClear={onClear} />;
   const urgent = choice.kind === "safety" && choice.response.kind === "urgent";
   return (
@@ -506,7 +503,8 @@ export function VoxMedicalHelpPanel({
               </button>
               {choice?.location === "topic" &&
                 ((choice.kind === "knowledge" && choice.topicId === topic.id) ||
-                  (choice.kind === "unavailable" && choice.topicId === topic.id)) &&
+                  (choice.kind === "unavailable" &&
+                    choice.topicId === topic.id)) &&
                 answer("topic")}
             </div>
           ))}
@@ -809,8 +807,7 @@ export function VoxExplicitSafetyQaPanel() {
                   type="button"
                   aria-pressed={topicId === card.id}
                   onClick={(event) => {
-                    if (event.nativeEvent.isTrusted)
-                      setTopicId(card.id);
+                    if (event.nativeEvent.isTrusted) setTopicId(card.id);
                   }}
                 >
                   {card.title}

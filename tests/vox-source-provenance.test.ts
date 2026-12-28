@@ -10,7 +10,10 @@ import {
   VOX_KNOWLEDGE_VERSION,
 } from "../src/lib/vox-knowledge";
 import { retrieveVoxKnowledge } from "../src/lib/vox-retrieval";
-import { getVoxSafetyResponse, VOX_SAFETY_FALLBACK } from "../src/lib/vox-safety";
+import {
+  getVoxSafetyResponse,
+  VOX_SAFETY_FALLBACK,
+} from "../src/lib/vox-safety";
 
 test("missing source invalidates exact topic getter and retrieval, then restores", () => {
   const sources = VOX_KNOWLEDGE_SOURCES;
@@ -126,7 +129,10 @@ for (const malformed of ["null", "undefined", "hole"] as const) {
         retrieveVoxKnowledge("что значит сатурация").status,
         "abstained",
       );
-      assert.equal(VOX_KNOWLEDGE_MENU.find((x) => x.id === "spo2")?.title, prior.title);
+      assert.equal(
+        VOX_KNOWLEDGE_MENU.find((x) => x.id === "spo2")?.title,
+        prior.title,
+      );
       assert.equal(retrieveVoxKnowledge("я сейчас задыхаюсь").status, "urgent");
     } finally {
       Reflect.set(VOX_KNOWLEDGE_TOPICS, position, prior);

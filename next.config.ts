@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 import { existsSync } from "node:fs";
+import { officialBuildRevision } from "./src/lib/support-build-revision";
+import manifest from "./package.json";
 import path from "node:path";
 
 const nextConfig: NextConfig = {
@@ -7,6 +9,8 @@ const nextConfig: NextConfig = {
   output: "export",
   // Static export/dev snapshot: skip absent optional asset without a 404 probe.
   env: {
+    NEXT_PUBLIC_SUPPORT_APP_VERSION: manifest.version,
+    NEXT_PUBLIC_SUPPORT_BUILD_REVISION: officialBuildRevision(),
     NEXT_PUBLIC_SNORE_AST_V62_PRESENT:
       existsSync(path.join(process.cwd(), "public/models/snore-ast-v6.onnx")) &&
       existsSync(

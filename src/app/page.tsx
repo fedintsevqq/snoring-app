@@ -46,6 +46,10 @@ import {
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { saveMobileBlob } from "@/lib/mobile-file-export";
 import {
+  SupportCapsulePanel,
+  SUPPORT_CAPSULE_SAVE_FAILURE,
+} from "@/components/SupportCapsulePanel";
+import {
   MorningCheckInPanel,
   MorningCheckInQuestionSettings,
   type MorningCheckInPatch,
@@ -4083,6 +4087,25 @@ export default function Home() {
               <button className="outline-button" onClick={exportJournalBackup}>
                 <FileText size={14} /> Скачать дневник (.json)
               </button>
+              <SupportCapsulePanel
+                platform={copyPlatform}
+                onSave={async (blob, fileName) => {
+                  try {
+                    return await saveBlob(
+                      blob,
+                      fileName,
+                      "Паспорт версии сохранён в выбранную папку.",
+                      "Скачивание паспорта версии начато; папку сохранения определяет браузер.",
+                    );
+                  } catch {
+                    setNotice({
+                      text: SUPPORT_CAPSULE_SAVE_FAILURE,
+                      tone: "error",
+                    });
+                    return false;
+                  }
+                }}
+              />
               <button
                 className="danger-button"
                 disabled={

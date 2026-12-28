@@ -2,7 +2,7 @@
 set -euo pipefail
 : "${RUNNER_TEMP:?}" "${IOS_RUNTIME:?}" "${GITHUB_ACTIONS:?}"
 [[ "$GITHUB_ACTIONS" == true && "${RUNNER_OS:-}" == macOS && "$(uname -m)" == arm64 ]]
-[[ "$IOS_RUNTIME" =~ ^com\.apple\.CoreSimulator\.SimRuntime\.iOS-26-[0-9]+(-[0-9]+)?$ ]]
+[[ "$IOS_RUNTIME" == com.apple.CoreSimulator.SimRuntime.iOS-26-2 ]]
 root="$RUNNER_TEMP/ios-native-proof"
 evidence="$root/evidence"
 bundle=net.xrapa.hrapanet
@@ -24,7 +24,13 @@ exe=$(jq -er .name "$evidence/extracted-executable.json")
 [[ $(lipo -archs "$app/$exe") == arm64 ]]
 xcodebuild -version > "$evidence/xcode.log"
 command -v xcodegen >/dev/null || brew install xcodegen
-xcrun simctl list runtimes -j | jq -e --arg runtime "$IOS_RUNTIME" '.runtimes[] | select(.identifier == $runtime and .isAvailable == true) | {identifier,version,buildversion,isAvailable}' > "$evidence/runtime.json"
+# Prior hosted run 52219611710 stopped here: its requested 26.3.1 was absent.
+# Retest only the explicitly selected, documented 26.2 + iPhone 16e profile.
+xcrun simctl list runtimes -j | jq -e '{runtimes: [.runtimes[] | {identifier,version,buildversion,isAvailable}]}' > "$evidence/runtime-availability.json"
+if ! jq -e --arg runtime "$IOS_RUNTIME" '.runtimes[] | select(.identifier == $runtime and .isAvailable == true) | {identifier,version,buildversion,isAvailable}' "$evidence/runtime-availability.json" > "$evidence/runtime.json"; then
+  echo "BLOCKED: requested iOS 26.2 runtime is unavailable; no substitute selected" >&2
+  exit 2
+fi
 device=com.apple.CoreSimulator.SimDeviceType.iPhone-16e
 xcrun simctl list devicetypes -j | jq -e --arg device "$device" '.devicetypes[] | select(.identifier == $device) | {identifier,name}' > "$evidence/device.json"
 name="Xrapa QA Hosted ${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
@@ -73,4 +79,4 @@ run_tests native 2 \
 # Explicit positive controls: the only acceptable landscape result retains the software keyboard.
 grep -E 'Native lifecycle landscape-after-rotation: keyboard=true, visible dock tabs=0' "$evidence/native.log"
 grep -E 'Native lifecycle portrait-search-dismissed: keyboard=false, visible dock tabs=5' "$evidence/native.log"
-jq -n --arg sha d713811d5998735d54426d14d5b99badd7d842f4 '{status:"PASS",candidateSHA:$sha,onboarding:1,fixtureImports:2,nativeProof:2,scope:"hosted iPhone 16e simulator synthetic keyboard/status proof only"}' > "$evidence/result.json"
+jq -n --arg sha d713811d5998735d54426d14d5b99badd7d842f4 '{status:"PASS",candidateSHA:$sha,onboarding:1,fixtureImports:2,nativeProof:2,scope:"hosted iPhone 16e/iOS 26.2 simulator synthetic keyboard/status proof only; previous iOS 26.3.1 hosted attempt blocked"}' > "$evidence/result.json"

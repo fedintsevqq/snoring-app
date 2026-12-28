@@ -111,6 +111,17 @@ class FixtureTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             executable_receipt(app)
 
+    def test_fixed_supported_runtime(self):
+        repo = Path(__file__).resolve().parents[3]
+        workflow = (repo / ".github/workflows/ios-native-proof.yml").read_text()
+        shell = (repo / "tests/ios/hosted/run-proof.sh").read_text()
+        self.assertIn("default: com.apple.CoreSimulator.SimRuntime.iOS-26-2", workflow)
+        self.assertIn('[[ "$IOS_RUNTIME" == com.apple.CoreSimulator.SimRuntime.iOS-26-2 ]]', shell)
+        self.assertIn('select(.identifier == $runtime and .isAvailable == true)', shell)
+        self.assertIn('runtime-availability.json', shell)
+        self.assertIn('BLOCKED: requested iOS 26.2 runtime is unavailable', shell)
+        self.assertNotIn("iOS-26-3-1", workflow)
+
     def test_workflow_contract(self):
         repo = Path(__file__).resolve().parents[3]
         workflow = (repo / ".github/workflows/ios-native-proof.yml").read_text()
@@ -118,7 +129,7 @@ class FixtureTest(unittest.TestCase):
         fetch = (repo / "tests/ios/hosted/fetch-candidate.sh").read_text()
         self.assertIn("workflow_dispatch:", workflow)
         self.assertIn("  push:\n    branches: [feat/mobile-local]\n    paths:\n      - \".github/workflows/ios-native-proof.yml\"\n      - \"tests/ios/hosted/trigger-d713811.json\"", workflow)
-        self.assertIn("inputs.runtime || 'com.apple.CoreSimulator.SimRuntime.iOS-26-3-1'", workflow)
+        self.assertIn("inputs.runtime || 'com.apple.CoreSimulator.SimRuntime.iOS-26-2'", workflow)
         self.assertIn('cmp "$evidence/extracted-executable.json" "$evidence/installed-executable.json"', shell)
         self.assertIn('simctl get_app_container "$udid" "$bundle" app', shell)
         self.assertNotIn("secrets.", workflow)

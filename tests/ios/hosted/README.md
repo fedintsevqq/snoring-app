@@ -7,7 +7,13 @@ commit `d713811d5998735d54426d14d5b99badd7d842f4`, successful Mobile run
 The artifact expires 2027-01-04; never substitute a newer build silently.
 
 The job requires a fresh Apple Silicon GitHub-hosted macOS runner with an explicit
-available iOS 26 runtime and iPhone 16e simulator device type. The original
+available **iOS 26.2** runtime and iPhone 16e simulator device type.
+The original hosted run 52219611710 requested iOS 26.3.1 and stopped before
+creating a simulator: the exact runner image did not include that runtime.
+[Its official inventory](https://github.com/actions/runner-images/blob/macos-26-arm64/20261215.0569/images/macos/macos-26-arm64-Readme.md)
+lists iOS 26.2 with iPhone 16e. This is a separate supported OS profile, not
+a retest of iOS 26.3.1. No automatic alternative selection is permitted.
+Availability is captured even if the required runtime is absent. The original
 XCUITest proof/Smoke/project files are byte-pinned by Git blob hash. No native
 application files, models or existing workflows are changed. Only exact synthetic
 zero-PCM 60+1.3-second interrupted sessions are imported. Neither recording nor

@@ -4,10 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       runtime:
-        description: Explicit installed iOS 26 runtime identifier (calibrated iPhone 16e only)
-        default: com.apple.CoreSimulator.SimRuntime.iOS-26-3-1
-        type: string
+        description: Fixed hosted alternative iOS 26.2 runtime (calibrated iPhone 16e only)
+        default: com.apple.CoreSimulator.SimRuntime.iOS-26-2
+        type: choice
         required: true
+        options:
+          - com.apple.CoreSimulator.SimRuntime.iOS-26-2
 
   push:
     branches: [feat/mobile-local]
@@ -38,7 +40,7 @@ jobs:
         run: bash tests/ios/hosted/fetch-candidate.sh
       - name: Run dedicated synthetic native proof
         env:
-          IOS_RUNTIME: ${{ inputs.runtime || 'com.apple.CoreSimulator.SimRuntime.iOS-26-3-1' }}
+          IOS_RUNTIME: ${{ inputs.runtime || 'com.apple.CoreSimulator.SimRuntime.iOS-26-2' }}
         run: bash tests/ios/hosted/run-proof.sh
       - name: Preserve synthetic proof receipts and XCResult (including failures)
         if: always()

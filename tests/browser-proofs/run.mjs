@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { readAndVerifySourcePin } from "./source-pin.mjs";
 import {
+  chromiumLaunchDiagnostic,
   expectedTimes,
   pdfGeometryChecks,
   pdfTextChecks,
@@ -485,8 +486,15 @@ try {
       cases.push({ name, status: "FAIL", reason: "proof-step-failed" });
     }
   }
-} catch {
-  cases.push({ name: "setup", status: "BLOCKED", reason: setupStage });
+} catch (error) {
+  cases.push({
+    name: "setup",
+    status: "BLOCKED",
+    reason: setupStage,
+    ...(setupStage === "chromium-launch"
+      ? { diagnostic: chromiumLaunchDiagnostic(error) }
+      : {}),
+  });
 } finally {
   if (browser) await browser.close().catch(() => undefined);
   if (server) {
@@ -509,7 +517,12 @@ try {
   console.log(
     JSON.stringify({
       status: summary.status,
-      cases: cases.map(({ name, status }) => ({ name, status })),
+      cases: cases.map(({ name, status, reason, diagnostic }) => ({
+        name,
+        status,
+        reason,
+        diagnostic,
+      })),
     }),
   );
   if (summary.status !== "PASS") process.exitCode = 1;

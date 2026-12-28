@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as evidence from "./evidence.mjs";
 import {
   expectedTimes,
   pdfTextChecks,
@@ -82,4 +83,42 @@ test("physical word boxes must be finite and inside every page", () => {
     false,
   );
   assert.equal(pdfGeometryChecks("").bounded, false);
+});
+
+test("launch diagnostics emit only fixed categories, never raw browser errors", () => {
+  const cases = [
+    [
+      new Error(
+        "Target page, context or browser has been closed\nNo usable sandbox! /private-fixture-token",
+      ),
+      "sandbox-unavailable",
+    ],
+    [
+      new Error("Failed to move to new namespace: Operation not permitted"),
+      "sandbox-unavailable",
+    ],
+    [
+      new Error("Executable doesn't exist at /private-fixture-token"),
+      "browser-executable-unavailable",
+    ],
+    [
+      new Error(
+        "chrome: error while loading shared libraries: libX.so: cannot open shared object file",
+      ),
+      "browser-dependencies-unavailable",
+    ],
+    [new Error("Timeout 30000ms exceeded"), "browser-launch-timeout"],
+    [
+      new Error("Target page, context or browser has been closed"),
+      "browser-process-exited",
+    ],
+    [new Error("unrecognized /private-fixture-token"), "unknown-launch-error"],
+    [null, "unknown-launch-error"],
+    [{ message: 123 }, "unknown-launch-error"],
+  ];
+  for (const [error, expected] of cases) {
+    const result = evidence.chromiumLaunchDiagnostic(error);
+    assert.equal(result, expected);
+    assert.doesNotMatch(result, /private-fixture-token|\/|\s/);
+  }
 });

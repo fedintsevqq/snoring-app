@@ -91,3 +91,45 @@ export function pdfGeometryChecks(xml) {
   }
   return { pages: pages.length, words, bounded };
 }
+
+// A launch failure occurs before any actual lifecycle or print case. Classify
+// explicit browser/OS error phrases only; never return/log raw error text,
+// command lines, environment, paths, stack, or any extracted substring.
+export function chromiumLaunchDiagnostic(error) {
+  let message = "";
+  try {
+    if (typeof error?.message === "string") {
+      const raw = error.message;
+      message = (raw.slice(0, 16384) + "\n" + raw.slice(-16384)).toLowerCase();
+    }
+  } catch {
+    return "unknown-launch-error";
+  }
+  if (
+    /no usable sandbox|failed to move to new namespace|suid sandbox helper binary was found.*not configured correctly|running as root without --no-sandbox is not supported|sandbox[^\n]*(?:operation not permitted|permission denied)|apparmor[^\n]*(?:denied|restrict)|zygote_host_impl_linux[^\n]*(?:operation not permitted|permission denied)/u.test(
+      message,
+    )
+  )
+    return "sandbox-unavailable";
+  if (
+    /executable (?:doesn't|does not) exist|browser executable[^\n]*not found|spawn[^\n]*enoent/u.test(
+      message,
+    )
+  )
+    return "browser-executable-unavailable";
+  if (
+    /error while loading shared libraries|host system is missing dependencies|cannot open shared object file/u.test(
+      message,
+    )
+  )
+    return "browser-dependencies-unavailable";
+  if (/timeout\s*\d+\s*ms exceeded|timed out|timeout exceeded/u.test(message))
+    return "browser-launch-timeout";
+  if (
+    /browser has been closed|process did exit|browser process exited|signal=sig/u.test(
+      message,
+    )
+  )
+    return "browser-process-exited";
+  return "unknown-launch-error";
+}

@@ -56,3 +56,14 @@ Only `.qa/browser-lifecycle-print-proof/summary.json` is uploaded, with Boolean
 checks, bounded counts, fixed status and reason codes. Any FAIL or BLOCKED exits
 nonzero. Browser dependencies use pinned Playwright and project lock. No retry
 or `continue-on-error` suppression; use separate native QA for real devices.
+
+## R3 diagnostic-only follow-up
+
+The first hosted run was BLOCKED at Chromium launch after successful source pin,
+fixture bundle, loopback and official browser installation. No browser case ran.
+R3 preserves all launch options, checks and sandbox protection. A fixed diagnostic
+category may distinguish explicit sandbox, executable/dependency, timeout and process
+exit errors; unknown stays unknown. It never writes raw error text, stack, paths,
+command lines or environment contents. Classification is a routing hint, not proof
+of the underlying host cause. Any supported host/browser setup change requires
+separate review; no weakening of the sandbox or OS security policy to obtain PASS.

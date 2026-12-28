@@ -68,6 +68,7 @@ test("QA gate runs the full matrix with no suppressed failures; only synthetic e
     ".qa/responsive-matrix/**/summary.json",
     ".qa/responsive-matrix/**/result.json",
     ".qa/responsive-matrix/**/*.png",
+    ".qa/responsive-matrix/**/onboarding-stability-trace.zip",
     ".qa/responsive-matrix/audio-backend-probe/**/*.json",
   ]);
   assert.match(harness, /r\.status === "FAIL" \|\| r\.status === "BLOCKED"/);

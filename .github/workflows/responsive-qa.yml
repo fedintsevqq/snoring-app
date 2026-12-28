@@ -63,6 +63,7 @@ jobs:
             .qa/responsive-matrix/**/summary.json
             .qa/responsive-matrix/**/result.json
             .qa/responsive-matrix/**/*.png
+            .qa/responsive-matrix/**/onboarding-stability-trace.zip
             .qa/responsive-matrix/audio-backend-probe/**/*.json
           include-hidden-files: true
           if-no-files-found: warn

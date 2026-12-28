@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   createPrivateBetaContribution,
   verifyPrivateBetaReceipt,
@@ -122,19 +123,7 @@ function ContributionPanel({
     previewAudio.current = audio;
   }, []);
 
-  useEffect(() => {
-    live.current = true;
-    const stop = () => operation.current?.abort();
-    window.addEventListener("pagehide", stop);
-    return () => {
-      live.current = false;
-      stop();
-      window.removeEventListener("pagehide", stop);
-      if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
-      previewUrl.current = null;
-    };
-  }, []);
-  const clearPreview = () => {
+  const clearPreview = useCallback(() => {
     stopPreviewPlayback(previewAudio.current);
     if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
     previewUrl.current = null;
@@ -142,7 +131,40 @@ function ContributionPanel({
     setPlayed(false);
     setLabel("");
     setChecks(emptyChecks());
-  };
+  }, []);
+  useEffect(() => {
+    live.current = true;
+    const stop = () => operation.current?.abort();
+    const invalidate = () => {
+      // A page in the back-forward cache can preserve both mounted React
+      // state and its DOM. Invalidate async work and remove private preview,
+      // approval and one-time key synchronously before that snapshot. Keep
+      // only the nonsecret identity of any previously confirmed saved package.
+      stop();
+      flushSync(() => {
+        clearPreview();
+        setSecret("");
+        setMessage(
+          "Предпросмотр и согласия сброшены при уходе со страницы. Ключ, если отображался, забыт. Если защищённый файл успел сохраниться, он не удалён. Ничего не отправлялось автоматически.",
+        );
+      });
+    };
+    const restore = (event: PageTransitionEvent) => {
+      if (event.persisted) invalidate();
+    };
+    // Do not handle visibilitychange: a native file-picker sheet may hide
+    // the WebView while the explicit save is still legitimately in progress.
+    window.addEventListener("pagehide", invalidate);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      live.current = false;
+      stop();
+      window.removeEventListener("pagehide", invalidate);
+      window.removeEventListener("pageshow", restore);
+      if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
+      previewUrl.current = null;
+    };
+  }, [clearPreview]);
   const selectionChanged = () => {
     clearPreview();
     setMessage("");

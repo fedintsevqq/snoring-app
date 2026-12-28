@@ -1,7 +1,7 @@
 "use client";
 import { createPortal } from "react-dom";
 import { useState } from "react";
-import { nightClockLabel } from "@/lib/audio-timeline";
+import { healthDeviceClock } from "@/lib/health-device-time";
 import { hasContinuousAudioClock } from "@/lib/recordings";
 import type {
   HealthDeviceKind,
@@ -26,10 +26,27 @@ import {
   getValidSnoreEvents,
 } from "@/lib/sleep-insights";
 
-const formatTime = (time: number) =>
+type DisplayClock = ReturnType<typeof healthDeviceClock>;
+const formatTime = (clock: DisplayClock, time: number) =>
   Number.isFinite(time) && !Number.isNaN(new Date(time).getTime())
-    ? new Date(time).toLocaleString("ru-RU")
+    ? clock.format(time)
     : "Неизвестно";
+function formatEventTime(
+  clock: DisplayClock,
+  night: Recording,
+  second: number,
+) {
+  if (
+    !Number.isFinite(night.startedAt) ||
+    night.startedAt <= 0 ||
+    !Number.isFinite(second) ||
+    second < 0
+  )
+    return "Неизвестно";
+  const wallTime = formatTime(clock, night.startedAt + second * 1000);
+  if (wallTime === "Неизвестно") return wallTime;
+  return `${hasContinuousAudioClock(night) && night.status !== "interrupted" ? "" : "≈"}${wallTime}`;
+}
 const flag = (value: boolean | undefined) =>
   value === undefined ? "Нет данных" : value ? "Да" : "Нет";
 
@@ -95,9 +112,11 @@ const rangeText = (value: { min: number; max: number }) =>
 function HealthPrintSection({
   night,
   summaries,
+  displayClock,
 }: {
   night: Recording;
   summaries: readonly HealthDeviceSummary[];
+  displayClock: DisplayClock;
 }) {
   // The trusted storage returns summaries for one recording. Avoid printing a
   // stale/mismatched time window if the caller accidentally passes another night.
@@ -193,9 +212,9 @@ function HealthPrintSection({
                 <p>
                   {summary.window.approximate || !hasContinuousAudioClock(night)
                     ? "Расчётный интервал (точное сопоставление недоступно)"
-                    : "Интервал импорта (местное время)"}
-                  : {formatTime(summary.window.startMs)} —{" "}
-                  {formatTime(summary.window.endMs)}.
+                    : "Интервал импорта (время отображения)"}
+                  : {formatTime(displayClock, summary.window.startMs)} —{" "}
+                  {formatTime(displayClock, summary.window.endMs)}.
                 </p>
                 <p>
                   {summary.state === "partial"
@@ -317,6 +336,7 @@ export function NightPrintReport({
   clinicalAnswers,
   healthSummaries = [],
 }: NightReportProps) {
+  const displayClock = healthDeviceClock(undefined, "second");
   const selectedJournal =
     journal?.recordingId === night.id ? journal : undefined;
   const clinical = buildClinicalSummary({
@@ -337,9 +357,13 @@ export function NightPrintReport({
     >
       <h1>Отчёт о наблюдении за сном</h1>
       <p>
-        Период: {formatTime(night.startedAt)} —{" "}
-        {formatTime(night.endedAt ?? night.startedAt + night.duration * 1000)}
+        Период: {formatTime(displayClock, night.startedAt)} —{" "}
+        {formatTime(
+          displayClock,
+          night.endedAt ?? night.startedAt + night.duration * 1000,
+        )}
       </p>
+      <p>{displayClock.label}</p>
       {(!hasContinuousAudioClock(night) || night.status === "interrupted") && (
         <p>
           ≈ — расчётные часы; паузы и восстановление записи могут нарушать
@@ -417,8 +441,8 @@ export function NightPrintReport({
         <table>
           <thead>
             <tr>
-              <th>Начало (местное время)</th>
-              <th>Конец (местное время)</th>
+              <th>Начало (с UTC-смещением)</th>
+              <th>Конец (с UTC-смещением)</th>
               <th>Интервал от начала записи, с</th>
               <th>Оценка модели</th>
             </tr>
@@ -426,12 +450,8 @@ export function NightPrintReport({
           <tbody>
             {rhythm.map((e) => (
               <tr key={e.id}>
-                <td>
-                  {nightClockLabel(night, e.startSecond, true) ?? "Неизвестно"}
-                </td>
-                <td>
-                  {nightClockLabel(night, e.endSecond, true) ?? "Неизвестно"}
-                </td>
+                <td>{formatEventTime(displayClock, night, e.startSecond)}</td>
+                <td>{formatEventTime(displayClock, night, e.endSecond)}</td>
                 <td>
                   {Math.round(e.startSecond)}–{Math.round(e.endSecond)}
                 </td>
@@ -471,7 +491,11 @@ export function NightPrintReport({
           {CLINICAL_SCREENING_SOURCE.doi}.
         </p>
       </section>
-      <HealthPrintSection night={night} summaries={healthSummaries} />
+      <HealthPrintSection
+        night={night}
+        summaries={healthSummaries}
+        displayClock={displayClock}
+      />
       <p>
         Не содержит аудио, эмбеддингов и личных заметок. Предназначен для
         обсуждения наблюдений со специалистом по сну. Для медицинской

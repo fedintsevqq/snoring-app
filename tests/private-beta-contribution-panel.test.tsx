@@ -280,3 +280,262 @@ test("browser download is not delivery; manually selected real synthetic receipt
     await rm(inbox, { recursive: true, force: true });
   }
 });
+
+async function reviewSyntheticClip() {
+  const { screen, userEvent, fireEvent } = await ui();
+  const user = userEvent.setup();
+  await user.click(screen.getByText("Добровольная приватная бета"));
+  await user.click(
+    screen.getByRole("button", {
+      name: "Подготовить фрагмент для прослушивания",
+    }),
+  );
+  fireEvent.ended(
+    await screen.findByLabelText("Прослушать выбранный фрагмент"),
+  );
+  await user.selectOptions(
+    screen.getByLabelText("Метка выбранного фрагмента"),
+    "other",
+  );
+  for (const checkbox of screen.getAllByRole("checkbox"))
+    await user.click(checkbox);
+  return { user, screen, fireEvent };
+}
+
+test("BFCache pagehide/pageshow invalidates reviewed clip and all prior consent", async () => {
+  const { render, PrivateBetaContributionPanel } = await ui();
+  let saves = 0;
+  const view = render(
+    <PrivateBetaContributionPanel
+      night={night}
+      readClip={async () => clip}
+      saveContribution={async () => {
+        saves++;
+        return "saved";
+      }}
+    />,
+  );
+  try {
+    const { screen, fireEvent } = await reviewSyntheticClip();
+    const button = screen.getByRole("button", {
+      name: "Сохранить защищённый архив",
+    }) as HTMLButtonElement;
+    assert.equal(button.disabled, false);
+    const oldUrl = screen
+      .getByLabelText("Прослушать выбранный фрагмент")
+      .getAttribute("src")!;
+    fireEvent(
+      dom.window,
+      new dom.window.PageTransitionEvent("pagehide", { persisted: true }),
+    );
+    assert.ok(
+      !screen.queryByLabelText("Прослушать выбранный фрагмент"),
+      "Preview must be gone before pagehide returns",
+    );
+    assert.ok(revoked.includes(oldUrl));
+    fireEvent(
+      dom.window,
+      new dom.window.PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    assert.ok(
+      !screen.queryByLabelText("Прослушать выбранный фрагмент"),
+      "Stale clip remains after page lifecycle",
+    );
+    assert.ok(revoked.includes(oldUrl));
+    assert.equal(
+      (screen.getByLabelText("Метка выбранного фрагмента") as HTMLSelectElement)
+        .value,
+      "",
+    );
+    assert.ok(
+      screen
+        .getAllByRole("checkbox")
+        .every((box) => !(box as HTMLInputElement).checked),
+    );
+    assert.equal(button.disabled, true);
+    assert.equal(saves, 0);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("BFCache pagehide/pageshow erases shown key but retains nonsecret receipt identity", async () => {
+  const { render, PrivateBetaContributionPanel } = await ui();
+  let saves = 0;
+  const view = render(
+    <PrivateBetaContributionPanel
+      night={night}
+      readClip={async () => clip}
+      saveContribution={async () => {
+        saves++;
+        return "saved";
+      }}
+    />,
+  );
+  try {
+    const { screen, user, fireEvent } = await reviewSyntheticClip();
+    await user.click(
+      screen.getByRole("button", { name: "Сохранить защищённый архив" }),
+    );
+    const key = (await screen.findByLabelText("Одноразовый ключ")).textContent!;
+    assert.match(key, /^[a-f0-9]{64}$/);
+    fireEvent(
+      dom.window,
+      new dom.window.PageTransitionEvent("pagehide", { persisted: true }),
+    );
+    assert.ok(
+      !screen.queryByLabelText("Одноразовый ключ"),
+      "Key must be gone before pagehide returns",
+    );
+    fireEvent(
+      dom.window,
+      new dom.window.PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    assert.ok(
+      !screen.queryByLabelText("Одноразовый ключ"),
+      "Secret remains after page lifecycle",
+    );
+    assert.ok(screen.getByText(/ID пакета:/));
+    assert.ok(screen.getByLabelText("Проверить полученную квитанцию (JSON)"));
+    assert.doesNotMatch(view.container.textContent ?? "", new RegExp(key));
+    assert.equal(saves, 1);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("leaving during an encrypted save never resurrects key, review or consent on late completion", async () => {
+  const { render, waitFor, act, PrivateBetaContributionPanel } = await ui();
+  let finishSave: ((result: "saved") => void) | undefined;
+  const view = render(
+    <PrivateBetaContributionPanel
+      night={night}
+      readClip={async () => clip}
+      saveContribution={() =>
+        new Promise<"saved">((resolve) => {
+          finishSave = resolve;
+        })
+      }
+    />,
+  );
+  try {
+    const { screen, user, fireEvent } = await reviewSyntheticClip();
+    await user.click(
+      screen.getByRole("button", { name: "Сохранить защищённый архив" }),
+    );
+    await waitFor(() => assert.ok(finishSave));
+    fireEvent(
+      dom.window,
+      new dom.window.PageTransitionEvent("pagehide", { persisted: true }),
+    );
+    fireEvent(
+      dom.window,
+      new dom.window.PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    await act(async () => finishSave!("saved"));
+    await waitFor(() =>
+      assert.equal(screen.queryByText(/Локальная операция выполняется/), null),
+    );
+    assert.ok(
+      !screen.queryByLabelText("Одноразовый ключ"),
+      "Secret remains after page lifecycle",
+    );
+    assert.ok(
+      !screen.queryByLabelText("Прослушать выбранный фрагмент"),
+      "Stale clip remains after page lifecycle",
+    );
+    assert.ok(
+      screen
+        .getAllByRole("checkbox")
+        .every((box) => !(box as HTMLInputElement).checked),
+    );
+    assert.equal(
+      (
+        screen.getByRole("button", {
+          name: "Сохранить защищённый архив",
+        }) as HTMLButtonElement
+      ).disabled,
+      true,
+    );
+    assert.equal(screen.queryByText(/Получено и проверено/), null);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("ordinary visibility-only native save dialog does not invalidate explicit consent or lose new key", async () => {
+  const { render, waitFor, act, PrivateBetaContributionPanel } = await ui();
+  let finishSave: ((result: "saved") => void) | undefined;
+  const descriptor = Object.getOwnPropertyDescriptor(
+    dom.window.document,
+    "visibilityState",
+  );
+  const view = render(
+    <PrivateBetaContributionPanel
+      night={night}
+      readClip={async () => clip}
+      saveContribution={() =>
+        new Promise<"saved">((resolve) => {
+          finishSave = resolve;
+        })
+      }
+    />,
+  );
+  try {
+    const { user, screen, fireEvent } = await reviewSyntheticClip();
+    await user.click(
+      screen.getByRole("button", { name: "Сохранить защищённый архив" }),
+    );
+    await waitFor(() => assert.ok(finishSave));
+    Object.defineProperty(dom.window.document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    fireEvent(dom.window.document, new dom.window.Event("visibilitychange"));
+    Object.defineProperty(dom.window.document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    fireEvent(dom.window.document, new dom.window.Event("visibilitychange"));
+    await act(async () => finishSave!("saved"));
+    const key = await screen.findByLabelText("Одноразовый ключ");
+    assert.match(key.textContent ?? "", /^[a-f0-9]{64}$/);
+    assert.ok(screen.getByText(/Защищённый архив сохранён/));
+  } finally {
+    view.unmount();
+    if (descriptor)
+      Object.defineProperty(dom.window.document, "visibilityState", descriptor);
+    else Reflect.deleteProperty(dom.window.document, "visibilityState");
+  }
+});
+
+test("persisted pageshow is a second fail-closed guard even without observed pagehide", async () => {
+  const { render, PrivateBetaContributionPanel } = await ui();
+  const view = render(
+    <PrivateBetaContributionPanel
+      night={night}
+      readClip={async () => clip}
+      saveContribution={async () => assert.fail("No save during restoration")}
+    />,
+  );
+  try {
+    const { screen, fireEvent } = await reviewSyntheticClip();
+    fireEvent(
+      dom.window,
+      new dom.window.PageTransitionEvent("pageshow", { persisted: false }),
+    );
+    assert.ok(screen.queryByLabelText("Прослушать выбранный фрагмент"));
+    fireEvent(
+      dom.window,
+      new dom.window.PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    assert.ok(!screen.queryByLabelText("Прослушать выбранный фрагмент"));
+    assert.ok(
+      screen
+        .getAllByRole("checkbox")
+        .every((box) => !(box as HTMLInputElement).checked),
+    );
+  } finally {
+    view.unmount();
+  }
+});

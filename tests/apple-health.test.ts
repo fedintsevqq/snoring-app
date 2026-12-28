@@ -204,3 +204,188 @@ test("platform-specific health commands use separate native bridges and optional
   );
   assert.match(models, /include_blood_pressure:\s*Option<bool>/);
 });
+
+test("HealthKit bridge excludes the end boundary and zero-length sleep category", async () => {
+  const valid = { ...sample, startMs: endMs - 0.125, endMs };
+  const endPoint = { ...sample, startMs: endMs, endMs };
+  const zeroSleep = {
+    ...sample,
+    kind: "sleepStage",
+    value: "deep",
+    endMs: startMs,
+  };
+  const bridge: HealthKitBridge = {
+    status: async () => ({ state: "available" }),
+    read: async () => ({
+      state: "available",
+      samples: [valid, endPoint, zeroSleep],
+    }),
+  };
+  const result = await syncHealthKitNight(
+    { startMs, endMs, confirmed: true },
+    bridge,
+  );
+  assert.equal(result.state, "partial");
+  assert.deepEqual(
+    result.samples,
+    [valid],
+    "Preserve exact fractional HealthKit timestamp; reject excluded boundary",
+  );
+});
+
+test("HealthKit exact duplicates must not consume the per-kind unique observation cap", async () => {
+  const another = { ...sample, value: 63 }; // legitimate distinct same-time result
+  const origin = { ...sample, origin: "other" as const };
+  const bridge: HealthKitBridge = {
+    status: async () => ({ state: "available" }),
+    read: async () => ({
+      state: "available",
+      samples: [...Array.from({ length: 5000 }, () => sample), another, origin],
+    }),
+  };
+  const result = await syncHealthKitNight(
+    { startMs, endMs, confirmed: true },
+    bridge,
+  );
+  assert.deepEqual(result.samples, [sample, another, origin]);
+  assert.equal(result.state, "available");
+  assert.equal(result.truncated, false);
+});
+
+test("HealthKit unique-row and raw-row budgets fail closed with partial state", async () => {
+  const unique = Array.from({ length: 5001 }, (_, index) => ({
+    ...sample,
+    startMs: startMs + index,
+    endMs: startMs + index,
+  }));
+  const run = (samples: unknown[]) =>
+    syncHealthKitNight(
+      { startMs, endMs, confirmed: true },
+      {
+        status: async () => ({ state: "available" }),
+        read: async () => ({ state: "available", samples }),
+      },
+    );
+  const limited = await run(unique);
+  assert.equal(limited.samples.length, 5000);
+  assert.equal(limited.truncated, true);
+  assert.equal(limited.state, "partial");
+  const total = await run([
+    ...Array.from({ length: 20000 }, () => sample),
+    { ...sample, value: 99 },
+  ]);
+  assert.deepEqual(total.samples, [sample]);
+  assert.equal(total.truncated, true);
+  assert.equal(total.state, "partial");
+});
+
+test("HealthKit unrequested disturbance failure metadata is excluded and request is validated", async () => {
+  let reads = 0;
+  const bridge: HealthKitBridge = {
+    status: async () => ({ state: "available" }),
+    read: async () => {
+      reads++;
+      return {
+        state: "available",
+        samples: [sample],
+        failedKinds: ["breathingDisturbances"],
+      };
+    },
+  };
+  await assert.rejects(
+    syncHealthKitNight(
+      {
+        startMs,
+        endMs,
+        confirmed: true,
+        includeBreathingDisturbances: "true",
+      } as never,
+      bridge,
+    ),
+  );
+  await assert.rejects(
+    syncHealthKitNight(
+      { startMs: startMs + 0.5, endMs, confirmed: true },
+      bridge,
+    ),
+  );
+  assert.equal(reads, 0);
+  const result = await syncHealthKitNight(
+    { startMs, endMs, confirmed: true },
+    bridge,
+  );
+  assert.deepEqual(result.failedKinds, []);
+  assert.equal(result.state, "available");
+});
+
+test("HealthKit zero valid observations preserve errors rather than infer denied access", async () => {
+  const run = (response: unknown) =>
+    syncHealthKitNight(
+      { startMs, endMs, confirmed: true },
+      {
+        status: async () => ({ state: "available" }),
+        read: async () => response,
+      },
+    );
+  for (const [
+    response,
+    expectedState,
+    expectedTruncated,
+    expectedFailedKinds,
+  ] of [
+    [
+      { state: "available", samples: [{ ...sample, startMs: endMs, endMs }] },
+      "error",
+      false,
+      [],
+    ],
+    [{ state: "partial", samples: [] }, "error", false, []],
+    [{ state: "available", samples: [], truncated: true }, "error", true, []],
+    [
+      { state: "available", samples: [], failedKinds: ["spo2"] },
+      "error",
+      false,
+      ["spo2"],
+    ],
+    [
+      {
+        state: "available",
+        samples: Array.from({ length: 20001 }, () => null),
+      },
+      "error",
+      true,
+      [],
+    ],
+    [{ state: "available", samples: [] }, "empty_or_denied", false, []],
+  ] as const) {
+    assert.deepEqual(await run(response), {
+      state: expectedState,
+      samples: [],
+      truncated: expectedTruncated,
+      failedKinds: expectedFailedKinds,
+    });
+  }
+});
+
+test("HealthKit terminal state discards untrusted rows and failure metadata", async () => {
+  for (const state of ["unavailable", "error", "empty_or_denied"] as const) {
+    const response = await syncHealthKitNight(
+      { startMs, endMs, confirmed: true },
+      {
+        status: async () => ({ state: "available" }),
+        read: async () => ({
+          state,
+          samples: [sample],
+          truncated: true,
+          failedKinds: ["spo2"],
+        }),
+      },
+    );
+    assert.deepEqual(response, {
+      state,
+      samples: [],
+      truncated: false,
+      failedKinds: [],
+    });
+  }
+});

@@ -183,3 +183,129 @@ test("health summary with mismatched night window is not included in another nig
   assert.match(section.textContent ?? "", /актуальный интервал не подтверждён/);
   assert.doesNotMatch(section.textContent ?? "", /60–72|2,5|6 образцов/);
 });
+
+const dstRhythm = {
+  id: "synthetic-rhythm-dst",
+  kind: "rhythm-cycle" as const,
+  startSecond: 1753,
+  endSecond: 1813,
+  score: 0.8,
+  model: "synthetic-rhythm-fixture",
+};
+function rhythmPrintTable() {
+  return [...report().querySelectorAll("table")].find((table) =>
+    table.textContent?.includes("Интервал от начала записи, с"),
+  );
+}
+
+test("printed period, import and valid 60-second rhythm interval retain distinct UTC offsets through DST fallback", () => {
+  const previousZone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const from = Date.parse("2026-11-01T05:30:17Z");
+    const to = Date.parse("2026-11-01T06:30:17Z");
+    const dstNight: Recording = {
+      ...night,
+      startedAt: from,
+      endedAt: to,
+      duration: 3600,
+      rhythmModelAvailable: true,
+      respiratoryAcousticEvents: [dstRhythm],
+    };
+    const summary: HealthDeviceSummary = {
+      ...base,
+      window: { startMs: from, endMs: to, approximate: false },
+      importedAt: to + 1000,
+      firstMs: from,
+      lastMs: to - 1000,
+    };
+    ui.render(
+      <NightPrintReport night={dstNight} healthSummaries={[summary]} />,
+    );
+    const period = report().querySelector("p")?.textContent ?? "";
+    const imported =
+      report().querySelector('[aria-label="Импортированные данные здоровья"]')
+        ?.textContent ?? "";
+    for (const text of [period, imported]) {
+      assert.match(text, /01:30:17 GMT-04:00/);
+      assert.match(text, /01:30:17 GMT-05:00/);
+    }
+    const cells = [...(rhythmPrintTable()?.querySelectorAll("tbody td") ?? [])];
+    assert.equal(cells.length, 4);
+    assert.match(cells[0].textContent ?? "", /01:59:30 GMT-04:00/);
+    assert.match(cells[1].textContent ?? "", /01:00:30 GMT-05:00/);
+    assert.equal(cells[2].textContent, "1753–1813");
+    assert.equal(cells[3].textContent, "0.80");
+    const html = serializePrintReport(report() as HTMLElement);
+    assert.match(html, /01:59:30 GMT-04:00/);
+    assert.match(html, /01:00:30 GMT-05:00/);
+    assert.match(html, /Время устройства: America\/New_York/);
+    assert.match(html, /Часовой пояс источника не определяется/);
+    assert.match(html, /01:30:17 GMT-04:00/);
+    assert.match(html, /01:30:17 GMT-05:00/);
+  } finally {
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  }
+});
+
+test("interrupted rhythm times remain approximate; unavailable rhythm and health stay unknown", () => {
+  const previousZone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const from = Date.parse("2026-11-01T05:30:17Z");
+    const interrupted: Recording = {
+      ...night,
+      startedAt: from,
+      endedAt: from + 3600000,
+      duration: 3600,
+      status: "interrupted",
+      audioClockDiscontinuous: true,
+      rhythmModelAvailable: true,
+      respiratoryAcousticEvents: [dstRhythm],
+    };
+    const view = ui.render(<NightPrintReport night={interrupted} />);
+    const cells = [...(rhythmPrintTable()?.querySelectorAll("tbody td") ?? [])];
+    assert.equal(cells.length, 4);
+    assert.match(cells[0].textContent ?? "", /^≈.*01:59:30 GMT-04:00/);
+    assert.match(cells[1].textContent ?? "", /^≈.*01:00:30 GMT-05:00/);
+    assert.match(content(), /≈ — расчётные часы/);
+    assert.match(
+      content(),
+      /не диагностикой апноэ и не подтверждением остановки дыхания/,
+    );
+    assert.match(content(), /Отсутствие отметок не исключает нарушений/);
+    view.rerender(
+      <NightPrintReport
+        night={{
+          ...interrupted,
+          rhythmModelAvailable: false,
+          respiratoryAcousticEvents: [],
+          snoreAnalysisStatus: "unavailable",
+        }}
+        healthSummaries={[]}
+      />,
+    );
+    assert.equal(rhythmPrintTable(), undefined);
+    assert.match(
+      content(),
+      /Контекстная модель: недоступна\. Отмеченные интервалы: нет данных/,
+    );
+    assert.match(content(), /Предполагаемые звуки храпа: нет данных/);
+    assert.match(
+      content(),
+      /Данные Apple Health и Health Connect не импортированы/,
+    );
+    assert.match(
+      content(),
+      /не диагностикой апноэ и не подтверждением остановки дыхания/,
+    );
+    assert.match(
+      content(),
+      /Оценки модели не являются медицинскими вероятностями/,
+    );
+  } finally {
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  }
+});

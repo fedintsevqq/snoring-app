@@ -3573,3 +3573,323 @@ test("save-and-start persists selected alarm on blocked audio but requires expli
     else Reflect.deleteProperty(globalThis, "AudioContext");
   }
 });
+
+async function staleAlarmHarness(
+  options: {
+    start?: number;
+    settings?: Partial<AlarmSettings>;
+    motion?: boolean;
+  } = {},
+) {
+  const RealDate = globalThis.Date;
+  let now = options.start ?? new RealDate(2027, 0, 4, 7, 0, 0, 0).getTime();
+  class FakeDate extends RealDate {
+    constructor(...args: ConstructorParameters<typeof Date>) {
+      if (args.length) super(...args);
+      else super(now);
+    }
+    static now() {
+      return now;
+    }
+  }
+  const audioDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "AudioContext",
+  );
+  let audioRequests = 0;
+  // No real sound or AudioContext. Any attempted audio construction is counted.
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    value: class {
+      constructor() {
+        audioRequests++;
+        throw new Error("Synthetic audio guard");
+      }
+    },
+  });
+  Object.defineProperty(globalThis, "Date", {
+    configurable: true,
+    value: FakeDate,
+  });
+  const callbacks = new Map<number, () => void>();
+  let timerId = 0;
+  const originalSetInterval = dom.window.setInterval;
+  const originalClearInterval = dom.window.clearInterval;
+  Object.defineProperty(dom.window, "setInterval", {
+    configurable: true,
+    value: (callback: () => void) => {
+      callbacks.set(++timerId, callback);
+      return timerId;
+    },
+  });
+  Object.defineProperty(dom.window, "clearInterval", {
+    configurable: true,
+    value: (id: number) => callbacks.delete(id),
+  });
+  const { render, screen, act, fireEvent } =
+    await import("@testing-library/react");
+  const { AlarmPanel } = await import("../src/app/sleep-tools");
+  let ringCount = 0,
+    stopCount = 0;
+  const view = render(
+    <AlarmPanel
+      settings={{
+        ...initialSettings,
+        stopRecordingAtAlarm: true,
+        ...options.settings,
+      }}
+      recordingActive
+      recordingInProgress
+      currentLevel={0}
+      audioMeterAvailable={false}
+      motionSensorStatus={options.motion ? "ready" : "unavailable"}
+      motionEvents={options.motion ? [now - 10_000, now - 5_000] : []}
+      open
+      startAfterSave={false}
+      onClose={() => undefined}
+      onStartRecording={() => undefined}
+      onAlarmStart={() => stopCount++}
+      onRinging={() => ringCount++}
+      onSave={async () => true}
+    />,
+  );
+  return {
+    screen,
+    fireEvent,
+    act,
+    advance: (minutes: number) => {
+      now += minutes * 60_000;
+    },
+    tick: async () => {
+      await act(async () => {
+        for (const callback of [...callbacks.values()]) callback();
+      });
+    },
+    counts: () => ({ ringCount, stopCount, audioRequests }),
+    cleanup: () => {
+      view.unmount();
+      Object.defineProperty(globalThis, "Date", {
+        configurable: true,
+        value: RealDate,
+      });
+      if (audioDescriptor)
+        Object.defineProperty(globalThis, "AudioContext", audioDescriptor);
+      else Reflect.deleteProperty(globalThis, "AudioContext");
+      Object.defineProperty(dom.window, "setInterval", {
+        configurable: true,
+        value: originalSetInterval,
+      });
+      Object.defineProperty(dom.window, "clearInterval", {
+        configurable: true,
+        value: originalClearInterval,
+      });
+      callbacks.clear();
+    },
+  };
+}
+
+test("an alarm five minutes overdue is missed, never rings or stops a fresh recording, while the next current day remains valid", async () => {
+  const h = await staleAlarmHarness();
+  try {
+    h.advance(6); // 07:06, deadline 07:01, exactly five minutes late
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 0,
+      stopCount: 0,
+      audioRequests: 0,
+    });
+    assert.match(h.screen.getByRole("status").textContent ?? "", /пропущен/i);
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 0,
+      stopCount: 0,
+      audioRequests: 0,
+    });
+    h.advance(24 * 60 - 5);
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 1,
+      stopCount: 1,
+      audioRequests: 1,
+    });
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("multi-day suspension never replays old occurrences but keeps a recent newly due civil occurrence", async () => {
+  const h = await staleAlarmHarness();
+  try {
+    h.advance(2 * 24 * 60 + 2); // Wednesday 07:02, current deadline only a minute old
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 0,
+      stopCount: 0,
+      audioRequests: 0,
+    });
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 1,
+      stopCount: 1,
+      audioRequests: 1,
+    });
+    await h.act(async () =>
+      h.fireEvent.click(h.screen.getByRole("button", { name: "Остановить" })),
+    );
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 1,
+      stopCount: 1,
+      audioRequests: 1,
+    });
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("a stale snooze after suspend expires without additional sound or recording stop", async () => {
+  const h = await staleAlarmHarness();
+  try {
+    h.advance(1);
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 1,
+      stopCount: 1,
+      audioRequests: 1,
+    });
+    await h.act(async () =>
+      h.fireEvent.click(h.screen.getByRole("button", { name: /Ещё 5 минут/ })),
+    );
+    h.advance(10); // 07:11, snooze 07:06, exactly five minutes late
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 1,
+      stopCount: 1,
+      audioRequests: 1,
+    });
+    assert.match(h.screen.getByRole("status").textContent ?? "", /пропущен/i);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("a fresh delayed snooze remains valid even when its original target is older than five minutes", async () => {
+  const h = await staleAlarmHarness();
+  try {
+    h.advance(1);
+    await h.tick();
+    await h.act(async () =>
+      h.fireEvent.click(h.screen.getByRole("button", { name: /Ещё 5 минут/ })),
+    );
+    h.advance(8); // 07:09, snooze deadline 07:06 (only 3 minutes late)
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 2,
+      stopCount: 2,
+      audioRequests: 2,
+    });
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("an expired early snooze never rings late but preserves its future scheduled fallback", async () => {
+  const h = await staleAlarmHarness({
+    settings: { time: "07:20", wakeWindowMinutes: 30 },
+    motion: true,
+  });
+  try {
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 1,
+      stopCount: 1,
+      audioRequests: 1,
+    });
+    await h.act(async () =>
+      h.fireEvent.click(h.screen.getByRole("button", { name: /Ещё 5 минут/ })),
+    );
+    h.advance(10);
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 1,
+      stopCount: 1,
+      audioRequests: 1,
+    });
+    h.advance(10);
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 2,
+      stopCount: 2,
+      audioRequests: 2,
+    });
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("missed civil weekday around spring DST reschedules the next selected Sunday, not elapsed UTC time", async () => {
+  const previousZone = process.env.TZ;
+  process.env.TZ = "Europe/Berlin"; // process-local test only
+  const start = Date.parse("2027-03-27T22:55:00Z"); // Saturday 23:55
+  const h = await staleAlarmHarness({
+    start,
+    settings: { time: "02:30", repeatDays: [0] },
+  });
+  try {
+    assert.equal(new Date().getHours(), 23);
+    const missed = Date.parse("2027-03-28T01:35:00Z"); // 03:35, gap-forward deadline 03:30
+    h.advance((missed - start) / 60_000);
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 0,
+      stopCount: 0,
+      audioRequests: 0,
+    });
+    const next = Date.parse("2027-04-04T00:30:00Z"); // following Sunday 02:30
+    h.advance((next - missed) / 60_000);
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 1,
+      stopCount: 1,
+      audioRequests: 1,
+    });
+  } finally {
+    h.cleanup();
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  }
+});
+
+test("missed first fall-DST occurrence cannot replay at repeated local time", async () => {
+  const previousZone = process.env.TZ;
+  process.env.TZ = "Europe/Berlin";
+  const start = Date.parse("2027-10-31T00:25:00Z"); // first 02:25
+  const h = await staleAlarmHarness({
+    start,
+    settings: { time: "02:30", repeatDays: [0] },
+  });
+  try {
+    assert.equal(new Date().getHours(), 2);
+    const repeated = Date.parse("2027-10-31T01:30:00Z"); // second 02:30, first target was an hour ago
+    h.advance((repeated - start) / 60_000);
+    await h.tick();
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 0,
+      stopCount: 0,
+      audioRequests: 0,
+    });
+    const next = Date.parse("2027-11-07T01:30:00Z");
+    h.advance((next - repeated) / 60_000);
+    await h.tick();
+    assert.deepEqual(h.counts(), {
+      ringCount: 1,
+      stopCount: 1,
+      audioRequests: 1,
+    });
+  } finally {
+    h.cleanup();
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  }
+});

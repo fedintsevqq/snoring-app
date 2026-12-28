@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { VoxMascot } from "./VoxMascot";
 import {
   VoxMedicalHelpPanel,
@@ -127,6 +127,7 @@ function VoxAssistantPanelDefault({
   const zone = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const ref = useRef<HTMLDivElement>(null);
   const questionInput = useRef<HTMLInputElement>(null);
+  const questionInputId = useId();
   const visible = useVoxVisibility(ref);
   const [expanded, setExpanded] = useState(false);
   const [selection, setSelection] = useState<{
@@ -275,9 +276,10 @@ function VoxAssistantPanelDefault({
                 } else chooseQuestion(resolved ?? "unsupported");
               }}
             >
-              <label>
+              <label htmlFor={questionInputId}>
                 Задать вопрос о своей ночи
                 <input
+                  id={questionInputId}
                   ref={questionInput}
                   type="text"
                   enterKeyHint="search"

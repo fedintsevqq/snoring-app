@@ -114,12 +114,14 @@ export async function syncHealthKitNight(
 ): Promise<HealthKitNightResult> {
   if (
     args.confirmed !== true ||
-    !Number.isFinite(args.startMs) ||
-    !Number.isFinite(args.endMs) ||
+    !Number.isSafeInteger(args.startMs) ||
+    !Number.isSafeInteger(args.endMs) ||
     args.startMs <= 0 ||
     args.endMs <= args.startMs ||
     args.endMs - args.startMs > MAX_NIGHT_MS ||
-    args.endMs > Date.now() + 300_000
+    args.endMs > Date.now() + 300_000 ||
+    (args.includeBreathingDisturbances !== undefined &&
+      typeof args.includeBreathingDisturbances !== "boolean")
   )
     throw new Error(
       "Выберите одну завершённую ночь и подтвердите импорт Apple Health.",
@@ -139,52 +141,79 @@ export async function syncHealthKitNight(
       return emptyResult("error");
     const samples: HealthKitSample[] = [];
     const counts = new Map<HealthKitKind, number>();
-    let invalid = false;
-    for (const value of raw.samples) {
+    const seen = new Set<string>();
+    const requestedKinds = KINDS.filter(
+      (kind) =>
+        kind !== "breathingDisturbances" ||
+        args.includeBreathingDisturbances === true,
+    );
+    const maxRows = MAX_SAMPLES_PER_KIND * requestedKinds.length;
+    let invalid = raw.samples.length > maxRows;
+    let truncated = raw.truncated === true || raw.samples.length > maxRows;
+    for (const value of raw.samples.slice(0, maxRows)) {
       const row = record(value);
       if (
         !row ||
         !isKind(row.kind) ||
-        (row.kind === "breathingDisturbances" &&
-          args.includeBreathingDisturbances !== true) ||
+        !requestedKinds.includes(row.kind) ||
         typeof row.startMs !== "number" ||
         typeof row.endMs !== "number" ||
         !Number.isFinite(row.startMs) ||
         !Number.isFinite(row.endMs) ||
         row.startMs < args.startMs ||
+        row.startMs >= args.endMs ||
         row.endMs > args.endMs ||
         row.endMs < row.startMs ||
+        (row.kind === "sleepStage" && row.endMs <= row.startMs) ||
         row.source !== "apple-health" ||
         !validValue(row.kind, row.value) ||
         (row.origin !== "watch" &&
           row.origin !== "other" &&
-          row.origin !== "unknown") ||
-        (counts.get(row.kind) ?? 0) >= MAX_SAMPLES_PER_KIND
+          row.origin !== "unknown")
       ) {
         invalid = true;
         continue;
       }
-      counts.set(row.kind, (counts.get(row.kind) ?? 0) + 1);
-      samples.push({
+      // HealthKit Date can carry fractional milliseconds. Preserve the exact
+      // epoch and coarse origin; only identical normalized rows are duplicates.
+      const normalized: HealthKitSample = {
         kind: row.kind,
         startMs: row.startMs,
         endMs: row.endMs,
         value: row.value,
         origin: row.origin,
         source: "apple-health",
-        ...(row.clipped === true ? { clipped: true } : {}),
-      });
+        ...(row.clipped === true && row.kind === "sleepStage"
+          ? { clipped: true }
+          : {}),
+      };
+      const key = JSON.stringify(normalized);
+      if (seen.has(key)) continue;
+      if ((counts.get(row.kind) ?? 0) >= MAX_SAMPLES_PER_KIND) {
+        truncated = true;
+        continue;
+      }
+      seen.add(key);
+      counts.set(row.kind, (counts.get(row.kind) ?? 0) + 1);
+      samples.push(normalized);
     }
     const failedKinds = Array.isArray(raw.failedKinds)
-      ? [...new Set(raw.failedKinds.filter(isKind))]
+      ? [
+          ...new Set(
+            raw.failedKinds
+              .filter(isKind)
+              .filter((kind) => requestedKinds.includes(kind)),
+          ),
+        ]
       : [];
-    const truncated = raw.truncated === true;
+    const partial =
+      invalid || truncated || failedKinds.length > 0 || raw.state === "partial";
     return {
       state: samples.length
-        ? invalid || truncated || failedKinds.length || raw.state === "partial"
+        ? partial
           ? "partial"
           : "available"
-        : invalid || failedKinds.length || raw.state === "partial"
+        : partial
           ? "error"
           : "empty_or_denied",
       samples: samples.sort(

@@ -193,8 +193,79 @@ export const VOX_KNOWLEDGE_TOPICS = [
 }[];
 export type VoxKnowledgeTopic = (typeof VOX_KNOWLEDGE_TOPICS)[number];
 export type VoxKnowledgeId = VoxKnowledgeTopic["id"];
+// Runtime pins protect the locally shipped registry from missing or changed
+// entries. They are not a clinical review or an external byte attestation.
+const sourcePins = new Map(
+  Object.entries(VOX_KNOWLEDGE_SOURCES).map(([id, entry]) => [
+    id,
+    JSON.stringify(entry),
+  ]),
+);
+function isTopicShape(value: unknown): value is VoxKnowledgeTopic {
+  if (!value || typeof value !== "object") return false;
+  const topic = value as Record<string, unknown>;
+  return (
+    typeof topic.id === "string" &&
+    typeof topic.title === "string" &&
+    typeof topic.summary === "string" &&
+    typeof topic.limitations === "string" &&
+    Array.isArray(topic.sourceIds) &&
+    topic.sourceIds.every((id) => typeof id === "string")
+  );
+}
+
+const initialTopics = VOX_KNOWLEDGE_TOPICS.filter(isTopicShape);
+const topicPins = new Map(
+  initialTopics.map((topic) => [topic.id, JSON.stringify(topic)]),
+);
+// Menu labels and alias identities are the original shipped strings, not
+// mutable card objects. Missing/corrupt cards retain a safe navigation label.
+export const VOX_KNOWLEDGE_MENU = Object.freeze(
+  initialTopics.map((topic) =>
+    Object.freeze({ id: topic.id, title: topic.title }),
+  ),
+);
+
+function matchesPin(pin: string | undefined, value: unknown): boolean {
+  if (pin === undefined) return false;
+  try {
+    return pin === JSON.stringify(value);
+  } catch {
+    return false;
+  }
+}
+
+export function hasVoxKnowledgeSource(id: VoxKnowledgeSourceId): boolean {
+  return (
+    Object.hasOwn(VOX_KNOWLEDGE_SOURCES, id) &&
+    matchesPin(sourcePins.get(id), VOX_KNOWLEDGE_SOURCES[id])
+  );
+}
+
+export function hasVoxKnowledgeProvenance(
+  topic: unknown,
+  corpusVersion: string = VOX_KNOWLEDGE_VERSION,
+): topic is VoxKnowledgeTopic {
+  return (
+    corpusVersion === VOX_KNOWLEDGE_VERSION &&
+    isTopicShape(topic) &&
+    matchesPin(topicPins.get(topic.id), topic) &&
+    VOX_KNOWLEDGE_TOPICS.some(
+      (entry) =>
+        isTopicShape(entry) &&
+        entry.id === topic.id &&
+        matchesPin(topicPins.get(entry.id), entry),
+    ) &&
+    topic.sourceIds.length > 0 &&
+    topic.sourceIds.every(hasVoxKnowledgeSource)
+  );
+}
+
 export function getVoxKnowledge(id: string): VoxKnowledgeTopic | null {
-  return VOX_KNOWLEDGE_TOPICS.find((t) => t.id === id) ?? null;
+  const topic = VOX_KNOWLEDGE_TOPICS.find(
+    (entry) => isTopicShape(entry) && entry.id === id,
+  );
+  return topic && hasVoxKnowledgeProvenance(topic) ? topic : null;
 }
 const aliases: Record<VoxKnowledgeId, readonly string[]> = {
   snoring: ["храп", "что такое храп"],
@@ -245,7 +316,7 @@ export function resolveVoxKnowledge(text: string): VoxKnowledgeId | null {
   if (typeof text !== "string" || text.length > 160) return null;
   const query = normalized(text);
   return (
-    VOX_KNOWLEDGE_TOPICS.find((t) =>
+    VOX_KNOWLEDGE_MENU.find((t) =>
       [t.id, t.title, ...aliases[t.id]].some((x) => normalized(x) === query),
     )?.id ?? null
   );

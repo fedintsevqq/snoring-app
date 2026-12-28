@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { healthDeviceClock } from "../src/lib/health-device-time";
 
 // Synthetic calendar instants only; no timezone or permission setting changes.
@@ -40,4 +41,42 @@ test("unavailable or invalid timezone falls back to explicitly labeled UTC", () 
     c.format(Date.parse("2024-01-01T00:30:00Z")),
     "2024-01-01, 00:30 UTC",
   );
+});
+
+test("print clock preserves seconds and distinct offsets during repeated civil hour", () => {
+  const clock = healthDeviceClock("America/New_York", "second");
+  const start = Date.parse("2026-11-01T05:30:17Z");
+  const end = Date.parse("2026-11-01T06:30:17Z");
+  assert.match(clock.format(start), /01:30:17 GMT-04:00/);
+  assert.match(clock.format(end), /01:30:17 GMT-05:00/);
+  assert.notEqual(clock.format(start), clock.format(end));
+  assert.equal(end - start, 3600000);
+  assert.match(clock.label, /Часовой пояс источника не определяется/);
+});
+
+test("print precision UTC fallback retains seconds and explicit source-zone uncertainty", () => {
+  const clock = healthDeviceClock("Invalid/TimeZone", "second");
+  assert.equal(
+    clock.format(Date.parse("2026-11-01T05:30:17Z")),
+    "2026-11-01, 05:30:17 UTC",
+  );
+  assert.match(clock.label, /UTC.*Часовой пояс источника не определяется/);
+});
+
+test("one-night print period, imported window and rhythm times use the same explicit-offset clock", () => {
+  const report = readFileSync(
+    new URL("../src/app/night-print-report.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    report,
+    /const displayClock = healthDeviceClock\(undefined, "second"\)/,
+  );
+  assert.match(report, /\{displayClock.label\}/);
+  assert.match(report, /formatTime\(displayClock, night.startedAt\)/);
+  assert.match(report, /formatTime\(displayClock, summary.window.startMs\)/);
+  assert.match(report, /formatTime\(displayClock, summary.window.endMs\)/);
+  assert.match(report, /formatEventTime\(displayClock, night, e.startSecond\)/);
+  assert.match(report, /formatEventTime\(displayClock, night, e.endSecond\)/);
+  assert.doesNotMatch(report, /toLocaleString\("ru-RU"\)/);
 });

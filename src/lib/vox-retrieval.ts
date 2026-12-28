@@ -1,8 +1,8 @@
 import {
   getVoxKnowledge,
+  hasVoxKnowledgeProvenance,
   resolveVoxKnowledge,
-  VOX_KNOWLEDGE_SOURCES,
-  VOX_KNOWLEDGE_TOPICS,
+  VOX_KNOWLEDGE_MENU,
   VOX_KNOWLEDGE_VERSION,
   type VoxKnowledgeId,
   type VoxKnowledgeSourceId,
@@ -199,12 +199,14 @@ function typoTopic(word: string): VoxKnowledgeId | null {
     !/^([а-я]+|[a-z][a-z0-9]*)$/u.test(word)
   )
     return null;
-  const found = VOX_KNOWLEDGE_TOPICS.filter((t) =>
+  const found = VOX_KNOWLEDGE_MENU.filter((t) =>
     anchors[t.id].some((a) => oneEdit(word, a)),
   );
   return found.length === 1 ? found[0].id : null;
 }
-const docs = VOX_KNOWLEDGE_TOPICS.map((topic) => {
+const docs = VOX_KNOWLEDGE_MENU.flatMap(({ id }) => {
+  const topic = getVoxKnowledge(id);
+  if (!topic) return [];
   const words = stems(
     tokens(
       `${topic.title} ${vocabulary[topic.id]} ${topic.summary} ${topic.limitations}`,
@@ -212,12 +214,14 @@ const docs = VOX_KNOWLEDGE_TOPICS.map((topic) => {
   );
   const tf = new Map<string, number>();
   for (const word of words) tf.set(word, (tf.get(word) ?? 0) + 1);
-  return {
-    topic,
-    tf,
-    length: words.length,
-    gate: new Set(stems(tokens(vocabulary[topic.id] + " " + topic.title))),
-  };
+  return [
+    {
+      topic,
+      tf,
+      length: words.length,
+      gate: new Set(stems(tokens(vocabulary[topic.id] + " " + topic.title))),
+    },
+  ];
 });
 const averageLength = docs.reduce((sum, d) => sum + d.length, 0) / docs.length;
 const idf = (token: string) => {
@@ -258,23 +262,6 @@ function disjunctionAgrees(query: string): boolean {
   });
   return ids[0] !== null && ids.every((id) => id === ids[0]);
 }
-const sourcePins = new Map(
-  Object.entries(VOX_KNOWLEDGE_SOURCES).map(([id, s]) => [
-    id,
-    JSON.stringify(s),
-  ]),
-);
-function hasCompleteSources(topic: VoxKnowledgeTopic) {
-  return (
-    topic.sourceIds.length > 0 &&
-    topic.sourceIds.every(
-      (id) =>
-        Object.hasOwn(VOX_KNOWLEDGE_SOURCES, id) &&
-        sourcePins.get(id) === JSON.stringify(VOX_KNOWLEDGE_SOURCES[id]),
-    )
-  );
-}
-
 const digest = (v: unknown) =>
   typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
 function normalizedVector(value: unknown, dimensions: number): value is Vector {
@@ -374,7 +361,7 @@ export function retrieveVoxKnowledge(
       : null;
   const candidates = (
     corrected ? docs.filter((d) => d.topic.id === corrected) : routed
-  ).filter((d) => hasCompleteSources(d.topic));
+  ).filter((d) => hasVoxKnowledgeProvenance(d.topic));
   if (!candidates.length) return empty;
   const lexical = candidates
     .map((doc) => ({
@@ -427,7 +414,7 @@ export function rankVoxSemanticResearch(input: VoxSemanticInput): {
 } | null {
   const scores = validateSemantic(input);
   if (!scores) return null;
-  if (docs.some((d) => !hasCompleteSources(d.topic))) return null;
+  if (docs.some((d) => !hasVoxKnowledgeProvenance(d.topic))) return null;
   return {
     researchOnly: true,
     corpusVersion: VOX_KNOWLEDGE_VERSION,

@@ -1,6 +1,9 @@
 /** Display only: timestamps remain Unix epoch milliseconds from the selected
  * recording. A display zone is not the source/device's measurement zone. */
-export function healthDeviceClock(displayZone?: string) {
+export function healthDeviceClock(
+  displayZone?: string,
+  precision: "minute" | "second" = "minute",
+) {
   try {
     const zone =
       displayZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -12,6 +15,7 @@ export function healthDeviceClock(displayZone?: string) {
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
+      second: precision === "second" ? "2-digit" : undefined,
       hourCycle: "h23",
       timeZoneName: "longOffset",
     });
@@ -29,7 +33,10 @@ export function healthDeviceClock(displayZone?: string) {
       label:
         "Время: UTC (часовой пояс устройства недоступен). Часовой пояс источника не определяется.",
       format: (ms: number) =>
-        `${new Date(ms).toISOString().slice(0, 16).replace("T", ", ")} UTC`,
+        `${new Date(ms)
+          .toISOString()
+          .slice(0, precision === "second" ? 19 : 16)
+          .replace("T", ", ")} UTC`,
     };
   }
 }

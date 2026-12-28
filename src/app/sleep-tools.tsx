@@ -59,6 +59,10 @@ const weekDays = [
   { label: "Вс", value: 0 },
 ];
 
+// Match the native Android policy: an occurrence five minutes late is
+// missed, not a reason to ring or stop an unrelated active recording.
+const LOCAL_ALARM_LATE_GRACE_MS = 5 * 60_000;
+
 function nextAlarmAt(time: string, repeatDays: number[], from = new Date()) {
   const [hours, minutes] = time.split(":").map(Number);
   const days = repeatDays.length ? repeatDays : [0, 1, 2, 3, 4, 5, 6];
@@ -530,8 +534,9 @@ export function AlarmPanel({
     };
     const timer = window.setInterval(() => {
       const now = Date.now();
-      let expiredDismissal = false;
+      let scheduleChanged = false;
       const expiredScheduleKeys = new Set<string>();
+      const missedLabels = new Set<string>();
       for (const [id, targetAt] of dismissedAlarmTargetsRef.current) {
         if (now >= targetAt) {
           dismissedAlarmTargetsRef.current.delete(id);
@@ -544,15 +549,50 @@ export function AlarmPanel({
               nextAlarmAt(
                 expiredSchedule.time,
                 expiredSchedule.repeatDays,
-                new Date(targetAt),
+                new Date(Math.max(targetAt, now - LOCAL_ALARM_LATE_GRACE_MS)),
               ),
             );
             expiredScheduleKeys.add(expiredSchedule.scheduleKey);
           }
-          expiredDismissal = true;
+          scheduleChanged = true;
         }
       }
-      if (expiredDismissal) setScheduleRevision((revision) => revision + 1);
+      // Browsers and desktop WebViews can suspend timers for hours. Drop a
+      // stale occurrence rather than deliver it now, especially because ring()
+      // can stop the user's current recording. A still-fresh explicit snooze
+      // is evaluated against its own wake time, not the original deadline.
+      for (const schedule of scheduledSchedules) {
+        if (expiredScheduleKeys.has(schedule.scheduleKey)) continue;
+        const snooze = snoozeUntilRef.current.get(schedule.id);
+        if (snooze?.scheduleKey === schedule.scheduleKey) {
+          if (now - snooze.wakeAt < LOCAL_ALARM_LATE_GRACE_MS) continue;
+          snoozeUntilRef.current.delete(schedule.id);
+          missedLabels.add(schedule.label);
+          expiredScheduleKeys.add(schedule.scheduleKey);
+          scheduleChanged = true;
+          // If this was an early smart-wake snooze, keep a still-valid
+          // scheduled fallback; it can be evaluated on the next timer tick.
+        }
+        if (now - schedule.targetAt < LOCAL_ALARM_LATE_GRACE_MS) continue;
+        occurrenceTargetsRef.current.set(
+          schedule.scheduleKey,
+          nextAlarmAt(
+            schedule.time,
+            schedule.repeatDays,
+            new Date(
+              Math.max(schedule.targetAt, now - LOCAL_ALARM_LATE_GRACE_MS),
+            ),
+          ),
+        );
+        expiredScheduleKeys.add(schedule.scheduleKey);
+        missedLabels.add(schedule.label);
+        scheduleChanged = true;
+      }
+      if (scheduleChanged) setScheduleRevision((revision) => revision + 1);
+      if (missedLabels.size)
+        setScheduleMessage(
+          `${[...missedLabels].join(", ")}: просроченное пробуждение пропущено. Этот сигнал не запущен и запись не остановлена. Проверьте системный будильник.`,
+        );
       const dueSnooze = scheduledSchedules.find((schedule) => {
         const snooze = snoozeUntilRef.current.get(schedule.id);
         return (

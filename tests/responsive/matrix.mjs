@@ -12,6 +12,12 @@ import { createHttpsLoopback } from "./https-loopback.mjs";
 import { PREVIEW_ERROR_PATTERN } from "./preview-status.mjs";
 import { applyDocumentTextStress } from "./text-stress.mjs";
 import { settledActionability } from "./actionability.mjs";
+import {
+  onboardingDependencyBlock,
+  startOnboardingStabilitySample,
+  finishOnboardingStabilitySample,
+  summarizeStabilityFrames,
+} from "./onboarding-stability.mjs";
 import { runSilentAudioProbe } from "./audio-backend-probe.mjs";
 import {
   audioCapabilityDecision,
@@ -727,7 +733,13 @@ async function runProfile(
         timeout: 5000,
       })
       .catch(() => undefined);
+  let onboardingDismissed = false;
   const step = async (name, fn) => {
+    const dependency = onboardingDependencyBlock(name, onboardingDismissed);
+    if (dependency) {
+      report.blocked.push(dependency);
+      return;
+    }
     const failuresBefore = report.failures.length;
     try {
       await fn();
@@ -848,7 +860,30 @@ async function runProfile(
       });
       if (!fullyVisible) await capture("initial-cta-clipped");
     }
-    await locator.scrollIntoViewIfNeeded();
+    const sampleOnboarding = name === "Skip profile";
+    if (sampleOnboarding)
+      await locator
+        .evaluate(startOnboardingStabilitySample)
+        .catch(() => undefined);
+    try {
+      await locator.scrollIntoViewIfNeeded();
+    } catch (error) {
+      if (sampleOnboarding) {
+        const frames = await page
+          .evaluate(finishOnboardingStabilitySample)
+          .catch(() => []);
+        report.onboardingStability = {
+          ...summarizeStabilityFrames(frames),
+          frames,
+        };
+      }
+      throw error;
+    } finally {
+      if (sampleOnboarding)
+        await page
+          .evaluate(finishOnboardingStabilitySample)
+          .catch(() => undefined);
+    }
     // Actual center hit and geometry must settle for two animation frames.
     // The helper may center-scroll inside a real modal; never force a click.
     const actionability = await locator.evaluate(settledActionability, {
@@ -1668,10 +1703,38 @@ async function runProfile(
         name: "Пропустить",
         exact: true,
       });
-      await reachable(skip, "Skip profile", { min: 44 });
-      await skip.click();
-      await profileDialog().waitFor({ state: "hidden" });
-      check(true, "Profile dismissed");
+      // Trace only the known failing WebKit profile (synthetic context, no
+      // user input). Do not extend any action timeout or retry the click.
+      const traceStarted =
+        engine === "webkit" && profile.id === "legacy-iphone-320x480"
+          ? await context.tracing
+              .start({ screenshots: true, snapshots: true, sources: false })
+              .then(
+                () => true,
+                () => false,
+              )
+          : false;
+      try {
+        await reachable(skip, "Skip profile", { min: 44 });
+        await skip.click();
+        await profileDialog().waitFor({ state: "hidden" });
+        onboardingDismissed = true;
+        check(true, "Profile dismissed");
+      } finally {
+        if (traceStarted) {
+          const traceName = "onboarding-stability-trace.zip";
+          await context.tracing
+            .stop(onboardingDismissed ? {} : { path: join(folder, traceName) })
+            .then(
+              () => {
+                if (!onboardingDismissed) report.onboardingTrace = traceName;
+              },
+              () => {
+                report.onboardingTrace = "TRACE_UNAVAILABLE";
+              },
+            );
+        }
+      }
       if (
         profile.safeArea &&
         !report.unsupported.some(
@@ -3547,6 +3610,8 @@ async function main() {
               blocked,
               reason,
               unsupported,
+              onboardingStability,
+              onboardingTrace,
             }) => ({
               engine,
               profile,
@@ -3555,6 +3620,8 @@ async function main() {
               blocked,
               reason,
               unsupported,
+              onboardingStability,
+              onboardingTrace,
             }),
           ),
         },

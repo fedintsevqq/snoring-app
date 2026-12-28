@@ -3,6 +3,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -20,9 +21,11 @@ import { retrieveVoxKnowledge } from "@/lib/vox-retrieval";
 import { VoxResearchFeedPanel } from "./VoxResearchFeedPanel";
 import {
   getVoxKnowledge,
+  hasVoxKnowledgeProvenance,
+  hasVoxKnowledgeSource,
   resolveVoxKnowledge,
   VOX_KNOWLEDGE_SOURCES,
-  VOX_KNOWLEDGE_TOPICS,
+  VOX_KNOWLEDGE_MENU,
 } from "@/lib/vox-knowledge";
 import {
   getVoxSafetyResponse,
@@ -52,6 +55,7 @@ type DirectChoice =
   | {
       kind: "knowledge";
       topic: Knowledge;
+      topicId: Knowledge["id"];
       location: "topic" | "glossary";
       fromDiscovery?: boolean;
     }
@@ -66,7 +70,27 @@ type DiscoveryChoice = {
   result: Retrieval;
   location: "glossary";
 };
-type Choice = DirectChoice | DiscoveryChoice;
+type UnavailableChoice = {
+  kind: "unavailable";
+  location: "topic" | "glossary";
+  topicId?: string;
+};
+type Choice = DirectChoice | DiscoveryChoice | UnavailableChoice;
+
+function UnavailableReference({ onClear }: { onClear: () => void }) {
+  return (
+    <div className="vox-medical-answer" data-vox-medical-answer="unavailable">
+      <p role="status">
+        Справка недоступна: источник или версия материала не подтверждены.
+        Вокс не показывает непроверенное описание. Обсудите медицинский вопрос
+        с врачом; отсутствие справки не означает отсутствие опасности.
+      </p>
+      <button type="button" className="vox-action" onClick={onClear}>
+        Не знаю / очистить
+      </button>
+    </div>
+  );
+}
 
 function Sources({
   ids,
@@ -80,7 +104,7 @@ function Sources({
       <ul>
         {ids.map((id) => {
           const source = VOX_KNOWLEDGE_SOURCES[id];
-          if (!source) return null;
+          if (!hasVoxKnowledgeSource(id)) return null;
           return (
             <li key={id}>
               <b>{source.title}</b>
@@ -92,6 +116,9 @@ function Sources({
           );
         })}
       </ul>
+      {ids.some((id) => !hasVoxKnowledgeSource(id)) && (
+        <p>Один или несколько источников недоступны для проверки.</p>
+      )}
       <p>
         Адреса можно скопировать для самостоятельного просмотра. Вокс их не
         открывает.
@@ -114,6 +141,11 @@ function ChoiceAnswer({
     // without scrolling or selecting a medical action.
     if (transferFocus) headingRef.current?.focus({ preventScroll: true });
   }, [transferFocus]);
+  if (
+    choice.kind === "knowledge" &&
+    !hasVoxKnowledgeProvenance(choice.topic)
+  )
+    return <UnavailableReference onClear={onClear} />;
   const urgent = choice.kind === "safety" && choice.response.kind === "urgent";
   return (
     <div
@@ -181,7 +213,16 @@ function DiscoveryResults({
   onClear: () => void;
 }) {
   // Never present match score/rank as a health probability or infer symptoms.
-  const hits = result.hits.slice(0, 3);
+  const hits = result.hits
+    .filter(
+      (hit) =>
+        result.status === "matched" &&
+        hit.corpusVersion === result.corpusVersion &&
+        hasVoxKnowledgeProvenance(hit.topic, hit.corpusVersion) &&
+        JSON.stringify(hit.sourceIds) === JSON.stringify(hit.topic.sourceIds),
+    )
+    .slice(0, 3);
+  if (!hits.length) return <UnavailableReference onClear={onClear} />;
   return (
     <div
       className="vox-medical-answer vox-retrieval-results"
@@ -260,6 +301,7 @@ export function VoxMedicalHelpPanel({
     setChoice(next);
   };
   const field = useRef<HTMLInputElement>(null);
+  const glossaryFieldId = useId();
   const clearInput = () => {
     if (field.current) field.current.value = "";
   };
@@ -270,18 +312,26 @@ export function VoxMedicalHelpPanel({
   };
   const answer = (location: Choice["location"]) =>
     choice?.location === location &&
-    (choice.kind === "discovery" ? (
+    (choice.kind === "unavailable" ? (
+      <UnavailableReference onClear={clear} />
+    ) : choice.kind === "discovery" ? (
       <DiscoveryResults
         result={choice.result}
         onClear={clear}
-        onChoose={(topic) =>
-          select({
-            kind: "knowledge",
-            topic,
-            location: "glossary",
-            fromDiscovery: true,
-          })
-        }
+        onChoose={(topic) => {
+          const checked = getVoxKnowledge(topic.id);
+          select(
+            checked && hasVoxKnowledgeProvenance(topic)
+              ? {
+                  kind: "knowledge",
+                  topic: checked,
+                  topicId: checked.id,
+                  location: "glossary",
+                  fromDiscovery: true,
+                }
+              : { kind: "unavailable", location: "glossary" },
+          );
+        }}
       />
     ) : (
       <ChoiceAnswer choice={choice} onClear={clear} />
@@ -368,9 +418,21 @@ export function VoxMedicalHelpPanel({
               return;
             }
             const id = resolveVoxKnowledge(value);
-            const topic = id ? getVoxKnowledge(id) : null;
+            const topic =
+              id &&
+              result.status === "matched" &&
+              result.hits.some((hit) => hit.topic.id === id)
+                ? getVoxKnowledge(id)
+                : null;
             if (topic)
-              select({ kind: "knowledge", topic, location: "glossary" });
+              select({
+                kind: "knowledge",
+                topic,
+                topicId: topic.id,
+                location: "glossary",
+              });
+            else if (id && !getVoxKnowledge(id))
+              select({ kind: "unavailable", location: "glossary" });
             else if (result.status === "matched" && result.hits.length)
               select({ kind: "discovery", result, location: "glossary" });
             else
@@ -381,9 +443,10 @@ export function VoxMedicalHelpPanel({
               });
           }}
         >
-          <label>
+          <label htmlFor={glossaryFieldId}>
             Найти медицинский термин
             <input
+              id={glossaryFieldId}
               ref={field}
               type="text"
               enterKeyHint="search"
@@ -408,27 +471,43 @@ export function VoxMedicalHelpPanel({
           role="group"
           aria-label="Темы медицинской справки"
         >
-          {VOX_KNOWLEDGE_TOPICS.map((topic) => (
+          {VOX_KNOWLEDGE_MENU.map((topic) => (
             <div key={topic.id} className="vox-medical-topic">
               <button
                 type="button"
                 className="vox-question"
                 data-vox-knowledge={topic.id}
                 aria-pressed={
-                  choice?.kind === "knowledge" && choice.topic.id === topic.id
+                  (choice?.kind === "knowledge" &&
+                    choice.topicId === topic.id) ||
+                  (choice?.kind === "unavailable" &&
+                    choice.topicId === topic.id)
                 }
                 onClick={() => {
                   clearInput();
-                  select({ kind: "knowledge", topic, location: "topic" });
+                  const checked = getVoxKnowledge(topic.id);
+                  select(
+                    checked
+                      ? {
+                          kind: "knowledge",
+                          topic: checked,
+                          topicId: topic.id,
+                          location: "topic",
+                        }
+                      : {
+                          kind: "unavailable",
+                          location: "topic",
+                          topicId: topic.id,
+                        },
+                  );
                 }}
               >
                 {topic.title}
               </button>
-              {choice?.kind === "knowledge" &&
-                choice.location === "topic" &&
-                choice.topic.id === topic.id && (
-                  <ChoiceAnswer choice={choice} onClear={clear} />
-                )}
+              {choice?.location === "topic" &&
+                ((choice.kind === "knowledge" && choice.topicId === topic.id) ||
+                  (choice.kind === "unavailable" && choice.topicId === topic.id)) &&
+                answer("topic")}
             </div>
           ))}
         </div>
@@ -452,7 +531,8 @@ export function VoxExplicitSafetyQaPanel() {
     qaSafetyBrowserSnapshot,
     qaSafetyServerSnapshot,
   );
-  const [topic, setTopic] = useState<Knowledge | null>(null);
+  const [topicId, setTopicId] = useState<Knowledge["id"] | null>(null);
+  const topic = topicId === null ? null : getVoxKnowledge(topicId);
   const field = useRef<HTMLInputElement>(null);
   const pendingRegion = useRef<HTMLDivElement>(null);
   const qaRoot = useRef<HTMLElement>(null);
@@ -551,7 +631,7 @@ export function VoxExplicitSafetyQaPanel() {
             onClick={(event) => {
               if (!event.nativeEvent.isTrusted) return;
               lastChoice.current = event.currentTarget;
-              setTopic(null);
+              setTopicId(null);
               apply(
                 { type: "choose", revision: state.revision, signId: sign.id },
                 event.nativeEvent,
@@ -632,7 +712,7 @@ export function VoxExplicitSafetyQaPanel() {
         data-qa-revision={state.revision}
         onClick={(event) => {
           if (!event.nativeEvent.isTrusted) return;
-          setTopic(null);
+          setTopicId(null);
           apply(
             { type: "reassess", revision: state.revision },
             event.nativeEvent,
@@ -655,7 +735,7 @@ export function VoxExplicitSafetyQaPanel() {
                 field.current.blur();
               }
               if (!event.nativeEvent.isTrusted) return;
-              setTopic(null);
+              setTopicId(null);
               apply(
                 { type: "unknown", revision: state.revision },
                 event.nativeEvent,
@@ -690,7 +770,7 @@ export function VoxExplicitSafetyQaPanel() {
               data-qa-revision={state.revision}
               onClick={(event) => {
                 if (!event.nativeEvent.isTrusted) return;
-                setTopic(null);
+                setTopicId(null);
                 apply(
                   { type: "refusal", revision: state.revision },
                   event.nativeEvent,
@@ -706,7 +786,7 @@ export function VoxExplicitSafetyQaPanel() {
               data-qa-revision={state.revision}
               onClick={(event) => {
                 if (!event.nativeEvent.isTrusted) return;
-                setTopic(null);
+                setTopicId(null);
                 apply(
                   { type: "education", revision: state.revision },
                   event.nativeEvent,
@@ -722,29 +802,32 @@ export function VoxExplicitSafetyQaPanel() {
               role="group"
               aria-label="Темы медицинской справки"
             >
-              {VOX_KNOWLEDGE_TOPICS.map((card) => (
+              {VOX_KNOWLEDGE_MENU.map((card) => (
                 <button
                   key={card.id}
                   className="vox-question"
                   type="button"
-                  aria-pressed={topic?.id === card.id}
+                  aria-pressed={topicId === card.id}
                   onClick={(event) => {
                     if (event.nativeEvent.isTrusted)
-                      setTopic(getVoxKnowledge(card.id));
+                      setTopicId(card.id);
                   }}
                 >
                   {card.title}
                 </button>
               ))}
-              {topic && (
-                <div className="vox-medical-answer" aria-live="polite">
-                  <h3>{topic.title}</h3>
-                  <p>{topic.summary}</p>
-                  <p>{topic.limitations}</p>
-                  <p>Это не диагноз и не медицинское назначение.</p>
-                  <Sources ids={topic.sourceIds} />
-                </div>
-              )}
+              {topicId &&
+                (topic ? (
+                  <div className="vox-medical-answer" aria-live="polite">
+                    <h3>{topic.title}</h3>
+                    <p>{topic.summary}</p>
+                    <p>{topic.limitations}</p>
+                    <p>Это не диагноз и не медицинское назначение.</p>
+                    <Sources ids={topic.sourceIds} />
+                  </div>
+                ) : (
+                  <UnavailableReference onClear={() => setTopicId(null)} />
+                ))}
             </div>
           )}
         </>

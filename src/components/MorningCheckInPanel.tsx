@@ -2,6 +2,8 @@
 
 import { useId, useRef, useState } from "react";
 import { Check, Sun } from "lucide-react";
+import { VoxVoiceCheckIn } from "./VoxVoiceCheckIn";
+import { cancelVoxSpeech } from "../lib/vox-check-in-voice";
 import {
   CHECK_IN_QUESTIONS,
   normalizeCheckIn,
@@ -24,6 +26,8 @@ export type MorningCheckInPanelProps = {
   onSave: (patch: MorningCheckInPatch) => Promise<boolean>;
   onSkip: () => void;
   onOpenDiary?: () => void;
+  voiceAllowed?: boolean;
+  canSpeak?: () => Promise<boolean>;
 };
 
 // A fresh mounted recording has no default observations. Only user-selected
@@ -39,6 +43,8 @@ function CheckIn({
   onSave,
   onSkip,
   onOpenDiary,
+  voiceAllowed = false,
+  canSpeak,
 }: MorningCheckInPanelProps) {
   const id = useId();
   const keys = normalizeCheckInQuestions(configuredKeys);
@@ -72,6 +78,7 @@ function CheckIn({
       ),
     ) as CheckInAnswers;
     try {
+      await cancelVoxSpeech();
       if (
         !Object.keys(patch).length ||
         !(await onSave({ recordingId, configuredKeys: keys, touched: patch }))
@@ -96,6 +103,7 @@ function CheckIn({
   }
   function skip() {
     if (saving) return;
+    void cancelVoxSpeech();
     setTouched({});
     setExpanded(false);
     onSkip();
@@ -113,6 +121,7 @@ function CheckIn({
         ) {
           event.preventDefault();
           event.stopPropagation();
+          void cancelVoxSpeech();
           setExpanded(false);
           opener.current?.focus();
         }
@@ -141,7 +150,10 @@ function CheckIn({
           aria-expanded={expanded}
           aria-controls={`${id}-questions`}
           disabled={saving}
-          onClick={() => setExpanded((x) => !x)}
+          onClick={() => {
+            if (expanded) void cancelVoxSpeech();
+            setExpanded((x) => !x);
+          }}
         >
           {expanded ? "Свернуть" : "Ответить"}
         </button>
@@ -172,6 +184,14 @@ function CheckIn({
       >
         {expanded && (
           <>
+            {canSpeak && (
+              <VoxVoiceCheckIn
+                key={keys.join(":")}
+                keys={keys}
+                allowed={voiceAllowed && !saving}
+                canSpeak={canSpeak}
+              />
+            )}
             <fieldset className="check-in-fields" disabled={saving}>
               <legend className="clinician-visually-hidden">
                 Ответы за эту ночь

@@ -1,0 +1,243 @@
+/* Standalone Aurora shell; host imports this file once if the reviewed feature
+   is integrated. Avoid backdrop blur and transforms on native hit targets. */
+.vox-floating-launcher {
+  position: fixed;
+  z-index: 44;
+  inset-inline-end: calc(16px + env(safe-area-inset-right, 0px));
+  inset-block-end: calc(16px + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 1px;
+  min-inline-size: 64px;
+  min-block-size: 64px;
+  padding: 5px 8px;
+  max-inline-size: calc(100vw - 32px);
+  border: 1px solid #7990bd;
+  border-radius: 22px;
+  background: #17223b;
+  color: #e6efff;
+  box-shadow: 0 6px 20px #0006;
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.15;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.vox-floating-launcher[hidden],
+html[data-native-ios-keyboard="true"] .vox-floating-launcher,
+.native-android[data-native-android-ime="true"] .vox-floating-launcher {
+  display: none;
+}
+.vox-floating-launcher:focus-visible,
+.vox-floating-sheet :focus-visible {
+  outline: 3px solid #95dff5;
+  outline-offset: 3px;
+}
+.vox-floating-launcher svg,
+.vox-floating-header > svg {
+  flex: none;
+  pointer-events: none;
+}
+.vox-floating-unavailable {
+  position: fixed;
+  z-index: 44;
+  inset-inline-end: calc(16px + env(safe-area-inset-right, 0px));
+  inset-block-end: calc(104px + env(safe-area-inset-bottom, 0px));
+  margin: 0;
+  width: min(300px, calc(100vw - 32px));
+  padding: 12px;
+  border: 1px solid #7990bd;
+  border-radius: 12px;
+  background: #17223b;
+  color: #e6efff;
+  overflow-wrap: anywhere;
+}
+.vox-floating-sheet {
+  position: fixed;
+  box-sizing: border-box;
+  inset-block-start: var(--vox-sheet-top, 0px);
+  inset-block-end: auto;
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  width: min(460px, 100vw);
+  max-width: 100vw;
+  height: var(--vox-sheet-height, 100vh);
+  height: var(--vox-sheet-height, 100dvh);
+  max-height: 100vh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px);
+  border: 0;
+  border-inline-start: 1px solid #465775;
+  background: #10182b;
+  color: #e6efff;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  font: inherit;
+  color-scheme: dark;
+}
+.vox-floating-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+.vox-floating-sheet::backdrop {
+  background: #030712b8;
+}
+.vox-floating-header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 14px 12px;
+  background: #17223b;
+  border-bottom: 1px solid #465775;
+}
+.vox-floating-header h2,
+.vox-floating-kicker {
+  margin: 0;
+  line-height: 1.25;
+}
+.vox-floating-header h2 {
+  font-size: 1.45rem;
+}
+.vox-floating-kicker {
+  font-size: 0.8rem;
+  color: #adc6e0;
+}
+.vox-floating-close {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid #647da2;
+  border-radius: 14px;
+  background: #20304c;
+  color: #e6efff;
+  cursor: pointer;
+}
+.vox-floating-body {
+  flex: 1 0 auto;
+  min-width: 0;
+  padding: 14px;
+}
+.vox-floating-mode {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid #465775;
+  border-radius: 12px;
+  background: #1d2b45;
+  color: #d3e6f8;
+  font-weight: 600;
+}
+.vox-floating-medical {
+  margin: 0 0 14px;
+  color: #b7c7df;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+.vox-floating-controls {
+  flex: none;
+  min-width: 0;
+  padding: 12px 14px;
+  border-top: 1px solid #465775;
+  color: #b7c7df;
+}
+.vox-floating-controls p {
+  margin: 0 0 10px;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+.vox-floating-control-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 8px;
+}
+.vox-floating-control-grid button {
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px;
+  border: 1px dashed #647da2;
+  border-radius: 12px;
+  background: #19253c;
+  color: #b7c7df;
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  opacity: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.native-mobile .vox-floating-launcher {
+  inset-block-end: calc(100px + env(safe-area-inset-bottom, 0px));
+}
+.native-mobile .vox-floating-unavailable {
+  inset-block-end: calc(190px + env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 760px) {
+  .vox-floating-launcher {
+    inset-inline-end: calc(12px + env(safe-area-inset-right, 0px));
+    inset-block-end: calc(100px + env(safe-area-inset-bottom, 0px));
+  }
+  .vox-floating-unavailable {
+    inset-block-end: calc(190px + env(safe-area-inset-bottom, 0px));
+  }
+  .vox-floating-sheet {
+    width: 100vw;
+    border-inline-start: 0;
+  }
+}
+@media (max-width: 360px) {
+  .vox-floating-header {
+    padding-inline: 10px;
+    gap: 6px;
+  }
+  .vox-floating-header > svg {
+    width: 42px;
+    height: 42px;
+  }
+  .vox-floating-body,
+  .vox-floating-controls {
+    padding-inline: 10px;
+  }
+}
+.vox-floating-sheet[data-compact="true"] .vox-floating-header {
+  position: static;
+}
+@media (max-height: 440px) {
+  .vox-floating-header {
+    position: static;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vox-floating-launcher,
+  .vox-floating-sheet,
+  .vox-floating-sheet * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (forced-colors: active) {
+  .vox-floating-launcher,
+  .vox-floating-sheet,
+  .vox-floating-close,
+  .vox-floating-mode {
+    color: CanvasText;
+    background: Canvas;
+    border: 1px solid ButtonText;
+    box-shadow: none;
+  }
+  .vox-floating-launcher:focus-visible,
+  .vox-floating-sheet :focus-visible {
+    outline-color: Highlight;
+  }
+}

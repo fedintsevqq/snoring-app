@@ -1936,7 +1936,16 @@ test("microphone preflight captures a live meter then releases the device withou
   const { act } = await import("@testing-library/react");
   const { render, screen, waitFor, userEvent, Home, store } = await ui();
   let stoppedTracks = 0;
-  const track = { stop: () => stoppedTracks++ };
+  let trackState: MediaStreamTrackState = "live";
+  const track = {
+    get readyState() {
+      return trackState;
+    },
+    stop() {
+      stoppedTracks += 1;
+      trackState = "ended";
+    },
+  };
   const stream = {
     getTracks: () => [track],
     getAudioTracks: () => [track],
@@ -2223,13 +2232,6 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     await ui();
   const { act } = await import("@testing-library/react");
   let stoppedTracks = 0;
-  const track = new dom.window.EventTarget() as MediaStreamTrack;
-  Object.defineProperty(track, "readyState", { value: "live" });
-  track.stop = () => stoppedTracks++;
-  const stream = {
-    getTracks: () => [track],
-    getAudioTracks: () => [track],
-  } as unknown as MediaStream;
   let mediaRequests = 0;
   Object.defineProperty(dom.window.navigator, "mediaDevices", {
     configurable: true,
@@ -2241,7 +2243,19 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
             "Device is disconnected",
             "OverconstrainedError",
           );
-        return stream;
+        // Each successful device request gets a new track. Per Media Capture
+        // and Streams, stop() transitions readyState to ended without an ended event.
+        const track = new dom.window.EventTarget() as MediaStreamTrack;
+        let trackState: MediaStreamTrackState = "live";
+        Object.defineProperty(track, "readyState", { get: () => trackState });
+        track.stop = () => {
+          stoppedTracks += 1;
+          trackState = "ended";
+        };
+        return {
+          getTracks: () => [track],
+          getAudioTracks: () => [track],
+        } as unknown as MediaStream;
       },
       enumerateDevices: async () => [],
     },
@@ -2497,6 +2511,7 @@ test("recording can pause, resume, finalize and persist audio locally", async ()
     assert.equal(empty.status, "interrupted");
     assert.equal(empty.size, 0);
     assert.equal((await store.getRecordingBlob(night.id)).size, 11);
+    assert.equal(stoppedTracks, 2);
   } finally {
     Object.defineProperty(dom.window.navigator, "storage", {
       configurable: true,

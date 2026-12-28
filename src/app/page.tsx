@@ -59,6 +59,16 @@ import {
   type CheckInKey,
 } from "@/lib/morning-check-in";
 import { VoxAssistantPanel } from "@/components/VoxAssistantPanel";
+import {
+  acquireCaptureAudioLease,
+  cancelVoxSpeech,
+  createPendingCaptureGuard,
+} from "@/lib/vox-check-in-voice";
+import {
+  releaseVoxCaptureLeaseIfEnded,
+  stopVoxCaptureTracks,
+  stopVoxRecordingCapture,
+} from "@/lib/vox-capture-terminal";
 import { PersonalTrendEvidencePanel } from "@/components/PersonalTrendEvidencePanel";
 import { confirmedDiaryFromObservationsV1 } from "@/lib/personal-trends";
 import { AudioPeakTimeline } from "@/components/AudioPeakTimeline";
@@ -346,6 +356,13 @@ function profileHasInvalidValues(profile: UserProfile) {
   );
 }
 
+// Read capture timestamps only when a recording event reaches the corresponding
+// asynchronous phase; do not snapshot the clock during render or before permissions.
+const recordingEventClock = {
+  wallTime: () => Date.now(),
+  monotonicTime: () => performance.now(),
+};
+
 export default function Home() {
   // Static HTML must not flash desktop controls before the native WebView is detected.
   const hydrated = useSyncExternalStore(
@@ -494,7 +511,55 @@ export default function Home() {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const activeRecordingIdRef = useRef<string | null>(null);
   const startRecordingGateRef = useRef(createSingleFlight(false));
+  const captureAudioLeaseRef = useRef<(() => void | Promise<void>) | null>(
+    null,
+  );
+  const captureMountedRef = useRef(true);
+  const captureStartingRef = useRef(false);
+  const captureUnsafeRef = useRef(false);
+  const captureReleasePendingRef = useRef(false);
+  const terminalCaptureRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  // Idle is UI state, not evidence that capture has stopped. Retain the lease
+  // until every track is confirmed ended and the release itself succeeds.
+  const releaseCaptureWhenEnded = useCallback(() => {
+    if (
+      captureStartingRef.current ||
+      captureUnsafeRef.current ||
+      captureReleasePendingRef.current
+    )
+      return;
+    const release = captureAudioLeaseRef.current;
+    if (!release) return;
+    captureReleasePendingRef.current = true;
+    void releaseVoxCaptureLeaseIfEnded(streamRef.current, release)
+      .then((released) => {
+        if (!released) captureUnsafeRef.current = true;
+        else if (captureAudioLeaseRef.current === release) {
+          captureAudioLeaseRef.current = null;
+          streamRef.current = null;
+        }
+      })
+      .finally(() => {
+        captureReleasePendingRef.current = false;
+      });
+  }, []);
+  const voiceBlockedRef = useRef(true);
+  const voiceRecordingSnapshotRef = useRef<{ known: boolean; busy: boolean }>({
+    known: false,
+    busy: true,
+  });
+  useEffect(() => {
+    voiceBlockedRef.current =
+      nativeMobile ||
+      !settingsLoaded ||
+      mode !== "idle" ||
+      microphoneTestActive;
+    if (voiceBlockedRef.current) void cancelVoxSpeech();
+  }, [nativeMobile, settingsLoaded, mode, microphoneTestActive]);
+  useEffect(() => {
+    if (mode === "idle") releaseCaptureWhenEnded();
+  }, [mode, releaseCaptureWhenEnded]);
   const audioContextRef = useRef<AudioContext | null>(null);
   const snoreDetectorRef = useRef<SnoreDetectionSession | null>(null);
   const acousticMotionRef = useRef<AcousticMotionSession | null>(null);
@@ -613,6 +678,8 @@ export default function Home() {
 
   const refresh = useCallback(async () => {
     const requestId = ++refreshRequestRef.current;
+    voiceRecordingSnapshotRef.current = { known: false, busy: true };
+    void cancelVoxSpeech();
     try {
       const [rows, estimate] = await Promise.all([
         listRecordings(),
@@ -626,6 +693,12 @@ export default function Home() {
         }),
       );
       if (requestId !== refreshRequestRef.current) return;
+      voiceRecordingSnapshotRef.current = {
+        known: true,
+        busy: rows.some(
+          (row) => row.status === "recording" || row.recoveryPending === true,
+        ),
+      };
       const openNight = selectedNightRef.current;
       if (openNight && !rows.some((row) => row.id === openNight.id)) {
         openNightRequestRef.current += 1;
@@ -1083,7 +1156,9 @@ export default function Home() {
     return saved;
   };
 
-  const startRecordingImpl = async (): Promise<boolean> => {
+  const startRecordingImpl = async (
+    eventClock: typeof recordingEventClock,
+  ): Promise<boolean> => {
     if (nativeMobile || isNativeMobile()) {
       setShowBedtimeScene(false);
       setPage("record");
@@ -1174,6 +1249,12 @@ export default function Home() {
         audioConstraints,
       );
       const stream = microphone.stream;
+      // Adopt synchronously before any later callback or failure can hide it.
+      streamRef.current = stream;
+      if (!captureMountedRef.current) {
+        if (!stopVoxCaptureTracks(stream)) captureUnsafeRef.current = true;
+        return false;
+      }
       usedDefaultMicrophone = microphone.usedDefaultMicrophone;
       if (usedDefaultMicrophone) {
         settingsRef.current = { ...settingsRef.current, deviceId: "" };
@@ -1188,7 +1269,6 @@ export default function Home() {
           })
           .catch(() => undefined);
       }
-      streamRef.current = stream;
       stream.getAudioTracks().forEach((track) =>
         track.addEventListener(
           "ended",
@@ -1226,7 +1306,7 @@ export default function Home() {
             : "WEBM",
       );
       const id = crypto.randomUUID();
-      const startedAt = Date.now();
+      const startedAt = eventClock.wallTime();
       const meta: Recording = {
         id,
         startedAt,
@@ -1254,7 +1334,7 @@ export default function Home() {
         () => false,
       );
       pendingMeta = meta;
-      startAtRef.current = performance.now();
+      startAtRef.current = eventClock.monotonicTime();
       elapsedRef.current = 0;
       savedBytesRef.current = 0;
       savedDurationRef.current = 0;
@@ -1307,15 +1387,28 @@ export default function Home() {
           });
       };
       recorder.onerror = () => {
+        if (recorderRef.current !== recorder) {
+          if (!stopVoxCaptureTracks(stream)) captureUnsafeRef.current = true;
+          return;
+        }
         writeFailedRef.current = true;
         setNotice({
           text: "Ошибка записи микрофона. Сохраняем уже записанные фрагменты.",
           tone: "error",
         });
-        window.setTimeout(() => stopRecordingRef.current(), 0);
+        finishCaptureTerminal(recorder);
       };
+      let finalizationStarted = false;
       recorder.onstop = async () => {
+        if (recorderRef.current !== recorder) {
+          if (!stopVoxCaptureTracks(stream)) captureUnsafeRef.current = true;
+          return;
+        }
+        if (finalizationStarted) return;
+        finalizationStarted = true;
         const stoppedAt = Date.now();
+        // Browser-driven stop can arrive with an inactive recorder but live tracks.
+        finishCaptureTerminal(recorder);
         try {
           await snoreStopRef.current?.catch(() => undefined);
           const detector = snoreDetectorRef.current;
@@ -1661,6 +1754,7 @@ export default function Home() {
         );
       }
       if (
+        !captureMountedRef.current ||
         audioTrackEnded ||
         !hasLiveAudioTrack(
           stream.getAudioTracks().map((track) => track.readyState),
@@ -1670,8 +1764,8 @@ export default function Home() {
           "Микрофон отключился во время подготовки.",
           "NotReadableError",
         );
-      startAtRef.current = performance.now();
-      meta.startedAt = Date.now();
+      startAtRef.current = eventClock.monotonicTime();
+      meta.startedAt = eventClock.wallTime();
       audioClockDiscontinuousRef.current = false;
       recorder.start(10_000);
       setEveningVitals({});
@@ -1756,21 +1850,20 @@ export default function Home() {
       tick();
       return true;
     } catch (error) {
+      if (!stopVoxRecordingCapture(recorderRef.current, streamRef.current))
+        captureUnsafeRef.current = true;
       keepMotionSensorRef.current = false;
       acousticMotionRef.current?.stop();
       acousticMotionRef.current = null;
       await snoreDetectorRef.current?.stop().catch(() => undefined);
       snoreDetectorRef.current = null;
-      streamRef.current?.getTracks().forEach((track) => track.stop());
-      if (recorderRef.current && recorderRef.current.state !== "inactive")
-        recorderRef.current.stop();
       if (audioContextRef.current)
         void audioContextRef.current.close().catch(() => undefined);
       if (pendingMeta)
         void finishRecording({
           ...pendingMeta,
           status: "interrupted",
-          endedAt: Date.now(),
+          endedAt: eventClock.wallTime(),
           duration: Math.floor(elapsedRef.current),
           snoreEvents:
             pendingMeta.bedroomMode === "partner"
@@ -1812,7 +1905,46 @@ export default function Home() {
   };
 
   const startRecording = (): Promise<boolean> =>
-    startRecordingGateRef.current(startRecordingImpl);
+    startRecordingGateRef.current(async () => {
+      if (nativeMobile || isNativeMobile())
+        return startRecordingImpl(recordingEventClock);
+      if (
+        mode !== "idle" ||
+        captureAudioLeaseRef.current ||
+        captureUnsafeRef.current
+      )
+        return false;
+      if (!(await cancelVoxSpeech())) {
+        setNotice({
+          text: "Остановка озвучивания не подтверждена. Завершите звук перед записью.",
+          tone: "warning",
+        });
+        return false;
+      }
+      const release = await acquireCaptureAudioLease();
+      if (!release) {
+        setNotice({
+          text: "Аудио занято в другой вкладке. Завершите озвучивание или запись и попробуйте снова.",
+          tone: "warning",
+        });
+        return false;
+      }
+      if (!captureMountedRef.current) {
+        void release();
+        return false;
+      }
+      captureAudioLeaseRef.current = release;
+      captureStartingRef.current = true;
+      let started = false;
+      try {
+        started = await startRecordingImpl(recordingEventClock);
+        return started;
+      } finally {
+        captureStartingRef.current = false;
+        if (!started && captureAudioLeaseRef.current === release)
+          releaseCaptureWhenEnded();
+      }
+    });
 
   const releaseAwake = useCallback(() => {
     wakeLockRequestVersionRef.current += 1;
@@ -1832,31 +1964,46 @@ export default function Home() {
     if (settingsLoaded && !settings.keepAwake) releaseAwake();
   }, [releaseAwake, settings.keepAwake, settingsLoaded]);
 
+  const finishCaptureTerminal = useCallback(
+    (recorder: MediaRecorder | null) => {
+      if (recorder && recorder !== recorderRef.current) return;
+      // Stop bookkeeping once; track cleanup must still run if bookkeeping fails.
+      try {
+        if (recorder && terminalCaptureRecorderRef.current !== recorder) {
+          terminalCaptureRecorderRef.current = recorder;
+          elapsedRef.current = elapsedAtStop(
+            elapsedRef.current,
+            startAtRef.current,
+            performance.now(),
+            pausedRef.current,
+          );
+          setElapsed(elapsedRef.current);
+          setMode("saving");
+          pausedRef.current = false;
+          setPaused(false);
+          setLevel(0);
+          cancelAnimationFrame(rafRef.current);
+          if (!snoreStopRef.current)
+            snoreStopRef.current =
+              snoreDetectorRef.current
+                ?.stop(elapsedRef.current)
+                .catch(() => undefined) ?? Promise.resolve();
+        }
+      } catch {
+        snoreAnalysisStatusRef.current = "incomplete";
+        snoreStopRef.current ??= Promise.resolve();
+      } finally {
+        if (!stopVoxRecordingCapture(recorder, streamRef.current))
+          captureUnsafeRef.current = true;
+      }
+      void audioContextRef.current?.close().catch(() => undefined);
+      releaseAwakeRef.current();
+    },
+    [],
+  );
   const stopRecording = useCallback(() => {
-    const recorder = recorderRef.current;
-    if (!recorder || recorder.state === "inactive") return;
-    elapsedRef.current = elapsedAtStop(
-      elapsedRef.current,
-      startAtRef.current,
-      performance.now(),
-      pausedRef.current,
-    );
-    setElapsed(elapsedRef.current);
-    setMode("saving");
-    pausedRef.current = false;
-    setPaused(false);
-    setLevel(0);
-    cancelAnimationFrame(rafRef.current);
-    if (!snoreStopRef.current)
-      snoreStopRef.current =
-        snoreDetectorRef.current
-          ?.stop(elapsedRef.current)
-          .catch(() => undefined) ?? Promise.resolve();
-    recorder.stop();
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    void audioContextRef.current?.close().catch(() => undefined);
-    releaseAwakeRef.current();
-  }, []);
+    finishCaptureTerminal(recorderRef.current);
+  }, [finishCaptureTerminal]);
   useEffect(() => {
     stopRecordingRef.current = stopRecording;
   }, [stopRecording]);
@@ -1901,28 +2048,29 @@ export default function Home() {
     return () => window.clearInterval(timer);
   }, [mode, paused]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    captureMountedRef.current = true;
+    return () => {
+      captureMountedRef.current = false;
       if (settingsSaveTimerRef.current !== undefined)
         window.clearTimeout(settingsSaveTimerRef.current);
       refreshRequestRef.current += 1;
       openNightRequestRef.current += 1;
       cancelAnimationFrame(rafRef.current);
+      if (!stopVoxRecordingCapture(recorderRef.current, streamRef.current))
+        captureUnsafeRef.current = true;
       void snoreDetectorRef.current?.stop().catch(() => undefined);
       snoreDetectorRef.current = null;
-      streamRef.current?.getTracks().forEach((track) => track.stop());
-      if (recorderRef.current && recorderRef.current.state !== "inactive")
-        recorderRef.current.stop();
       void audioContextRef.current?.close().catch(() => undefined);
+      releaseCaptureWhenEnded();
       wakeLockRequestVersionRef.current += 1;
       if (wakeLockRef.current)
         void wakeLockRef.current.release().catch(() => undefined);
       wakeLockRef.current = null;
       void sleepAssertionLock.setWanted(false).catch(() => undefined);
       if (previousUrlRef.current) URL.revokeObjectURL(previousUrlRef.current);
-    },
-    [sleepAssertionLock],
-  );
+    };
+  }, [releaseCaptureWhenEnded, sleepAssertionLock]);
 
   const pauseAudioPlayback = () => {
     openNightRequestRef.current += 1;
@@ -2630,6 +2778,20 @@ export default function Home() {
                 onSave={saveMorningCheckIn}
                 onSkip={() => setSkippedCheckInNight(latestReady.id)}
                 onOpenDiary={() => setJournalNight(latestReady)}
+                voiceAllowed={!nativeMobile && !microphoneTestActive}
+                canSpeak={async () => {
+                  const snapshot = voiceRecordingSnapshotRef.current;
+                  return (
+                    !voiceBlockedRef.current &&
+                    !isNativeMobile() &&
+                    activeRecordingIdRef.current === null &&
+                    !captureAudioLeaseRef.current &&
+                    !captureStartingRef.current &&
+                    !captureUnsafeRef.current &&
+                    snapshot.known &&
+                    !snapshot.busy
+                  );
+                }}
               />
             )}
           <VoxAssistantPanel
@@ -4863,7 +5025,7 @@ function MicrophoneTest({
   }) => void;
 }) {
   const [phase, setPhase] = useState<
-    "idle" | "requesting" | "testing" | "done"
+    "idle" | "requesting" | "testing" | "cancelling" | "done"
   >("idle");
   const [level, setLevel] = useState(0);
   const [message, setMessage] = useState("");
@@ -4873,26 +5035,35 @@ function MicrophoneTest({
   const timeoutRef = useRef<number | null>(null);
   const generationRef = useRef(0);
   const activeRef = useRef(false);
+  const captureGuardRef = useRef(createPendingCaptureGuard());
+  const liveTestRef = useRef(true);
   const peakRef = useRef(0);
 
   const cleanup = useCallback(() => {
     cancelAnimationFrame(frameRef.current);
     if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
     timeoutRef.current = null;
-    streamRef.current?.getTracks().forEach((track) => track.stop());
+    const stopped = stopVoxCaptureTracks(streamRef.current);
     streamRef.current = null;
     void contextRef.current?.close().catch(() => undefined);
     contextRef.current = null;
+    void captureGuardRef.current.cancel(stopped);
   }, []);
 
   const stopTest = useCallback(
     (result?: string) => {
       generationRef.current += 1;
       activeRef.current = false;
-      onTestingChange(false);
       cleanup();
+      const awaitingPermission = captureGuardRef.current.isPending();
+      onTestingChange(awaitingPermission);
       setLevel(0);
-      if (result) {
+      if (awaitingPermission) {
+        setPhase("cancelling");
+        setMessage(
+          "Запрос остановки отправлен. Дождитесь завершения системного запроса; аудио остаётся заблокировано.",
+        );
+      } else if (result) {
         setPhase("done");
         setMessage(result);
         onNotice({
@@ -4907,18 +5078,29 @@ function MicrophoneTest({
     [cleanup, onNotice, onTestingChange],
   );
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    liveTestRef.current = true;
+    return () => {
+      liveTestRef.current = false;
       generationRef.current += 1;
       activeRef.current = false;
       onTestingChange(false);
       cleanup();
-    },
-    [cleanup, onTestingChange],
-  );
+    };
+  }, [cleanup, onTestingChange]);
+
+  const finishCancelledTest = () => {
+    if (!liveTestRef.current || captureGuardRef.current.isPending()) return;
+    onTestingChange(false);
+    setPhase("idle");
+    setMessage(
+      "Системный запрос завершён. Тест остановлен; аудио не сохранялось.",
+    );
+  };
 
   const startTest = async () => {
-    if (disabled || activeRef.current) return;
+    if (disabled || activeRef.current || captureGuardRef.current.isPending())
+      return;
     activeRef.current = true;
     onTestingChange(true);
     const generation = ++generationRef.current;
@@ -4927,22 +5109,37 @@ function MicrophoneTest({
     setMessage("");
     setPhase("requesting");
     try {
-      if (!navigator.mediaDevices?.getUserMedia)
-        throw new Error("Микрофон доступен только на HTTPS или localhost.");
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-          channelCount: 1,
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-      });
+      if (!(await cancelVoxSpeech()))
+        throw new Error("Остановка озвучивания не подтверждена.");
+      const release = await acquireCaptureAudioLease();
       if (generationRef.current !== generation) {
-        stream.getTracks().forEach((track) => track.stop());
+        void release?.();
         return;
       }
-      streamRef.current = stream;
+      if (!release) throw new Error("Аудио занято в другой вкладке.");
+      captureGuardRef.current.adopt(release);
+      if (!navigator.mediaDevices?.getUserMedia)
+        throw new Error("Микрофон доступен только на HTTPS или localhost.");
+      const stream = await captureGuardRef.current.request(
+        () =>
+          navigator.mediaDevices.getUserMedia({
+            audio: {
+              ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+              channelCount: 1,
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+            },
+          }),
+        stopVoxCaptureTracks,
+        (accepted) => {
+          streamRef.current = accepted;
+        },
+      );
+      if (!stream || generationRef.current !== generation) {
+        finishCancelledTest();
+        return;
+      }
       onDevicesChange();
       const context = new AudioContext();
       contextRef.current = context;
@@ -4982,7 +5179,10 @@ function MicrophoneTest({
         stopTest(result);
       }, 5_000);
     } catch (error) {
-      if (generationRef.current !== generation) return;
+      if (generationRef.current !== generation) {
+        finishCancelledTest();
+        return;
+      }
       activeRef.current = false;
       onTestingChange(false);
       cleanup();
@@ -5003,11 +5203,13 @@ function MicrophoneTest({
       <button
         className="outline-button"
         onClick={() => (activeRef.current ? stopTest() : void startTest())}
-        disabled={disabled}
+        disabled={disabled || phase === "cancelling"}
         aria-label={
-          phase === "testing" || phase === "requesting"
-            ? "Остановить тест микрофона"
-            : "Проверить микрофон без сохранения звука"
+          phase === "cancelling"
+            ? "Ожидаем завершения запроса микрофона"
+            : phase === "testing" || phase === "requesting"
+              ? "Остановить тест микрофона"
+              : "Проверить микрофон без сохранения звука"
         }
         aria-pressed={phase === "testing" || phase === "requesting"}
       >
@@ -5016,7 +5218,9 @@ function MicrophoneTest({
           ? "Остановить тест"
           : phase === "requesting"
             ? "Отменить запрос"
-            : "Проверить микрофон · 5 сек"}
+            : phase === "cancelling"
+              ? "Ожидаем завершения запроса"
+              : "Проверить микрофон · 5 сек"}
       </button>
       {phase === "testing" && (
         <div

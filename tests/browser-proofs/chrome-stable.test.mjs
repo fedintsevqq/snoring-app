@@ -259,7 +259,7 @@ for (const [stage, mutate] of [
       f.config.uid = 0;
     },
   ],
-  ["trusted-parent-metadata", statFailure("/opt")],
+  ["trusted-parent-metadata:opt:lstat", statFailure("/opt")],
   ["chrome-executable-metadata", statFailure(chrome)],
   ["apparmor-profile-metadata", statFailure(profile)],
   [
@@ -459,4 +459,75 @@ test("default preflight subprocess failure cannot echo child stdout or stderr be
       }),
     "preflight emitted data other than its fixed stage and generic error",
   );
+});
+
+const parentLocations = [
+  ["root", "/"],
+  ["opt", "/opt"],
+  ["google", "/opt/google"],
+  ["chrome", "/opt/google/chrome"],
+  ["etc", "/etc"],
+  ["apparmor", "/etc/apparmor.d"],
+];
+for (const [location, path] of parentLocations) {
+  for (const category of ["lstat", "type", "uid", "mode"]) {
+    test(`parent diagnostic ${location}:${category} is fixed and fail closed`, () => {
+      const f = fixture();
+      f.config.stat = (p) => {
+        const record = f.defaults.stat(p);
+        if (p !== path) return record;
+        if (category === "lstat") throw new Error(sensitive);
+        if (category === "type") return { ...record, isDirectory: () => false };
+        if (category === "uid") return { ...record, uid: 1001 };
+        return { ...record, mode: 0o775 };
+      };
+      assert.throws(
+        () => verifyChromeStableHost(f.config),
+        (error) => {
+          assert.equal(error.message, "chrome-stable-host-unverified");
+          assert.equal(
+            chromeStableHostDiagnostic(error),
+            `trusted-parent-metadata:${location}:${category}`,
+          );
+          assert.equal(error.cause, undefined);
+          assert.equal(JSON.stringify(error), "{}");
+          assert.ok(!String(error).includes(sensitive));
+          return true;
+        },
+      );
+      assert.deepEqual(f.commands, []);
+      assert.deepEqual(f.reads, []);
+    });
+  }
+}
+test("parent diagnostic rejects forged codes and reports first failing ancestor", () => {
+  const f = fixture();
+  f.config.stat = (p) => {
+    if (p === "/opt" || p === "/etc") {
+      const forged = new Error(sensitive);
+      forged.diagnostic = "trusted-parent-metadata:root:uid";
+      throw forged;
+    }
+    return f.defaults.stat(p);
+  };
+  assert.throws(
+    () => verifyChromeStableHost(f.config),
+    (error) => {
+      assert.equal(
+        chromeStableHostDiagnostic(error),
+        "trusted-parent-metadata:opt:lstat",
+      );
+      assert.equal(error.cause, undefined);
+      assert.ok(!String(error).includes(sensitive));
+      return true;
+    },
+  );
+  assert.equal(
+    chromeStableHostDiagnostic({
+      diagnostic: "trusted-parent-metadata:root:uid",
+    }),
+    "unknown",
+  );
+  assert.deepEqual(f.commands, []);
+  assert.deepEqual(f.reads, []);
 });

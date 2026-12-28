@@ -7,14 +7,18 @@ import { lstatSync, readFileSync } from "node:fs";
 const chrome = "/opt/google/chrome/chrome";
 const profile = "/etc/apparmor.d/chrome";
 const packageName = "google-chrome-stable";
-const dirs = [
-  "/",
-  "/opt",
-  "/opt/google",
-  "/opt/google/chrome",
-  "/etc",
-  "/etc/apparmor.d",
+// The labels are fixed enums, not filesystem-derived strings.
+const trustedParents = [
+  ["root", "/"],
+  ["opt", "/opt"],
+  ["google", "/opt/google"],
+  ["chrome", "/opt/google/chrome"],
+  ["etc", "/etc"],
+  ["apparmor", "/etc/apparmor.d"],
 ];
+const parentCategories = ["lstat", "type", "uid", "mode"];
+const parentStage = (location, category) =>
+  `trusted-parent-metadata:${location}:${category}`;
 const versionFormat = /^(\d+\.\d+\.\d+\.\d+)-\d+$/u;
 const require = (condition) => {
   if (!condition) throw new Error("chrome-stable-host-unverified");
@@ -23,7 +27,9 @@ const require = (condition) => {
 // Only fixed, internally assigned stage codes may enter the public summary.
 const hostStages = new Set([
   "platform-uid",
-  "trusted-parent-metadata",
+  ...trustedParents.flatMap(([location]) =>
+    parentCategories.map((category) => parentStage(location, category)),
+  ),
   "chrome-executable-metadata",
   "apparmor-profile-metadata",
   "chrome-package-ownership",
@@ -80,9 +86,18 @@ export function verifyChromeStableHost({
   atHostStage("platform-uid", () =>
     require(platform === "linux" && Number.isInteger(uid) && uid > 0),
   );
-  atHostStage("trusted-parent-metadata", () => {
-    for (const dir of dirs) trusted(dir, true);
-  });
+  for (const [location, path] of trustedParents) {
+    const record = atHostStage(parentStage(location, "lstat"), () =>
+      stat(path),
+    );
+    atHostStage(parentStage(location, "type"), () =>
+      require(record.isDirectory()),
+    );
+    atHostStage(parentStage(location, "uid"), () => require(record.uid === 0));
+    atHostStage(parentStage(location, "mode"), () =>
+      require((record.mode & 0o022) === 0),
+    );
+  }
   atHostStage("chrome-executable-metadata", () => trusted(chrome, false));
   atHostStage("apparmor-profile-metadata", () => trusted(profile, false));
   const query = (...args) => execute("/usr/bin/dpkg-query", args).trim();

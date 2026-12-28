@@ -165,4 +165,75 @@ final class StatusAreaProof: XCTestCase {
         let dockFailures = keyboardDockEvidence.filter { !$0.hidden || !$0.restored }
         XCTAssertTrue(dockFailures.isEmpty, "Keyboard navigation dock not hidden/restored: \(dockFailures)")
     }
+
+    func testNativeKeyboardRotationAndBackground() throws {
+        let app = XCUIApplication(bundleIdentifier: "net.xrapa.hrapanet")
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { device.orientation = .portrait }
+        app.launch()
+        XCTAssertTrue(app.buttons["История"].waitForExistence(timeout: 30))
+        verifyHistory(app)
+        app.buttons["Сегодня"].tap()
+        tap(app, control(app, "Посмотреть наблюдения"))
+        let label = "Задать вопрос о своей ночи"
+        let field = app.textFields.matching(NSPredicate(format: "label == %@ OR placeholderValue == %@", label, "Например: что изменилось?")).firstMatch
+        let tabs = ["Сегодня", "Запись", "История", "Динамика", "Настройки"]
+        let keyboard = app.keyboards.firstMatch
+        var failedStages: [String] = []
+        func checkDock(_ stage: String) {
+            var stable = 0
+            for _ in 0..<25 {
+                let expected = keyboard.exists ? tabs.allSatisfy { !app.buttons[$0].exists } : tabs.allSatisfy { app.buttons[$0].exists }
+                stable = expected ? stable + 1 : 0
+                if stable >= 2 { break }
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); attachment.name = stage; attachment.lifetime = .keepAlways; add(attachment)
+            print("Native lifecycle \(stage): keyboard=\(keyboard.exists), visible dock tabs=\(tabs.filter { app.buttons[$0].exists }.count), app size=\(app.frame.size)")
+            if stable < 2 { failedStages.append(stage) }
+        }
+        tap(app, field)
+        field.typeText("what changed")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
+        checkDock("portrait-focused")
+        device.orientation = .landscapeLeft
+        let wide = NSPredicate { _, _ in app.frame.width > app.frame.height }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: wide, object: nil)], timeout: 12), .completed)
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8), "Need real software keyboard retained during rotation; no landscape proof otherwise")
+        checkDock("landscape-after-rotation")
+        device.orientation = .portrait
+        let tall = NSPredicate { _, _ in app.frame.height > app.frame.width }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: tall, object: nil)], timeout: 12), .completed)
+        checkDock("portrait-after-rotation")
+        if !keyboard.exists { tap(app, field) }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
+        checkDock("portrait-before-background")
+        device.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        checkDock("portrait-after-background")
+        if !keyboard.exists { tap(app, field) }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
+        if !(String(describing: field.value ?? "").contains("what changed")) { field.typeText("what changed") }
+        let search = keyboard.buttons.matching(NSPredicate(format: "identifier == %@ OR label IN %@", "Search", ["Search", "Поиск", "Найти"])).firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        var stableSearch = 0
+        for _ in 0..<25 {
+            stableSearch = search.exists && search.isHittable ? stableSearch + 1 : 0
+            if stableSearch >= 2 { break }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        XCTAssertGreaterThanOrEqual(stableSearch, 2, "Native Search action is not hittable")
+        search.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        checkDock("portrait-search-dismissed")
+        XCTAssertTrue(text(app, "Для сравнения нужно не менее 7 сопоставимых прежних ночей").waitForExistence(timeout: 8))
+        try capture(app, "status-lifecycle-final")
+        XCTAssertEqual(evidence.count, 1)
+        XCTAssertTrue(evidence.allSatisfy { $0.center == 0 && $0.clock >= 200 && $0.icons >= 200 })
+        verifyHistory(app)
+        XCTAssertTrue(failedStages.isEmpty, "Dock state failures: \(failedStages)")
+    }
 }

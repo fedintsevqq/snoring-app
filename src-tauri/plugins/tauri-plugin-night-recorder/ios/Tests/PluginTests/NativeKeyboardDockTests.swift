@@ -23,4 +23,18 @@ final class NativeKeyboardDockTests: XCTestCase {
         XCTAssertFalse(NativeKeyboardDock.isDocked(CGRect(x: 325, y: 1076, width: 320, height: 290), in: window))
         XCTAssertTrue(NativeKeyboardDock.isDocked(CGRect(x: 0, y: 950, width: 1024, height: 416), in: window))
     }
+    @MainActor func testLandscapeDockedSideKeyboardButNotFloatingOrAccessory() {
+        let landscape = CGRect(x: 0, y: 0, width: 844, height: 390)
+        // Reproduced on the native iPhone 16e simulator during rotation:
+        // the software keyboard occupies the full-height right edge.
+        XCTAssertTrue(NativeKeyboardDock.isDocked(CGRect(x: 536, y: 0, width: 308, height: 390), in: landscape))
+        XCTAssertTrue(NativeKeyboardDock.isDocked(CGRect(x: 0, y: 0, width: 308, height: 390), in: landscape))
+        XCTAssertTrue(NativeKeyboardDock.isDocked(CGRect(x: 746, y: 20, width: 120, height: 350), in: landscape))
+        XCTAssertFalse(NativeKeyboardDock.isDocked(CGRect(x: 800, y: 0, width: 44, height: 390), in: landscape))
+        XCTAssertFalse(NativeKeyboardDock.isDocked(CGRect(x: 844, y: 0, width: 308, height: 390), in: landscape))
+        XCTAssertFalse(NativeKeyboardDock.isDocked(CGRect(x: 300, y: 0, width: 308, height: 390), in: landscape))
+        XCTAssertFalse(NativeKeyboardDock.isDocked(CGRect(x: 536, y: 50, width: 308, height: 250), in: landscape))
+        let portrait = CGRect(x: 0, y: 0, width: 390, height: 844)
+        XCTAssertFalse(NativeKeyboardDock.isDocked(CGRect(x: 200, y: 0, width: 190, height: 844), in: portrait))
+    }
 }

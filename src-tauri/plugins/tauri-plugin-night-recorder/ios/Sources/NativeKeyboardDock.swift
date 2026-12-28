@@ -28,14 +28,22 @@ import WebKit
 
     /// Use the owning window's bounds, not a WebView that may already have
     /// resized/panned. A small hardware-keyboard accessory or floating iPad
-    /// keyboard is not a full-width bottom obstruction.
+    /// keyboard is not a full-edge docked obstruction.
     static func isDocked(_ frame: CGRect, in bounds: CGRect) -> Bool {
         guard [frame.minX, frame.minY, frame.width, frame.height,
                bounds.minX, bounds.minY, bounds.width, bounds.height].allSatisfy({ $0.isFinite }),
               frame.width > 0, frame.height > 0, bounds.width > 0, bounds.height > 0 else { return false }
         let overlap = frame.intersection(bounds)
-        return !overlap.isNull && overlap.height > 80 &&
+        guard !overlap.isNull else { return false }
+        let bottom = overlap.height > 80 &&
             overlap.width >= bounds.width * 0.75 && overlap.maxY >= bounds.maxY - 2
+        // During rotation UIKit can retain a portrait software keyboard as
+        // a full-height obstruction at either landscape side. A bottom-only
+        // classifier would restore the dock over the focused field/accessory.
+        let landscapeSide = bounds.width > bounds.height && overlap.width > 80 &&
+            overlap.height >= bounds.height * 0.75 &&
+            (overlap.minX <= bounds.minX + 2 || overlap.maxX >= bounds.maxX - 2)
+        return bottom || landscapeSide
     }
 
     private func receive(_ notification: Notification) {

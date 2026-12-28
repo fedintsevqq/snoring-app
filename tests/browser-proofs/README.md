@@ -1,95 +1,141 @@
-# Synthetic lifecycle and print proof
+# Синтетическая проверка жизненного цикла браузера и печати
 
-**QA-only** Chromium fixture, no production route or app behavior change.
-The `Synthetic browser lifecycle and print proof` workflow runs only on
-`feat/mobile-local` after a change to this exact workflow or the reviewed
-`run-request.json` marker (manual dispatch is also branch-guarded). The marker
-pins the entire `src` Git tree, package/lock and TypeScript config to the
-reviewed d713 source; the runner verifies actual checkout commit, source pins
-and clean source/proof paths before any browser execution. An unrelated native
-QA-only commit can therefore reuse this source pin; it is not falsely labelled
-as the earlier commit. Updates to the marker require independent review. No training scripts, model weights, user recordings,
-accounts or health data, native permissions, real print dialogs, or actual
-file export. The fixture bundles the actual private-beta contribution and night
-print components plus their production styles using the project lock. Only the
-fixture runs; no pages or files are read from a live user browser.
+**Только QA:** сценарий Chromium не меняет производственные маршруты или
+поведение приложения. Процесс `Synthetic browser lifecycle and print proof`
+запускается только в `feat/mobile-local` после изменения этого процесса или
+проверенного маркера `run-request.json` (ручной запуск также ограничен веткой).
+Маркер привязывает всё Git-дерево `src`, пакет, lock-файл и конфигурацию
+TypeScript к проверенным исходникам d713. Перед запуском браузера проверяются
+фактический коммит, контрольные значения исходников и отсутствие локальных
+изменений в исходниках и файлах проверки. Поэтому отдельный коммит только для
+нативного QA может использовать ту же привязку без выдачи его за старый коммит.
+Изменение маркера требует независимого ревью. Не используются скрипты обучения,
+веса моделей, записи пользователей, учётные записи, сведения о здоровье,
+нативные разрешения, реальные окна печати или фактический экспорт файлов.
+Сценарий собирает действующие компоненты добровольного бета-участия и печати ночи
+с их производственными стилями и зафиксированными зависимостями проекта.
+Запускается только синтетический сценарий; данные или файлы пользовательского
+браузера не читаются.
 
-## Genuine restoration
+## Подлинное восстановление страницы
 
-Playwright 1.66.0 Chromium launches with `chromiumSandbox: true`. The only
-ignored default flag is `--disable-back-forward-cache`; this restores Chromium's
-normal feature behavior rather than forcing an entry eligible. Fresh isolated
-contexts block service workers, downloads and all non-loopback requests; the
-loopback fixture sets strict CSP including `connect-src 'none'`. Only localhost
-GET/HEAD, local blob playback and generated fixture assets are allowed.
+Playwright 1.66.0 запускает Chromium с `chromiumSandbox: true`. Единственный
+игнорируемый аргумент по умолчанию: `--disable-back-forward-cache`. Это возвращает
+обычное поведение Chromium, а не принудительно делает страницу пригодной для кэша.
+Изолированные контексты блокируют service workers, загрузки и все запросы,
+кроме обратного сетевого интерфейса (loopback). Сценарий задаёт строгую CSP,
+включая `connect-src 'none'`. Разрешены только локальные GET/HEAD-запросы,
+воспроизведение локального blob и созданные для проверки ресурсы.
 
-Two separate contexts test reviewed preview/consent and one-time key lifecycle.
-The component receives one second of synthetic silence via the existing callback;
-playback is muted and awaited through the actual media `ended` state. The actual
-component encrypts that synthetic clip locally, but the injected save callback
-only increments a synthetic counter and discards the blob. No archive is written.
+Два независимых контекста проверяют предварительное прослушивание, согласие
+и жизненный цикл одноразового ключа. Компонент получает одну секунду синтетической
+тишины через действующую функцию обратного вызова. Воспроизведение отключено
+по громкости; проверяется фактическое состояние медиа `ended`. Действующий
+компонент локально шифрует синтетический фрагмент, но подставленная функция
+сохранения лишь увеличивает синтетический счётчик и удаляет blob. Архив
+не записывается.
 
-Navigate to a separate same-origin document, then actual `goBack`. PASS requires
-same document sentinel and genuine `pagehide.persisted` and `pageshow.persisted`
-true; a new document, absent event or cache eviction is BLOCKED, never PASS.
-The later observer checks that preview, consent, label and key were cleared
-synchronously on pagehide, and remain cleared after pageshow; prior saved receipt
-presence is preserved only in the key scenario. URL revocation is observed by
-forwarding the original native method. No actual key, receipt ID, token, blob URL,
-audio or page screenshot is saved. Diagnostic reasons are bounded Chromium reason
-codes only. Never dispatch fake lifecycle events or weaken cache/safety settings
-to produce a passing result.
+Выполняется переход к отдельному документу того же origin, затем фактический
+`goBack`. PASS требует того же маркера документа и подлинных событий
+`pagehide.persisted` и `pageshow.persisted` со значением true. Новый документ,
+отсутствие события или вытеснение из кэша означают BLOCKED, а не PASS.
+Затем проверяется, что предварительное прослушивание, согласие, метка и ключ
+очищены синхронно при pagehide и остаются очищенными при pageshow. Наличие
+ранее сохранённого подтверждения сохраняется только в сценарии ключа.
+Отзыв URL наблюдается через вызов исходного нативного метода. Фактические
+ключи, идентификаторы подтверждений, токены, blob URL, аудио и скриншоты
+страниц не сохраняются. Диагностические причины ограничены фиксированными
+кодами Chromium. Запрещены искусственная отправка событий жизненного цикла
+и ослабление настроек кэша или защиты ради PASS.
 
-## Print PDF
+## Печать PDF
 
-Synthetic repeated civil hour in `America/New_York` exercises actual `PrintNightReportButton`.
-A no-op `window.print` guard prevents the OS dialog, while Chromium renders the
-actual print CSS and generates an A4 PDF **in memory only**. At 320 and 1280 CSS
-viewport widths, period/import and the 60-second rhythm interval must preserve
-both offsets, source-zone uncertainty and medical limitations. Poppler verifies
-exact extracted text, no synthetic private markers, and all word bounding boxes
-within physical page bounds. This checks text/word geometry, not all visual
-properties (e.g. overlapping words); does not claim native print or iOS/Android
-WebView evidence. No PDF, trace, screenshot, archive or raw data is uploaded.
+Синтетическая повторяющаяся гражданская дата и час в `America/New_York`
+проверяют действующий `PrintNightReportButton`. Подставленная пустая функция
+`window.print` предотвращает диалог ОС; Chromium применяет действующую CSS
+печати и создаёт PDF формата A4 **только в памяти**. При ширине области
+просмотра 320 и 1280 CSS-пикселей период, импорт и 60-секундный интервал
+ритма должны сохранять оба смещения времени, неопределённость зоны источника
+и медицинские ограничения. Poppler проверяет точный извлечённый текст,
+отсутствие синтетических приватных меток и положение всех слов в границах
+физических страниц. Это проверка текста и геометрии слов, а не всех визуальных
+свойств (например, перекрытия слов). Она не подтверждает нативную печать или
+работу iOS/Android WebView. PDF, трассировка, скриншот, архив и необработанные
+данные не выгружаются.
 
-Only `.qa/browser-lifecycle-print-proof/summary.json` is uploaded, with Boolean
-checks, bounded counts, fixed status and reason codes. Any FAIL or BLOCKED exits
-nonzero. Browser dependencies use pinned Playwright and project lock. No retry
-or `continue-on-error` suppression; use separate native QA for real devices.
+Выгружается только `.qa/browser-lifecycle-print-proof/summary.json` с
+булевыми проверками, ограниченными счётчиками, фиксированными статусами и
+кодами причин. Любой FAIL или BLOCKED завершается ненулевым кодом.
+Браузерные зависимости используют зафиксированные Playwright и lock-файл
+проекта. Нет повторных попыток или подавления ошибки через `continue-on-error`;
+для реальных устройств нужен отдельный нативный QA.
 
-## R3 diagnostic-only follow-up
+## R3: уточнение диагностики запуска
 
-The first hosted run was BLOCKED at Chromium launch after successful source pin,
-fixture bundle, loopback and official browser installation. No browser case ran.
-R3 preserves all launch options, checks and sandbox protection. A fixed diagnostic
-category may distinguish explicit sandbox, executable/dependency, timeout and process
-exit errors; unknown stays unknown. It never writes raw error text, stack, paths,
-command lines or environment contents. Classification is a routing hint, not proof
-of the underlying host cause. Any supported host/browser setup change requires
-separate review; no weakening of the sandbox or OS security policy to obtain PASS.
+Первый прогон в GitHub Actions завершился BLOCKED на запуске Chromium после
+успешной проверки исходников, сборки сценария, loopback и установки официального
+браузера. Ни один браузерный сценарий не выполнен. R3 сохраняет все параметры
+запуска, проверки и защиту песочницы. Фиксированный код может различать явные
+ошибки песочницы, исполняемого файла, зависимостей, тайм-ауты и завершение
+процесса; неизвестная ошибка остаётся неизвестной. Не записываются исходный
+текст ошибки, стек, пути, командные строки или содержимое окружения.
+Категория указывает направление диагностики, но не доказывает первопричину.
+Изменение поддерживаемого окружения или браузера требует отдельного ревью;
+ослаблять песочницу или политики ОС ради PASS запрещено.
 
-## R4 official Chrome Stable host route
+## R4: официальный Chrome Stable
 
-The R3 hosted run reported `sandbox-unavailable` before any browser cases. R4
-uses Playwright's documented `channel: "chrome"` with the preinstalled official
-Chrome Stable. It does not install a different browser. Source pin checks precede
-a read-only host gate: Linux non-root process, root-owned non-writable executable
-and parents, installed `google-chrome-stable` package/ownership and exact version,
-root-owned package-owned existing Ubuntu `/etc/apparmor.d/chrome` profile with the
-exact executable and `userns` rule, enabled AppArmor and system userns restriction,
-and the actually loaded profile. If necessary the hosted runner reads the kernel
-profile list using a fixed read-only command. No sysctl or profile changes.
+Прогон R3 сообщил `sandbox-unavailable` до запуска браузерных сценариев.
+R4 использует документированный Playwright-канал `channel: "chrome"` с
+предустановленным официальным Chrome Stable; другой браузер не устанавливается.
+После проверки исходников выполняется проверка окружения только на чтение:
+Linux, процесс без root, исполняемый файл и его родительские каталоги
+принадлежат root и недоступны на запись другим пользователям; пакет
+`google-chrome-stable` установлен, владеет файлом, версия точна. Существующий
+профиль Ubuntu `/etc/apparmor.d/chrome` принадлежит root и своему пакету,
+содержит точный путь к исполняемому файлу и правило `userns`. AppArmor
+и системное ограничение userns включены, профиль фактически загружен. При
+необходимости GitHub Actions читает список профилей ядра фиксированной
+командой без изменений. Настройки sysctl и профили не меняются.
 
-After launch with the same sandbox options, the actual browser version must
-match the package binary. A separate fresh context checks Chrome's internal
-`chrome://sandbox` adequacy indicator; only Boolean proof is retained. The official
-Chrome implementation requires first-layer and seccomp-BPF protection for that
-indicator. The sandbox proof is mandatory before any of the four existing
-synthetic BFCache/PDF cases, whose assertions are unchanged. Any missing host
-prerequisite, launch or runtime sandbox confirmation is BLOCKED, never a fallback.
+После запуска с прежними параметрами песочницы версия фактического браузера
+должна совпадать с версией исполняемого файла пакета. Отдельный свежий
+контекст проверяет внутренний индикатор Chrome `chrome://sandbox`; сохраняется
+только булевый результат. Официальная реализация Chrome требует для этого
+индикатора защиту первого уровня и seccomp-BPF. Подтверждение песочницы
+обязательно до всех четырёх существующих сценариев BFCache/PDF; их критерии
+не меняются. Отсутствие любого требования окружения, запуска или подтверждения
+песочницы означает BLOCKED, без запасного маршрута.
 
-Primary references: [Ubuntu 24.04 release notes](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions),
+Первоисточники: [Ubuntu 24.04 release notes](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions),
 [Chromium AppArmor guidance](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md),
 [Chromium sandbox status implementation](https://chromium.googlesource.com/chromium/src/+/main/chrome/browser/ui/webui/sandbox/sandbox_internals_ui.cc),
-[Playwright browsers](https://playwright.dev/docs/browsers). Host availability is
-only proven by the actual workflow run.
+[Playwright browsers](https://playwright.dev/docs/browsers).
+Доступность окружения подтверждает только реальный прогон процесса.
+
+## R5: код стадии отказа без изменения критериев
+
+В прогоне GitHub Actions 52230961368 проверка исходников и 14 синтетических
+тестов прошли, а фактическая проверка завершилась BLOCKED с причиной
+`chrome-stable-preflight`. Браузер не запускался; выполнено 0 из 4 сценариев.
+
+Теперь в `diagnostic` записывается ровно один фиксированный код первой
+непройденной стадии из закрытого списка:
+
+- `platform-uid`, `trusted-parent-metadata`, `chrome-executable-metadata`,
+  `apparmor-profile-metadata` — требования к ОС, процессу, владению и правам.
+- `chrome-package-ownership`, `chrome-package-version`,
+  `apparmor-profile-ownership`, `apparmor-profile-policy`,
+  `apparmor-profile-checksum` — проверка пакетов и профильной конфигурации.
+- `apparmor-enabled`, `apparmor-userns-restriction`,
+  `apparmor-loaded-profile-read`, `apparmor-loaded-profile-mode`,
+  `chrome-binary-version` — состояние защиты и версия браузера.
+- `unknown` — ошибка вне известных стадий.
+
+Исходный объект ошибки отбрасывается без чтения текста, стека, путей,
+командных строк и переменных окружения. Код не является доказательством
+первопричины. Если пакет объявляет MD5 конфигурационного файла, проверка
+контрольной суммы остаётся обязательной; поведение при отсутствии объявления
+не изменено. Все проверки R4, их порядок и четыре сценария остаются прежними.
+Используются только чтение и фиксированные команды; обходов, ослабления
+защиты и автоматического повторного запуска нет.

@@ -20,6 +20,39 @@ const require = (condition) => {
   if (!condition) throw new Error("chrome-stable-host-unverified");
 };
 
+// Only fixed, internally assigned stage codes may enter the public summary.
+const hostStages = new Set([
+  "platform-uid",
+  "trusted-parent-metadata",
+  "chrome-executable-metadata",
+  "apparmor-profile-metadata",
+  "chrome-package-ownership",
+  "chrome-package-version",
+  "apparmor-profile-ownership",
+  "apparmor-profile-policy",
+  "apparmor-profile-checksum",
+  "apparmor-enabled",
+  "apparmor-userns-restriction",
+  "apparmor-loaded-profile-read",
+  "apparmor-loaded-profile-mode",
+  "chrome-binary-version",
+]);
+const hostFailureStages = new WeakMap();
+function atHostStage(stage, action) {
+  try {
+    return action();
+  } catch {
+    // Drop the original error entirely: it may contain paths or environment.
+    const failure = new Error("chrome-stable-host-unverified");
+    hostFailureStages.set(failure, stage);
+    throw failure;
+  }
+}
+export function chromeStableHostDiagnostic(error) {
+  const stage = hostFailureStages.get(error);
+  return hostStages.has(stage) ? stage : "unknown";
+}
+
 // Injectable only for deterministic tests; real caller always uses fixed paths
 // and fixed executable argv. There is no shell or environment override.
 export function verifyChromeStableHost({
@@ -32,6 +65,7 @@ export function verifyChromeStableHost({
       encoding: "utf8",
       timeout: 10000,
       maxBuffer: 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
     }),
   hosted = process.env.GITHUB_ACTIONS === "true",
 } = {}) {
@@ -43,62 +77,93 @@ export function verifyChromeStableHost({
         (directory ? record.isDirectory() : record.isFile()),
     );
   };
-  require(platform === "linux" && Number.isInteger(uid) && uid > 0);
-  for (const dir of dirs) trusted(dir, true);
-  trusted(chrome, false);
-  trusted(profile, false);
+  atHostStage("platform-uid", () =>
+    require(platform === "linux" && Number.isInteger(uid) && uid > 0),
+  );
+  atHostStage("trusted-parent-metadata", () => {
+    for (const dir of dirs) trusted(dir, true);
+  });
+  atHostStage("chrome-executable-metadata", () => trusted(chrome, false));
+  atHostStage("apparmor-profile-metadata", () => trusted(profile, false));
   const query = (...args) => execute("/usr/bin/dpkg-query", args).trim();
-  require(query("-S", chrome) === `${packageName}: ${chrome}`);
-  const [status, packageVersion] = query(
-    "-W",
-    "-f=${db:Status-Status}\t${Version}",
-    packageName,
-  ).split("\t");
-  const version = versionFormat.exec(packageVersion ?? "")?.[1];
-  require(status === "installed" && !!version);
-  require(query("-S", profile) === `apparmor: ${profile}`);
-  const profileText = read(profile);
-  // The documented Ubuntu profile attaches to this exact executable. Accept the
-  // named and unnamed official forms; never accept an arbitrary path or fallback.
-  const policy = profileText.replace(/#[^\n]*/gu, "");
-  require(
-    /^\s*(?:profile\s+chrome\s+)?\/opt\/google\/chrome\/chrome\s+flags=\(unconfined\)\s*\{[^}]*^\s*userns\s*,\s*$/mu.test(
-      policy,
+  atHostStage("chrome-package-ownership", () =>
+    require(query("-S", chrome) === `${packageName}: ${chrome}`),
+  );
+  const { packageVersion, version } = atHostStage(
+    "chrome-package-version",
+    () => {
+      const [status, packageVersion] = query(
+        "-W",
+        "-f=${db:Status-Status}\t${Version}",
+        packageName,
+      ).split("\t");
+      const version = versionFormat.exec(packageVersion ?? "")?.[1];
+      require(status === "installed" && !!version);
+      return { packageVersion, version };
+    },
+  );
+  atHostStage("apparmor-profile-ownership", () =>
+    require(query("-S", profile) === `apparmor: ${profile}`),
+  );
+  const profileText = atHostStage("apparmor-profile-policy", () => {
+    const profileText = read(profile);
+    // The documented Ubuntu profile attaches to this exact executable. Accept the
+    // named and unnamed official forms; never accept an arbitrary path or fallback.
+    const policy = profileText.replace(/#[^\n]*/gu, "");
+    require(
+      /^\s*(?:profile\s+chrome\s+)?\/opt\/google\/chrome\/chrome\s+flags=\(unconfined\)\s*\{[^}]*^\s*userns\s*,\s*$/mu.test(
+        policy,
+      ),
+    );
+    require(!/\bdeny\s+userns\b/u.test(policy));
+    return profileText;
+  });
+  atHostStage("apparmor-profile-checksum", () => {
+    const conffiles = query("-W", "-f=${Conffiles}", "apparmor");
+    const checksum =
+      /^\s*\/etc\/apparmor\.d\/chrome\s+([0-9a-f]{32})(?:\s|$)/mu.exec(
+        conffiles,
+      )?.[1];
+    if (checksum)
+      require(createHash("md5").update(profileText).digest("hex") === checksum);
+  });
+  atHostStage("apparmor-enabled", () =>
+    require(read("/sys/module/apparmor/parameters/enabled").trim() === "Y"),
+  );
+  atHostStage("apparmor-userns-restriction", () =>
+    require(
+      read("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").trim() ===
+        "1",
     ),
   );
-  require(!/\bdeny\s+userns\b/u.test(policy));
-  const conffiles = query("-W", "-f=${Conffiles}", "apparmor");
-  const checksum =
-    /^\s*\/etc\/apparmor\.d\/chrome\s+([0-9a-f]{32})(?:\s|$)/mu.exec(
-      conffiles,
-    )?.[1];
-  if (checksum)
-    require(createHash("md5").update(profileText).digest("hex") === checksum);
-  require(read("/sys/module/apparmor/parameters/enabled").trim() === "Y");
-  require(
-    read("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").trim() ===
-      "1",
-  );
-  let loaded;
-  try {
-    loaded = read("/sys/kernel/security/apparmor/profiles");
-  } catch {
-    require(hosted);
-    // Existing kernel profile list, read-only on the authorized hosted job.
-    // Do not load, edit or disable a security profile to satisfy this gate.
-    loaded = execute("/usr/bin/sudo", [
-      "-n",
-      "/usr/bin/cat",
-      "/sys/kernel/security/apparmor/profiles",
-    ]);
-  }
-  const mode =
-    /^(?:chrome|\/opt\/google\/chrome\/chrome) \((enforce|unconfined)\)$/mu.exec(
-      loaded,
-    )?.[1];
-  require(!!mode);
+  const loaded = atHostStage("apparmor-loaded-profile-read", () => {
+    try {
+      return read("/sys/kernel/security/apparmor/profiles");
+    } catch {
+      require(hosted);
+      // Existing kernel profile list, read-only on the authorized hosted job.
+      // Do not load, edit or disable a security profile to satisfy this gate.
+      return execute("/usr/bin/sudo", [
+        "-n",
+        "/usr/bin/cat",
+        "/sys/kernel/security/apparmor/profiles",
+      ]);
+    }
+  });
+  const mode = atHostStage("apparmor-loaded-profile-mode", () => {
+    const mode =
+      /^(?:chrome|\/opt\/google\/chrome\/chrome) \((enforce|unconfined)\)$/mu.exec(
+        loaded,
+      )?.[1];
+    require(!!mode);
+    return mode;
+  });
   // Only after file, package, and profile provenance checks execute --version.
-  require(execute(chrome, ["--version"]).trim() === `Google Chrome ${version}`);
+  atHostStage("chrome-binary-version", () =>
+    require(
+      execute(chrome, ["--version"]).trim() === `Google Chrome ${version}`,
+    ),
+  );
   return {
     package: packageName,
     packageVersion,

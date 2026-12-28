@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { readAndVerifySourcePin } from "./source-pin.mjs";
 import {
+  chromeStableHostDiagnostic,
   verifyChromeStableHost,
   verifyActualSandbox,
 } from "./chrome-stable.mjs";
@@ -509,7 +510,9 @@ try {
     reason: setupStage,
     ...(setupStage === "chromium-launch"
       ? { diagnostic: chromiumLaunchDiagnostic(error) }
-      : {}),
+      : setupStage === "chrome-stable-preflight"
+        ? { diagnostic: chromeStableHostDiagnostic(error) }
+        : {}),
   });
 } finally {
   if (browser) await browser.close().catch(() => undefined);

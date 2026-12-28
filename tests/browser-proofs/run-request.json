@@ -1,6 +1,6 @@
 {
   "schema": "synthetic-browser-proof-request/1",
-  "request": "stable-57aeb48-sandbox-proof",
+  "request": "stable-dc5b87bd-preflight-diagnostic",
   "reviewedSourceCommit": "d713811d5998735d54426d14d5b99badd7d842f4",
   "sourceTree": "271867292364acc2a5a31c9fc0cfe8e230d2d937",
   "packageBlob": "c8269877d95ef9268103b9c17010bf7f58eda162",

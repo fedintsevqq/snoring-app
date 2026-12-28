@@ -1,0 +1,54 @@
+name: Synthetic browser lifecycle and print proof
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/mobile-local]
+    paths:
+      - ".github/workflows/browser-lifecycle-print-proof.yml"
+      - "tests/browser-proofs/run-request.json"
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    if: github.repository == 'fedintsevqq/snoring-app' && github.ref == 'refs/heads/feat/mobile-local' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Verify authorized QA ref and exact source tree before dependencies
+        run: node tests/browser-proofs/source-pin.mjs
+      - name: Install locked source dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+      - name: Verify source guard and pure evidence checks
+        run: |
+          node node_modules/prettier/bin/prettier.cjs --check tests/browser-proofs/* .github/workflows/browser-lifecycle-print-proof.yml
+          node --test tests/browser-proofs/evidence.test.mjs tests/browser-proofs/contract.test.mjs
+      - name: Install isolated pinned browser tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser-proof-playwright" --no-save --package-lock=false --ignore-scripts playwright@1.66.0
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/browser-proof-playwright/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Install Chromium and PDF text inspection
+        run: |
+          node "$PLAYWRIGHT_MODULE/cli.js" install --with-deps chromium
+          sudo apt-get install -y poppler-utils
+      - name: Actual synthetic browser proof (no native printing or training)
+        run: node tests/browser-proofs/run.mjs
+      - name: Upload only bounded synthetic Boolean and status summary
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: synthetic-browser-lifecycle-print-summary
+          path: .qa/browser-lifecycle-print-proof/summary.json
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,53 @@
+name: iOS native keyboard proof (synthetic only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runtime:
+        description: Explicit installed iOS 26 runtime identifier (calibrated iPhone 16e only)
+        default: com.apple.CoreSimulator.SimRuntime.iOS-26-3-1
+        type: string
+        required: true
+
+  push:
+    branches: [feat/mobile-local]
+    paths:
+      - ".github/workflows/ios-native-proof.yml"
+      - "tests/ios/hosted/trigger-d713811.json"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native-proof:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Require authorized QA branch
+        run: |
+          test "$GITHUB_REPOSITORY" = fedintsevqq/snoring-app
+          test "$GITHUB_REF" = refs/heads/feat/mobile-local
+          test "$GITHUB_EVENT_NAME" = push || test "$GITHUB_EVENT_NAME" = workflow_dispatch
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch and verify exact candidate archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tests/ios/hosted/fetch-candidate.sh
+      - name: Run dedicated synthetic native proof
+        env:
+          IOS_RUNTIME: ${{ inputs.runtime || 'com.apple.CoreSimulator.SimRuntime.iOS-26-3-1' }}
+        run: bash tests/ios/hosted/run-proof.sh
+      - name: Preserve synthetic proof receipts and XCResult (including failures)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-native-keyboard-proof-d713811
+          path: |
+            ${{ runner.temp }}/ios-native-proof/evidence/*.json
+            ${{ runner.temp }}/ios-native-proof/evidence/*.log
+            ${{ runner.temp }}/ios-native-proof/evidence/*.xcresult
+          if-no-files-found: error
+          retention-days: 7

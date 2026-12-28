@@ -37,4 +37,68 @@ final class NativeKeyboardDockTests: XCTestCase {
         let portrait = CGRect(x: 0, y: 0, width: 390, height: 844)
         XCTAssertFalse(NativeKeyboardDock.isDocked(CGRect(x: 200, y: 0, width: 190, height: 844), in: portrait))
     }
+
+    @MainActor func testPhoneRetainsDockedSessionAcrossAmbiguousLandscapeFrames() {
+        var state = NativeKeyboardDock.VisibilityState()
+        let portrait = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let landscape = CGRect(x: 0, y: 0, width: 844, height: 390)
+        let portraitDock = CGRect(x: 0, y: 470, width: 390, height: 374)
+        let stalePortraitFrame = NativeKeyboardDock.geometry(portraitDock, in: landscape, guide: nil)
+        XCTAssertEqual(stalePortraitFrame, .ambiguous)
+        XCTAssertTrue(state.apply(.willShow, geometry: NativeKeyboardDock.geometry(portraitDock, in: portrait, guide: nil), isPhone: true))
+        XCTAssertTrue(state.apply(.frameWillChange, geometry: stalePortraitFrame, isPhone: true))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: stalePortraitFrame, isPhone: true))
+        // Do not assume the runtime's screen-coordinate end frame is exact:
+        // the window-local layout guide can independently confirm obstruction.
+        let landscapeDock = CGRect(x: 0, y: 210, width: 844, height: 180)
+        XCTAssertEqual(NativeKeyboardDock.geometry(portraitDock, in: landscape, guide: landscapeDock), .docked)
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: .docked, isPhone: true))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: NativeKeyboardDock.geometry(portraitDock, in: portrait, guide: nil), isPhone: true))
+        XCTAssertTrue(state.apply(.willHide, geometry: .ambiguous, isPhone: true))
+        XCTAssertFalse(state.apply(.didHide, geometry: .clear, isPhone: true))
+    }
+
+    @MainActor func testPhoneRestoresForAccessoryClearFrameAndResumeEvenWithoutDidHide() {
+        var state = NativeKeyboardDock.VisibilityState()
+        let bounds = CGRect(x: 0, y: 0, width: 844, height: 390)
+        let accessory = CGRect(x: 0, y: 346, width: 844, height: 44)
+        let clear = CGRect(x: 0, y: 390, width: 844, height: 180)
+        XCTAssertEqual(NativeKeyboardDock.geometry(accessory, in: bounds, guide: nil), .accessory)
+        XCTAssertEqual(NativeKeyboardDock.geometry(clear, in: bounds, guide: nil), .clear)
+        let staleGuide = CGRect(x: 0, y: 210, width: 844, height: 180)
+        XCTAssertEqual(NativeKeyboardDock.geometry(accessory, in: bounds, guide: staleGuide), .accessory)
+        XCTAssertEqual(NativeKeyboardDock.geometry(clear, in: bounds, guide: staleGuide), .clear)
+        XCTAssertEqual(NativeKeyboardDock.geometry(.zero, in: bounds, guide: nil), .ambiguous)
+        XCTAssertEqual(NativeKeyboardDock.geometry(CGRect(x: CGFloat.nan, y: 0, width: 844, height: 180), in: bounds, guide: nil), .ambiguous)
+        // Hardware keyboard accessory alone is not a software keyboard.
+        XCTAssertFalse(state.apply(.frameDidChange, geometry: .accessory, isPhone: true))
+        XCTAssertFalse(state.apply(.frameDidChange, geometry: .ambiguous, isPhone: true))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: .docked, isPhone: true))
+        XCTAssertTrue(state.apply(.frameWillChange, geometry: .accessory, isPhone: true))
+        XCTAssertFalse(state.apply(.frameDidChange, geometry: .accessory, isPhone: true))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: .docked, isPhone: true))
+        XCTAssertFalse(state.apply(.frameDidChange, geometry: .clear, isPhone: true))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: .docked, isPhone: true))
+        XCTAssertTrue(state.apply(.willHide, geometry: .ambiguous, isPhone: true))
+        XCTAssertTrue(state.apply(.frameWillChange, geometry: .docked, isPhone: true))
+        XCTAssertFalse(state.apply(.frameDidChange, geometry: .ambiguous, isPhone: true))
+        XCTAssertTrue(state.apply(.willShow, geometry: .docked, isPhone: true))
+        XCTAssertTrue(state.apply(.willHide, geometry: .ambiguous, isPhone: true))
+        XCTAssertTrue(state.apply(.willShow, geometry: .docked, isPhone: true))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: .ambiguous, isPhone: true))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: .docked, isPhone: true))
+        XCTAssertFalse(state.apply(.resume, geometry: .clear, isPhone: true))
+        XCTAssertTrue(state.apply(.resume, geometry: .docked, isPhone: true))
+        XCTAssertFalse(state.apply(.didHide, geometry: .docked, isPhone: true))
+    }
+
+    @MainActor func testIPadFloatingFrameStillRestoresDock() {
+        var state = NativeKeyboardDock.VisibilityState()
+        let bounds = CGRect(x: 0, y: 0, width: 1024, height: 1366)
+        let docked = CGRect(x: 0, y: 950, width: 1024, height: 416)
+        let floating = CGRect(x: 325, y: 800, width: 320, height: 290)
+        XCTAssertTrue(state.apply(.frameWillChange, geometry: NativeKeyboardDock.geometry(docked, in: bounds, guide: nil), isPhone: false))
+        XCTAssertTrue(state.apply(.frameWillChange, geometry: .ambiguous, isPhone: false))
+        XCTAssertFalse(state.apply(.frameDidChange, geometry: NativeKeyboardDock.geometry(floating, in: bounds, guide: nil), isPhone: false))
+    }
 }

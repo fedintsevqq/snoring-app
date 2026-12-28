@@ -67,7 +67,6 @@ import { nightClockLabel, nightTimelineTime } from "@/lib/audio-timeline";
 import { recordingDurationMetric } from "@/lib/recording-duration-display";
 import { MobileTabBar } from "@/components/MobileTabBar";
 import { bindNativeAndroidIme } from "./native-android-ime";
-import { bindNativeIosStatusArea } from "./native-ios-status-area";
 import { JournalFactorIcon } from "@/components/JournalFactorIcon";
 import { AuroraBrandMark, AuroraIcon } from "@/components/AuroraIcon";
 import { MobileNightRecorder } from "@/components/MobileNightRecorder";
@@ -367,12 +366,6 @@ export default function Home() {
     const root = document.getElementById("home");
     if (root) return bindNativeAndroidIme(root);
   }, [nativeAndroid]);
-  useEffect(() => {
-    if (nativeMobile && !nativeAndroid) {
-      const root = document.getElementById("home");
-      if (root) return bindNativeIosStatusArea(root);
-    }
-  }, [nativeMobile, nativeAndroid]);
   const desktopNativeServices = isTauri() && !nativeMobile;
   const macNativeServices = usesMacNativeServices(
     isTauri() && !nativeMobile,
@@ -455,8 +448,8 @@ export default function Home() {
   const [selectedNight, setSelectedNight] = useState<Recording | null>(null);
   const [playerUrl, setPlayerUrl] = useState<string | null>(null);
   const [audioReadStatus, setAudioReadStatus] = useState<
-    "loading" | "available" | "unreadable" | "empty" | "partial"
-  >("loading");
+    "idle" | "loading" | "available" | "unreadable" | "empty" | "partial"
+  >("idle");
   const [journalNight, setJournalNight] = useState<Recording | null>(null);
   const [skippedCheckInNight, setSkippedCheckInNight] = useState<string | null>(
     null,
@@ -538,6 +531,7 @@ export default function Home() {
   const previousUrlRef = useRef<string | null>(null);
   const selectedNightRef = useRef<Recording | null>(null);
   const openNightRequestRef = useRef(0);
+  const audioPreparationRef = useRef<number | null>(null);
   const refreshRequestRef = useRef(0);
 
   useEffect(() => {
@@ -1944,12 +1938,34 @@ export default function Home() {
     setSelectedNight(null);
   };
 
-  const openNight = async (night: Recording) => {
-    setAudioReadStatus("loading");
+  const openNight = (night: Recording) => {
     if (selectedNightRef.current) pauseAudioPlayback();
-    const requestId = ++openNightRequestRef.current;
+    ++openNightRequestRef.current;
     selectedNightRef.current = night;
     setSelectedNight(night);
+    // Opening the timeline, diary or contribution preview needs metadata only.
+    // Whole-night playback remains an explicit, potentially large allocation.
+    setAudioReadStatus("idle");
+  };
+
+  const loadNightAudio = async () => {
+    const night = selectedNightRef.current;
+    if (!night || audioReadStatus === "loading" || previousUrlRef.current)
+      return;
+    if (audioPreparationRef.current !== null) {
+      // Closing a modal invalidates publication, not the underlying IDB read.
+      // Keep that allocation exclusive until it settles, including a reopen.
+      if (audioPreparationRef.current !== openNightRequestRef.current) {
+        setNotice({
+          text: "Предыдущая подготовка аудио ещё завершается. Повторите запрос чуть позже.",
+          tone: "info",
+        });
+      }
+      return;
+    }
+    const requestId = ++openNightRequestRef.current;
+    audioPreparationRef.current = requestId;
+    setAudioReadStatus("loading");
     try {
       const result = await exportRecording(night.id);
       if (requestId !== openNightRequestRef.current) return;
@@ -1972,6 +1988,9 @@ export default function Home() {
         text: "Не удалось прочитать сохранённые аудиофрагменты. Метаданные сохранены; запись можно оставить в истории.",
         tone: "error",
       });
+    } finally {
+      if (audioPreparationRef.current === requestId)
+        audioPreparationRef.current = null;
     }
   };
 
@@ -4338,6 +4357,7 @@ export default function Home() {
           audioReadStatus={audioReadStatus}
           audioRef={audioRef}
           onClose={pauseAudioPlayback}
+          onLoadAudio={() => void loadNightAudio()}
           onDownload={() => downloadNight(selectedNight)}
           onJournal={() => {
             setJournalNight(selectedNight);
@@ -5525,6 +5545,7 @@ function NightDetail({
   audioReadStatus,
   audioRef,
   onClose,
+  onLoadAudio,
   onDownload,
   onJournal,
   onSaveReview,
@@ -5538,9 +5559,11 @@ function NightDetail({
   journal?: NightJournal;
   cardio?: { row?: CardioRow; insights: string[] };
   url: string | null;
-  audioReadStatus: "loading" | "available" | "unreadable" | "empty" | "partial";
+  audioReadStatus:
+    "idle" | "loading" | "available" | "unreadable" | "empty" | "partial";
   audioRef: React.RefObject<HTMLAudioElement | null>;
   onClose: () => void;
+  onLoadAudio: () => void;
   onDownload: () => void;
   onJournal: () => void;
   onSaveReview: (
@@ -6065,10 +6088,21 @@ function NightDetail({
                   ? "Не удалось прочитать сохранённые аудиофрагменты. Метаданные сохранены."
                   : audioReadStatus === "partial"
                     ? "Аудиофрагменты не совпадают с метаданными. Прослушивание по таймлайну отключено, чтобы не смещать время событий. Доступные фрагменты можно скачать отдельно."
-                    : audioReadStatus === "loading" && night.size
+                    : audioReadStatus === "loading"
                       ? "Проверяем доступность аудиофрагментов…"
-                      : "Аудиофайл этой ночи отсутствует. Сохранённые показатели и дневник остаются доступны."}
+                      : audioReadStatus === "idle"
+                        ? "Аудио ещё не загружено. Подготовка всей записи может потребовать много памяти; показатели и дневник доступны без неё."
+                        : "Аудиофайл этой ночи отсутствует. Сохранённые показатели и дневник остаются доступны."}
               </p>
+              {audioReadStatus === "idle" && (
+                <button
+                  type="button"
+                  className="button-primary small"
+                  onClick={onLoadAudio}
+                >
+                  <Play size={16} /> Подготовить аудио
+                </button>
+              )}
               <button
                 type="button"
                 className="button-primary small"
@@ -6441,7 +6475,9 @@ function NightDetail({
         <div className="night-cardio-groups">
           <NightQualityPassportPanel
             night={night}
-            audioReadStatus={audioReadStatus}
+            audioReadStatus={
+              audioReadStatus === "idle" ? undefined : audioReadStatus
+            }
           />
           <ClinicalScreeningPanel
             night={night}
@@ -6654,7 +6690,10 @@ function NightDetail({
           <button
             type="button"
             className="outline-button"
-            disabled={!night.size && audioReadStatus !== "partial"}
+            disabled={
+              audioReadStatus === "loading" ||
+              (!night.size && audioReadStatus !== "partial")
+            }
             onClick={onDownload}
           >
             <Download size={14} />{" "}

@@ -26,10 +26,12 @@ Object.defineProperty(globalThis, "navigator", {
 let ui: typeof import("@testing-library/react");
 let PrintNightReportButton: typeof import("../src/app/night-print-report").PrintNightReportButton;
 let CardioReport: typeof import("../src/components/CardioReport").CardioReport;
+let NightCardio: typeof import("../src/components/CardioReport").NightCardio;
 before(async () => {
   ui = await import("@testing-library/react");
   ({ PrintNightReportButton } = await import("../src/app/night-print-report"));
-  ({ CardioReport } = await import("../src/components/CardioReport"));
+  ({ CardioReport, NightCardio } =
+    await import("../src/components/CardioReport"));
 });
 afterEach(() => {
   ui.cleanup();
@@ -146,6 +148,75 @@ test("macOS cardio portal survives asynchronous native panel launch and selects 
   assert.equal(button.disabled, false);
   assert.ok(
     document.querySelector(".doctor-report[data-native-print-selected]"),
+  );
+});
+
+test("cardio UI and native print distinguish personal reference from clinical norms and observed time association", async () => {
+  platform(true, "MacIntel", "Macintosh");
+  const commands: string[] = [];
+  mockIPC((command) => {
+    commands.push(command);
+    return null;
+  });
+  dom.window.print = () => {
+    throw new Error("unexpected browser print");
+  };
+  ui.render(
+    <>
+      <NightCardio onJournal={() => {}} />
+      <CardioReport
+        recordings={[
+          {
+            ...row,
+            abpm: {
+              sleepStart: row.startedAt,
+              sleepEnd: now,
+              readings: [
+                { timestamp: row.startedAt + 30_000, sys: 120, dia: 80 },
+              ],
+            },
+          },
+        ]}
+        journals={{}}
+        now={now}
+      />
+    </>,
+  );
+  const night = document.querySelector(".wearable-correlation");
+  const trend = document.querySelector(".trend-card");
+  assert.ok(night && trend);
+  for (const section of [night, trend]) {
+    const text = section.textContent ?? "";
+    assert.match(text, /[Лл]ичный ориентир/);
+    assert.match(text, /не медицинская норма/);
+    assert.match(
+      text,
+      /Пропущенные ответы и измерения не означают отсутствия симптомов/,
+    );
+    assert.doesNotMatch(
+      text,
+      /личная норма|ночь \/ норма|реакция после всхрапа/i,
+    );
+  }
+  ui.fireEvent.click(
+    ui.screen.getByRole("button", { name: /Отчёт для врача/ }),
+  );
+  await ui.waitFor(() => assert.deepEqual(commands, ["plugin:webview|print"]));
+  const report = document.querySelector(
+    ".doctor-report[data-native-print-selected]",
+  );
+  assert.ok(report);
+  const text = report.textContent ?? "";
+  assert.match(text, /личный ориентир/);
+  assert.match(text, /не медицинская норма/);
+  assert.match(
+    text,
+    /Пропущенные ответы и измерения не означают отсутствия симптомов/,
+  );
+  assert.match(text, /СМАД и сопоставление по времени после звуковой метки/);
+  assert.doesNotMatch(
+    text,
+    /личная норма|ночь \/ норма|реакция после всхрапа/i,
   );
 });
 

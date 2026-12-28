@@ -1,4 +1,5 @@
 import type { NightJournal, Recording } from "./recordings";
+import { isVoxNightAvailable } from "./vox-assistant";
 import {
   getValidSnoreEvents,
   getValidRespiratoryAcousticEvents,
@@ -133,7 +134,7 @@ function chooseNight(context: VoxContext): Recording | undefined {
   const completed = context.recordings.filter(
     (n) =>
       !!n.id &&
-      (n.status === "ready" || n.status === "interrupted") &&
+      isVoxNightAvailable(n) &&
       Number.isFinite(n.startedAt) &&
       n.startedAt > 0 &&
       n.startedAt <= context.asOf &&

@@ -5,7 +5,7 @@ import {
   VoxMedicalHelpPanel,
   VoxExplicitSafetyQaPanel,
 } from "./VoxMedicalHelpPanel";
-import { buildVoxBrief } from "@/lib/vox-assistant";
+import { buildVoxBrief, isVoxNightAvailable } from "@/lib/vox-assistant";
 import { getVoxSafetyResponse } from "@/lib/vox-safety";
 import { snoreAnalysisAttribution } from "@/lib/snore-analysis-attribution";
 import type { PassportSource } from "@/lib/night-quality-passport";
@@ -123,7 +123,6 @@ function VoxAssistantPanelDefault({
     () => buildVoxBrief(recordings, journals),
     [recordings, journals],
   );
-  const night = recordings.find((n) => n.id === brief.nightId);
   const [mountedAt] = useState(() => Date.now());
   const zone = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const ref = useRef<HTMLDivElement>(null);
@@ -169,13 +168,9 @@ function VoxAssistantPanelDefault({
   );
   const availableNight = (id: string | undefined | null) =>
     id
-      ? recordings.find(
-          (item) =>
-            item.id === id &&
-            (item.status === "ready" || item.status === "interrupted") &&
-            !item.recoveryPending,
-        )
+      ? recordings.find((item) => item.id === id && isVoxNightAvailable(item))
       : undefined;
+  const night = availableNight(brief.nightId);
   const actions = (answer?.actions ?? []).filter((action) => {
     if (action.id === "open-night") return !!availableNight(action.nightId);
     return !!onAction && (!action.nightId || !!availableNight(action.nightId));

@@ -169,3 +169,28 @@ test("question resolver is bounded exact semantic aliases, not an unrestricted c
   assert.equal(resolveVoxQuestion("night" + " ".repeat(300)), null);
   assert.equal(answerVoxQuestion(context, "What changed?").intent, "changes");
 });
+
+test("Vox never selects or reports a night until recovery completes", () => {
+  const pending: Recording = {
+    ...night,
+    id: "recovering",
+    startedAt: start + 3600000,
+    endedAt: start + 9 * 3600000,
+    status: "interrupted",
+    recoveryPending: true,
+  };
+  const ctx = { ...context, recordings: [pending, night] };
+  assert.equal(answerVoxQuestion(ctx, "night").nightId, night.id);
+  for (const q of VOX_QUESTIONS) {
+    const a = answerVoxQuestion({ ...ctx, nightId: pending.id }, q.id);
+    assert.equal(a.status, "empty");
+    assert.equal(a.nightId, null);
+    assert.deepEqual(a.evidence, []);
+    assert.ok(a.actions.every((action) => !action.nightId));
+  }
+  const done = { ...pending, recoveryPending: false };
+  assert.equal(
+    answerVoxQuestion({ ...ctx, recordings: [done, night] }, "night").nightId,
+    pending.id,
+  );
+});

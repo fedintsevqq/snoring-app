@@ -468,3 +468,82 @@ test("pagehide invalidates pending native request even if result arrives after p
   assert.ok(ui.screen.queryByText("Предпросмотр · ещё не сохранено") === null);
   assert.deepEqual(await storage.getHealthDeviceImports(night), []);
 });
+
+test("selected night crossing midnight and DST labels current device zone and preserves absolute repeated local readings", async () => {
+  const previous = process.env.TZ;
+  process.env.TZ = "Europe/Berlin"; // process-local test fixture, not device settings
+  try {
+    const startedAt = Date.parse("2024-10-26T21:30:00Z");
+    const endedAt = Date.parse("2024-10-27T03:30:00Z");
+    const first = Date.parse("2024-10-27T00:30:00Z");
+    const second = Date.parse("2024-10-27T01:30:00Z");
+    const selected = {
+      ...night,
+      id: "dst-night",
+      startedAt,
+      endedAt,
+      duration: (endedAt - startedAt) / 1000,
+    };
+    await storage.createRecording(selected);
+    let readCalls = 0;
+    const provider: HealthDeviceProvider = {
+      source: "apple-health",
+      availability: async () => "available",
+      read: async (w) => {
+        readCalls++;
+        assert.deepEqual(w, {
+          startMs: startedAt,
+          endMs: endedAt,
+          approximate: false,
+        });
+        return {
+          ...response,
+          samples: [first, second, endedAt].map((at) => ({
+            ...response.samples[0],
+            startMs: at,
+            endMs: at,
+          })),
+        };
+      },
+    };
+    ui.render(<HealthDeviceSync night={selected} provider={provider} />);
+    const button = await ui.screen.findByRole("button", {
+      name: "Прочитать данные за эту ночь",
+    });
+    assert.equal(readCalls, 0);
+    assert.ok(ui.screen.getByText(/Время устройства: Europe\/Berlin/));
+    assert.ok(ui.screen.getByText(/Часовой пояс источника не определяется/));
+    assert.ok(
+      ui.screen.getByText(
+        /26\.10\.2024, 23:30 GMT\+02:00.*27\.10\.2024, 04:30 GMT\+01:00/,
+      ),
+    );
+    ui.fireEvent.click(button);
+    await ui.screen.findByText("Предпросмотр · ещё не сохранено");
+    assert.equal(readCalls, 1);
+    assert.deepEqual(await storage.getHealthDeviceImports(selected), []);
+    assert.ok(
+      ui.screen.getByText(/Наблюдения с .*02:30 GMT\+02:00.*02:30 GMT\+01:00/),
+    );
+    assert.ok(ui.screen.getByText(/Выборка неполная/));
+    ui.fireEvent.click(
+      ui.screen.getByRole("button", { name: "Сохранить наблюдения" }),
+    );
+    await ui.screen.findByText(
+      "Наблюдения сохранены только на этом устройстве.",
+    );
+    const [saved] = await storage.getHealthDeviceImports(selected);
+    assert.deepEqual(saved.window, {
+      startMs: startedAt,
+      endMs: endedAt,
+      approximate: false,
+    });
+    assert.deepEqual(
+      saved.samples.map((sample) => sample.startMs),
+      [first, second],
+    );
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});

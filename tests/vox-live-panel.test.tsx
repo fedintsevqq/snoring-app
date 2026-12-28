@@ -200,3 +200,41 @@ test("answer stays tied to the asked night and never opens a replacement after d
   assert.equal(card.querySelector("[data-vox-action='open-night']"), null);
   assert.deepEqual(opened, []);
 });
+
+test("recovery-pending night never exposes a brief or question audio CTA", async () => {
+  const pending: Recording = {
+    ...night,
+    id: "recovering",
+    startedAt: start + 1000,
+    endedAt: start + 3601000,
+    recoveryPending: true,
+  };
+  const { card, view, opened, fireEvent } = await open([pending]);
+  assert.ok(!card.querySelector(".vox-link"));
+  assert.ok(!card.querySelector(".vox-facts"));
+  fireEvent.click(
+    card.querySelector<HTMLButtonElement>("[data-vox-intent='night']")!,
+  );
+  assert.ok(!card.querySelector("[data-vox-action='open-night']"));
+  assert.equal(opened.length, 0);
+  const { VoxAssistantPanel } = await ui;
+  view.rerender(
+    <VoxAssistantPanel
+      recordings={[{ ...pending, recoveryPending: false }]}
+      journals={{}}
+      onOpenNight={(row) => opened.push(row.id)}
+      asOf={start + 7200000}
+      timeZone="UTC"
+    />,
+  );
+  assert.ok(!card.querySelector("[data-vox-action='open-night']"));
+  fireEvent.click(
+    card.querySelector<HTMLButtonElement>("[data-vox-intent='night']")!,
+  );
+  const action = card.querySelector<HTMLButtonElement>(
+    "[data-vox-action='open-night']",
+  );
+  assert.ok(action);
+  fireEvent.click(action);
+  assert.deepEqual(opened, [pending.id]);
+});

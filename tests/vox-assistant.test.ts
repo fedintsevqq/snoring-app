@@ -163,3 +163,25 @@ test("Vox respects explicit unknown/negative over historical symptom and habit f
     /Обсудите их с врачом-сомнологом/,
   );
 });
+
+test("Vox excludes newest recovery-pending records and restores them after recovery", () => {
+  const pending: Recording = {
+    ...base,
+    id: "recovering",
+    startedAt: base.startedAt + 7200000,
+    endedAt: base.endedAt! + 7200000,
+    status: "interrupted",
+    recoveryPending: true,
+    snoreAnalysisStatus: "ready",
+    snoreEvents: [event],
+  };
+  assert.equal(buildVoxBrief([pending, base], {}).nightId, base.id);
+  const empty = buildVoxBrief([pending], {});
+  assert.equal(empty.status, "empty");
+  assert.equal(empty.nightId, null);
+  assert.deepEqual(empty.facts, []);
+  assert.equal(
+    buildVoxBrief([{ ...pending, recoveryPending: false }, base], {}).nightId,
+    pending.id,
+  );
+});

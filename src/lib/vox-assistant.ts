@@ -22,12 +22,20 @@ export type VoxBrief = {
 const disclaimer =
   "Вокс объясняет локальные акустические наблюдения и записи дневника. Это не диагноз, не оценка риска апноэ и не замена консультации врача.";
 
+/** A recovered/interrupted night becomes available only after recovery finishes. */
+export function isVoxNightAvailable(night: Recording): boolean {
+  return (
+    (night.status === "ready" || night.status === "interrupted") &&
+    !night.recoveryPending
+  );
+}
+
 export function buildVoxBrief(
   recordings: readonly Recording[],
   journals: Readonly<Record<string, NightJournal>>,
 ): VoxBrief {
   const night = recordings
-    .filter((n) => n.status === "ready" || n.status === "interrupted")
+    .filter(isVoxNightAvailable)
     .filter((n) => Number.isFinite(n.startedAt))
     .reduce<Recording | undefined>(
       (latest, n) => (!latest || n.startedAt > latest.startedAt ? n : latest),

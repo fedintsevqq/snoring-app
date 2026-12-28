@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { Recording } from "@/lib/recordings";
+import { healthDeviceClock } from "@/lib/health-device-time";
 import {
   getHealthDeviceImports,
   saveHealthDeviceImport,
@@ -33,11 +34,6 @@ const labels: Record<HealthDeviceKind, string> = {
   breathingDisturbances: "Показатель нарушений дыхания Apple (не AHI)",
   bloodPressure: "Артериальное давление",
 };
-const clock = (ms: number) =>
-  new Date(ms).toLocaleString("ru-RU", {
-    dateStyle: "short",
-    timeStyle: "short",
-  });
 type Props = {
   night: Recording;
   onSaved?: (summary: HealthDeviceSummary) => void | Promise<void>;
@@ -365,6 +361,7 @@ function SyncPanel({
       }
     }
   };
+  const displayClock = healthDeviceClock();
   const previewSummary = preview
     ? summarizeHealthDeviceImport({ ...preview, importedAt: 0 })
     : null;
@@ -375,8 +372,10 @@ function SyncPanel({
     >
       <h3>{sourceName} · данные выбранной ночи</h3>
       <p>
-        {clock(window.startMs)} – {clock(window.endMs)}
+        {displayClock.format(window.startMs)} –{" "}
+        {displayClock.format(window.endMs)}
       </p>
+      <p>{displayClock.label}</p>
       {window.approximate && (
         <p role="note">
           Время записи приблизительное или содержит перерыв. Сопоставление со
@@ -391,7 +390,7 @@ function SyncPanel({
       {summary && (
         <div aria-label="Сохранённые наблюдения">
           <h4>Сохранено из {sourceName}</h4>
-          <ObservationSummary summary={summary} />
+          <ObservationSummary summary={summary} clock={displayClock.format} />
           <p>
             При повторном сохранении будут заменены только данные этого
             источника.
@@ -486,7 +485,10 @@ function SyncPanel({
       {previewSummary && (
         <div aria-label="Предпросмотр наблюдений">
           <h4>Предпросмотр · ещё не сохранено</h4>
-          <ObservationSummary summary={previewSummary} />
+          <ObservationSummary
+            summary={previewSummary}
+            clock={displayClock.format}
+          />
           <div className="record-buttons">
             <button
               type="button"
@@ -516,7 +518,13 @@ function SyncPanel({
   );
 }
 
-function ObservationSummary({ summary }: { summary: HealthDeviceSummary }) {
+function ObservationSummary({
+  summary,
+  clock,
+}: {
+  summary: HealthDeviceSummary;
+  clock: (ms: number) => string;
+}) {
   return (
     <div>
       <p>

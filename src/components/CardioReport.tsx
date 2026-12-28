@@ -28,7 +28,7 @@ const disclaimer =
 const comparison =
   "Сравниваем утреннее АД или разницу между утром и вечером в похожих условиях. По очереди исключаем каждую ночь и скрываем неустойчивые связи. Даже устойчивое совпадение может быть случайным.";
 const baselineNote =
-  "Личная норма — медиана минимум трёх прошлых ночей с оценкой отдыха «Хорошо» или «Отлично», без отмеченных пауз и удушья.";
+  "Личный ориентир — медиана минимум трёх сопоставимых прошлых ночей с оценкой отдыха «Хорошо» или «Отлично», явными отрицательными ответами о паузах и удушье и без акустических меток пауз и циклов. Это не медицинская норма. Пропущенные ответы и измерения не означают отсутствия симптомов; отсутствие меток не исключает апноэ.";
 const selection =
   "За каждую дату начала записи берём самую длинную ночь с утренним АД. Если АД нет, берём самую длинную запись.";
 const number = (n?: number | null, digits = 1) =>
@@ -110,7 +110,7 @@ export function NightCardio({
     >
       <h3>Акустическое напряжение · {number(night?.index, 0)} / 100</h3>
       <p>
-        Личная норма {number(night?.baseline)} · разница в баллах{" "}
+        Личный ориентир {number(night?.baseline)} · разница в баллах{" "}
         {signed(night?.delta)}
       </p>
       {row?.recording.bedroomMode === "partner" && (
@@ -131,14 +131,15 @@ export function NightCardio({
         сердце. Признаки зависят от микрофона и условий записи.
       </small>
       {night?.index == null && <p>Для расчёта пока мало звуковых данных.</p>}
-      {night?.baseline == null && <p>{baselineNote}</p>}
+      <p>{baselineNote}</p>
       <p>
-        Jitter, % (ночь / норма) · {number(night?.acoustics?.jitterPct, 2)} /{" "}
+        Jitter, % (ночь / ориентир) · {number(night?.acoustics?.jitterPct, 2)} /{" "}
         {number(row?.jitterBaseline, 2)}
         <br />
-        Spectral Tilt, дБ (ночь / норма) · {number(
+        Spectral Tilt, дБ (ночь / ориентир) · {number(
           night?.acoustics?.tiltDb,
-        )} / {number(row?.tiltBaseline)}
+        )}{" "}
+        / {number(row?.tiltBaseline)}
         <br />
         Shimmer · {number(night?.acoustics?.shimmerPct, 2)} % · HNR ·{" "}
         {number(night?.acoustics?.hnrDb)} дБ
@@ -211,7 +212,7 @@ function DeviceSummary({ rows }: { rows: CardioRow[] }) {
     p ? number(p.sys) + "/" + number(p.dia) : missing;
   return (
     <section className="cardio-devices">
-      <h2>СМАД и реакция после всхрапа</h2>
+      <h2>СМАД и сопоставление по времени после звуковой метки</h2>
       <p>
         Среднее АД по манжете в мм рт. ст. Снижение верхнего АД во сне указано
         относительно бодрствования. Отрицательное значение означает рост.
@@ -402,7 +403,7 @@ body > .night-print-report.doctor-report {font:9pt/1.3 Arial,sans-serif; padding
       <p>
         Метки храпа и похожих на паузу звуков за час записи. Это не индекс
         апноэ. Для акустического напряжения, Jitter и Spectral Tilt указаны
-        значение за ночь / личная норма. {baselineNote}
+        значение за ночь / личный ориентир. {baselineNote}
       </p>
       <DeviceSummary rows={rows} />
       <footer>
@@ -600,7 +601,7 @@ export function CardioReport({
               <tr>
                 <th>Ночь</th>
                 <th>Индекс</th>
-                <th>Личная норма</th>
+                <th>Личный ориентир</th>
                 <th>Разница</th>
                 <th>АД вечером</th>
                 <th>АД утром</th>
@@ -611,7 +612,7 @@ export function CardioReport({
                 <tr key={row.recording.id}>
                   <th scope="row">{day(row.date).slice(0, 5)}</th>
                   <td data-label="Индекс">{number(row.night.index, 0)}</td>
-                  <td data-label="Личная норма">
+                  <td data-label="Личный ориентир">
                     {number(row.night.baseline)}
                   </td>
                   <td data-label="Разница">{signed(row.night.delta)}</td>
@@ -683,7 +684,7 @@ function IndexTrend({
     <figure style={{ margin: "18px 0 0" }}>
       <figcaption style={{ fontSize: 12, marginBottom: 10 }}>
         <span style={{ color: "#aa9aff" }}>▮ Индекс</span> ·{" "}
-        <span style={{ color: "#79edeb" }}>━ Личная норма</span>
+        <span style={{ color: "#79edeb" }}>━ Личный ориентир</span>
       </figcaption>
       <div
         aria-hidden="true"

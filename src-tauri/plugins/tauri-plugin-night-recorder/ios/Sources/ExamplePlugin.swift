@@ -60,6 +60,17 @@ private final class ActiveNight {
 }
 
 class ExamplePlugin: Plugin {
+    // Tauri invokes this public hook after Wry creates the native webview.
+    // Do not touch the recorder, HealthKit, alarm or IPC capabilities.
+    override func load(webview: WKWebView) {
+        DispatchQueue.main.async { [weak webview] in
+            guard let webview = webview else { return }
+            if NativeStatusBarCover.install(above: webview) == nil {
+                NSLog("XrapaNet: native status-area host unavailable")
+            }
+        }
+    }
+
     private lazy var healthReader = HealthKitNightReader()
 
     @MainActor private lazy var wakeScheduler = IOSWakeScheduler()

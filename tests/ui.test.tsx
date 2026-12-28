@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import React from "react";
 import { JSDOM } from "jsdom";
-import { IDBKeyRange, indexedDB } from "fake-indexeddb";
+import { IDBDatabase, IDBIndex, IDBKeyRange, indexedDB } from "fake-indexeddb";
 
 const dom = new JSDOM(
   '<!doctype html><html lang="ru"><head><title>ХрапаНет</title></head><body></body></html>',
@@ -1171,6 +1171,126 @@ test("an in-progress recording cannot be deleted and history refreshes after ano
   }
 });
 
+test("history audio preparation serializes repeated requests through modal close and reopen", async () => {
+  await clearTestDatabase();
+  const { render, screen, waitFor, userEvent, Home, store, act, within } =
+    await ui();
+  const night = makeNight("prepare-race", Date.now(), "ready");
+  const part = new Blob(["synthetic audio"], { type: night.mimeType });
+  await store.createRecording({ ...night, status: "recording", size: 0 });
+  await store.savePart(night.id, 0, part, night.duration / 2);
+  await store.savePart(night.id, 1, part, night.duration);
+  await store.finishRecording({ ...night, size: part.size * 2 });
+  await prepareSettings(store);
+  const originalTransaction = IDBDatabase.prototype.transaction;
+  const originalGetAll = IDBIndex.prototype.getAll;
+  const originalCreate = URL.createObjectURL;
+  let allPartReads = 0;
+  let created = 0;
+  const completions: Array<() => void> = [];
+  IDBIndex.prototype.getAll = function (...args) {
+    if (this.objectStore.name === "parts") allPartReads += 1;
+    return originalGetAll.apply(this, args);
+  };
+  IDBDatabase.prototype.transaction = function (...args) {
+    const tx = originalTransaction.apply(this, args);
+    if (
+      tx.mode === "readonly" &&
+      ["parts", "recordings", "journal"].every((name) =>
+        tx.objectStoreNames.contains(name),
+      )
+    ) {
+      // Hold only the app's completion callback; the actual synthetic IDB
+      // transaction is allowed to finish, including all part reads.
+      let handler: IDBTransaction["oncomplete"] = null;
+      Object.defineProperty(tx, "oncomplete", {
+        configurable: true,
+        set(value: IDBTransaction["oncomplete"]) {
+          handler = value;
+        },
+        get() {
+          return function (event: Event) {
+            completions.push(() => handler?.call(tx, event));
+          };
+        },
+      });
+    }
+    return tx;
+  };
+  URL.createObjectURL = (blob: Blob | MediaSource) => {
+    created += 1;
+    return originalCreate(blob);
+  };
+  const user = userEvent.setup();
+  const view = render(<Home />);
+  const open = async () => {
+    await user.click(
+      screen.getAllByRole("button", { name: "Открыть запись" })[0],
+    );
+    return await screen.findByRole("dialog");
+  };
+  const prepare = (dialog: HTMLElement) =>
+    within(dialog).getByRole("button", { name: "Подготовить аудио" });
+  try {
+    await waitForStorageInit(screen, waitFor);
+    let dialog = await open();
+    const button = prepare(dialog);
+    await act(async () => {
+      button.dispatchEvent(
+        new dom.window.MouseEvent("click", { bubbles: true }),
+      );
+      button.dispatchEvent(
+        new dom.window.MouseEvent("click", { bubbles: true }),
+      );
+    });
+    await waitFor(() => assert.ok(completions.length >= 1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    assert.equal(allPartReads, 1, "same-turn activations must allocate once");
+    assert.equal(completions.length, 1);
+    assert.equal(created, 0);
+
+    // Keep the first completion pending while explicitly closing/reopening.
+    await user.click(within(dialog).getByRole("button", { name: "Закрыть" }));
+    dialog = await open();
+    await user.click(prepare(dialog));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    assert.equal(
+      allPartReads,
+      1,
+      "a prior unfinished allocation must remain exclusive",
+    );
+    await act(async () => {
+      completions.shift()!();
+    });
+    assert.equal(
+      created,
+      0,
+      "stale completion must not publish into the reopened dialog",
+    );
+
+    // After stale completion, a fresh explicit request may proceed once.
+    await user.click(prepare(dialog));
+    await waitFor(() => assert.equal(completions.length, 1));
+    assert.equal(allPartReads, 2);
+    await act(async () => {
+      completions.shift()!();
+    });
+    await waitFor(() => assert.equal(created, 1));
+    assert.ok(within(dialog).getByRole("button", { name: "Воспроизвести" }));
+  } finally {
+    view.unmount();
+    while (completions.length) completions.shift()!();
+    IDBDatabase.prototype.transaction = originalTransaction;
+    IDBIndex.prototype.getAll = originalGetAll;
+    URL.createObjectURL = originalCreate;
+    await clearTestDatabase();
+  }
+});
+
 test("an open night closes and releases its audio URL when another tab deletes it", async () => {
   await clearTestDatabase();
   const { act } = await import("@testing-library/react");
@@ -1180,12 +1300,19 @@ test("an open night closes and releases its audio URL when another tab deletes i
     type: "audio/webm",
   });
   await store.createRecording({ ...night, status: "recording", size: 0 });
-  await store.savePart(night.id, 0, fixture, night.duration);
-  await store.finishRecording({ ...night, size: fixture.size });
+  await store.savePart(night.id, 0, fixture, night.duration / 2);
+  await store.savePart(night.id, 1, fixture, night.duration);
+  await store.finishRecording({ ...night, size: fixture.size * 2 });
   const revoked: string[] = [];
   const created: string[] = [];
   const originalRevoke = URL.revokeObjectURL;
   const originalCreate = URL.createObjectURL;
+  const originalGetAll = IDBIndex.prototype.getAll;
+  let allPartReads = 0;
+  IDBIndex.prototype.getAll = function (...args) {
+    if (this.objectStore.name === "parts") allPartReads += 1;
+    return originalGetAll.apply(this, args);
+  };
   URL.revokeObjectURL = (url: string) => revoked.push(url);
   URL.createObjectURL = (blob: Blob | MediaSource) => {
     const url = originalCreate(blob);
@@ -1200,10 +1327,25 @@ test("an open night closes and releases its audio URL when another tab deletes i
     await user.click(
       screen.getAllByRole("button", { name: "Открыть запись" })[0],
     );
-    await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    assert.equal(
+      allPartReads,
+      0,
+      "Opening details must not read the entire audio index",
+    );
+    assert.deepEqual(created, []);
+    await user.click(
+      (await import("@testing-library/react"))
+        .within(dialog)
+        .getByRole("button", { name: "Подготовить аудио" }),
+    );
     await waitFor(() =>
       assert.deepEqual(created, ["blob:https://xrapa.test/report"]),
     );
+    assert.equal(allPartReads, 1);
     await store.removeRecording(night.id);
     await act(async () => {
       window.dispatchEvent(new dom.window.Event("focus"));
@@ -1216,6 +1358,7 @@ test("an open night closes and releases its audio URL when another tab deletes i
     view.unmount();
     URL.revokeObjectURL = originalRevoke;
     URL.createObjectURL = originalCreate;
+    IDBIndex.prototype.getAll = originalGetAll;
     await clearTestDatabase();
   }
 });
@@ -1542,6 +1685,7 @@ test("history shows model-marked events and plays only their nearby audio interv
       0,
       "one acoustic timeline without duplicate charts",
     );
+    await user.click(screen.getByRole("button", { name: "Подготовить аудио" }));
     const timelinePlayer = await screen.findByRole("button", {
       name: "Воспроизвести",
     });
@@ -1752,6 +1896,7 @@ test("history shows model-marked events and plays only their nearby audio interv
       }),
     );
     const delayedDetail = await screen.findByRole("dialog");
+    await user.click(screen.getByRole("button", { name: "Подготовить аудио" }));
     const delayedPlay = await (
       await import("@testing-library/react")
     )
@@ -3081,6 +3226,9 @@ test("unreadable historical audio retains metadata and reports uncertainty in it
       .setup()
       .click(await screen.findByRole("button", { name: "Открыть запись" }));
     const detail = await screen.findByRole("dialog");
+    await userEvent
+      .setup()
+      .click(within(detail).getByRole("button", { name: "Подготовить аудио" }));
     await within(detail).findByText(
       "Не удалось прочитать сохранённые аудиофрагменты. Метаданные сохранены.",
     );
@@ -3125,6 +3273,9 @@ test("partial historical audio cannot be played against the complete timeline", 
       .setup()
       .click(await screen.findByRole("button", { name: "Открыть запись" }));
     const detail = await screen.findByRole("dialog");
+    await userEvent
+      .setup()
+      .click(within(detail).getByRole("button", { name: "Подготовить аудио" }));
     await within(detail).findByText(/Прослушивание по таймлайну отключено/);
     assert.ok(
       within(detail).getByRole("button", {
@@ -3208,6 +3359,9 @@ test("surviving audio with zero-size metadata is offered only as explicit partia
       await screen.findByRole("button", { name: "Открыть запись" }),
     );
     const detail = await screen.findByRole("dialog");
+    await userEvent
+      .setup()
+      .click(within(detail).getByRole("button", { name: "Подготовить аудио" }));
     const download = await within(detail).findByRole("button", {
       name: "Скачать доступные фрагменты",
     });

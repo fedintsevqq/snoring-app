@@ -325,7 +325,7 @@ test("BFCache pagehide/pageshow invalidates reviewed clip and all prior consent"
       .getByLabelText("Прослушать выбранный фрагмент")
       .getAttribute("src")!;
     fireEvent(
-      dom.window,
+      window,
       new dom.window.PageTransitionEvent("pagehide", { persisted: true }),
     );
     assert.ok(
@@ -334,7 +334,7 @@ test("BFCache pagehide/pageshow invalidates reviewed clip and all prior consent"
     );
     assert.ok(revoked.includes(oldUrl));
     fireEvent(
-      dom.window,
+      window,
       new dom.window.PageTransitionEvent("pageshow", { persisted: true }),
     );
     assert.ok(
@@ -380,7 +380,7 @@ test("BFCache pagehide/pageshow erases shown key but retains nonsecret receipt i
     const key = (await screen.findByLabelText("Одноразовый ключ")).textContent!;
     assert.match(key, /^[a-f0-9]{64}$/);
     fireEvent(
-      dom.window,
+      window,
       new dom.window.PageTransitionEvent("pagehide", { persisted: true }),
     );
     assert.ok(
@@ -388,7 +388,7 @@ test("BFCache pagehide/pageshow erases shown key but retains nonsecret receipt i
       "Key must be gone before pagehide returns",
     );
     fireEvent(
-      dom.window,
+      window,
       new dom.window.PageTransitionEvent("pageshow", { persisted: true }),
     );
     assert.ok(
@@ -425,11 +425,11 @@ test("leaving during an encrypted save never resurrects key, review or consent o
     );
     await waitFor(() => assert.ok(finishSave));
     fireEvent(
-      dom.window,
+      window,
       new dom.window.PageTransitionEvent("pagehide", { persisted: true }),
     );
     fireEvent(
-      dom.window,
+      window,
       new dom.window.PageTransitionEvent("pageshow", { persisted: true }),
     );
     await act(async () => finishSave!("saved"));
@@ -521,12 +521,12 @@ test("persisted pageshow is a second fail-closed guard even without observed pag
   try {
     const { screen, fireEvent } = await reviewSyntheticClip();
     fireEvent(
-      dom.window,
+      window,
       new dom.window.PageTransitionEvent("pageshow", { persisted: false }),
     );
     assert.ok(screen.queryByLabelText("Прослушать выбранный фрагмент"));
     fireEvent(
-      dom.window,
+      window,
       new dom.window.PageTransitionEvent("pageshow", { persisted: true }),
     );
     assert.ok(!screen.queryByLabelText("Прослушать выбранный фрагмент"));

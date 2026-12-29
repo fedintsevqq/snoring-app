@@ -9,6 +9,7 @@ import WebKit
     private var observers: [NSObjectProtocol] = []
     private var state = VisibilityState()
     private var lastBounds: CGRect?
+    private weak var lastWindow: UIWindow?
     private var reconciliationGeneration: UInt64 = 0
     // Opt-in native QA telemetry: geometry and reducer state only, never page data.
     private let traceEnabled = ProcessInfo.processInfo.arguments.contains("--qa-keyboard-dock-trace")
@@ -35,16 +36,48 @@ import WebKit
         var pendingDismissal: Bool { dismissalOrigin != nil }
         private var deferredHide = false
         private var nonDockedSamples = 0
+        private var rawClearUptime: TimeInterval?
+        private var explicitHideUptime: TimeInterval?
+
+        private mutating func clearRawHideProof() {
+            rawClearUptime = nil
+            explicitHideUptime = nil
+        }
+
+        private func canSettleWithZeroGuide(at now: TimeInterval?) -> Bool {
+            guard visible, sceneActive, !transitionProtected, dismissalOrigin == .explicitHide,
+                  let raw = rawClearUptime, let hide = explicitHideUptime, let now,
+                  raw.isFinite, hide.isFinite, now.isFinite,
+                  now >= max(raw, hide) else { return false }
+            // Both native notifications and the observation must belong to
+            // the same bounded reconciliation time window (not a stale hide).
+            return now - min(raw, hide) <= ReconciliationBudget.maximumDuration
+        }
 
         private mutating func clearCandidate() {
             hiding = false
             dismissalOrigin = nil
             nonDockedSamples = 0
+            clearRawHideProof()
+        }
+
+        /// A stopped generation cannot lend its raw/hide proof or samples
+        /// to a later reconciliation. Keep ordinary dismissal provenance
+        /// when all samples were observed; an interrupted run is untrusted.
+        mutating func reconciliationEnded(aborted: Bool) {
+            if aborted {
+                deferredHide = false
+                clearCandidate()
+            } else {
+                nonDockedSamples = 0
+                clearRawHideProof()
+            }
         }
 
         @discardableResult
         mutating func apply(_ event: VisibilityEvent, geometry: GeometryEvidence, isPhone: Bool,
-                            guide: GeometryEvidence? = nil) -> Bool {
+                            guide: GeometryEvidence? = nil, validatedRawClear: Bool = false,
+                            zeroGuide: Bool = false, now: TimeInterval? = nil) -> Bool {
             switch event {
             case .sceneSuspend:
                 sceneActive = false
@@ -54,10 +87,12 @@ import WebKit
             case .geometryTransition:
                 transitionProtected = visible
                 nonDockedSamples = 0
+                clearRawHideProof()
                 // A real didHide before rotation is still dismissal evidence.
                 if dismissalOrigin != .explicitHide { clearCandidate() }
             case .resume:
                 sceneActive = true
+                clearRawHideProof()
                 // Activation can precede keyboard layout. A clear guide here
                 // is not proof of dismissal; only positive evidence is final.
                 if geometry == .docked {
@@ -79,22 +114,32 @@ import WebKit
                     // The OS hides a background scene's keyboard; it may
                     // reappear when the scene activates with the field focused.
                     deferredHide = true
+                    clearRawHideProof()
                 } else {
                     // Even a protected rotation can deliver a real didHide
                     // without willHide. Retain the candidate; settle it later.
                     dismissalOrigin = .explicitHide
                     hiding = true
                     nonDockedSamples = 0
+                    if !transitionProtected, let now, now.isFinite {
+                        explicitHideUptime = now
+                    } else { clearRawHideProof() }
                 }
             case .willHide:
-                if sceneActive { hiding = true }
+                if sceneActive {
+                    hiding = true
+                    // A renewed willHide starts a new native hide sequence.
+                    clearRawHideProof()
+                }
             case .settle:
                 guard sceneActive, isPhone else { return visible }
                 if geometry == .docked {
                     visible = true
                     transitionProtected = false
                     nonDockedSamples = 0
-                } else if pendingDismissal && geometry != .ambiguous {
+                    clearRawHideProof()
+                } else if pendingDismissal &&
+                    (geometry != .ambiguous || (zeroGuide && canSettleWithZeroGuide(at: now))) {
                     nonDockedSamples += 1
                     if nonDockedSamples >= 3 {
                         visible = false
@@ -103,6 +148,9 @@ import WebKit
                     }
                 } else {
                     nonDockedSamples = 0
+                    // Invalid nonzero geometry is not the observed unavailable
+                    // CGRect.zero guide and must not extend old proof.
+                    if geometry == .ambiguous && !zeroGuide { clearRawHideProof() }
                 }
             case .willShow:
                 guard sceneActive else { return visible }
@@ -111,6 +159,14 @@ import WebKit
                 fallthrough
             case .frameWillChange, .frameDidChange:
                 guard sceneActive else { return visible }
+                if isPhone && event == .frameDidChange && geometry == .clear &&
+                    validatedRawClear && !transitionProtected && guide != .docked,
+                    let now, now.isFinite {
+                    rawClearUptime = now
+                } else if event == .frameWillChange || geometry != .clear || event == .frameDidChange {
+                    // A new frame animation must produce its own completed proof.
+                    clearRawHideProof()
+                }
                 if geometry == .docked {
                     visible = true
                     if event == .frameDidChange {
@@ -211,9 +267,26 @@ import WebKit
         return fallback
     }
 
+    /// Strictly validate the raw completed software-keyboard dismissal frame.
+    /// A stale far-off frame is not proof even if the broad classifier says
+    /// clear. The actual R9 trace had a full-width frame starting at maxY.
+    static func isValidatedRawDismissalFrame(_ frame: CGRect, in bounds: CGRect) -> Bool {
+        guard [frame.minX, frame.minY, frame.maxX, frame.maxY, frame.size.width, frame.size.height,
+               bounds.minX, bounds.minY, bounds.maxX, bounds.maxY, bounds.size.width, bounds.size.height].allSatisfy({ $0.isFinite }),
+              bounds.size.width > 0, bounds.size.height > 0,
+              frame.size.width > 0, frame.size.width <= bounds.width + 4,
+              frame.size.height > 80, frame.size.height <= bounds.height else { return false }
+        let coverage = min(frame.maxX, bounds.maxX) - max(frame.minX, bounds.minX)
+        return coverage >= bounds.width * 0.75 &&
+            frame.minY >= bounds.maxY && frame.minY <= bounds.maxY + 2
+    }
+
     private func receive(_ notification: Notification) {
         guard let webview = webview, let window = webview.window,
-              let scene = window.windowScene else { return }
+              let scene = window.windowScene else {
+            finishReconciliation(reconciliationGeneration)
+            return
+        }
         let screen = scene.screen
         let isPhone = window.traitCollection.userInterfaceIdiom == .phone
         let sceneEvent = notification.name == UIScene.willDeactivateNotification ||
@@ -225,12 +298,14 @@ import WebKit
             if let sourceScreen = notification.object as? UIScreen, sourceScreen !== screen { return }
             if (notification.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? NSNumber)?.boolValue == false { return }
         }
-        if let previous = lastBounds, previous != window.bounds, isPhone {
+        if let previous = lastBounds, isPhone,
+           previous != window.bounds || lastWindow !== window {
             state.apply(.geometryTransition, geometry: .ambiguous, isPhone: true)
             reconciliationGeneration &+= 1
             trace("bounds changed", window: window, frame: nil, guide: nil)
         }
         lastBounds = window.bounds
+        lastWindow = window
         if isPhone && !window.keyboardLayoutGuide.followsUndockedKeyboard {
             // A side obstruction during rotation need not be docked at the
             // bottom. The guide must follow undocked geometry on iPhone.
@@ -252,7 +327,8 @@ import WebKit
             return
         }
         if notification.name == UIResponder.keyboardDidHideNotification {
-            publish(state.apply(.didHide, geometry: .clear, isPhone: isPhone), in: webview)
+            publish(state.apply(.didHide, geometry: .clear, isPhone: isPhone,
+                                now: scene.activationState == .foregroundActive ? ProcessInfo.processInfo.systemUptime : nil), in: webview)
             trace("did hide", window: window, frame: nil, guide: traceEnabled ? window.keyboardLayoutGuide.layoutFrame : nil)
             if isPhone { scheduleReconciliation(in: webview, window: window) }
             return
@@ -263,7 +339,13 @@ import WebKit
             trace("will hide", window: window, frame: nil, guide: traceEnabled ? window.keyboardLayoutGuide.layoutFrame : nil)
             return
         }
-        guard let frame = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        // A new show/change notification still supersedes prior evidence
+        // when its frame is missing or malformed. Do not leave an old
+        // dismissal chain running after a potentially renewed keyboard.
+        guard let frame = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else {
+            if isPhone { finishReconciliation(reconciliationGeneration) }
+            return
+        }
         let completed = notification.name == UIResponder.keyboardDidChangeFrameNotification ||
             notification.name == UIResponder.keyboardDidShowNotification
         let converted = window.convert(frame, from: screen.coordinateSpace)
@@ -273,9 +355,12 @@ import WebKit
         let event: VisibilityEvent = completed ? .frameDidChange :
             (notification.name == UIResponder.keyboardWillShowNotification ? .willShow : .frameWillChange)
         reconciliationGeneration &+= 1
-        let visible = state.apply(event, geometry: evidence, isPhone: isPhone, guide: guideEvidence)
+        let validatedRawClear = isPhone && notification.name == UIResponder.keyboardDidChangeFrameNotification &&
+            scene.activationState == .foregroundActive && Self.isValidatedRawDismissalFrame(converted, in: window.bounds)
+        let visible = state.apply(event, geometry: evidence, isPhone: isPhone, guide: guideEvidence,
+                                  validatedRawClear: validatedRawClear, now: ProcessInfo.processInfo.systemUptime)
         if visible || completed { publish(visible, in: webview) }
-        trace("\(event)/\(evidence)", window: window, frame: converted, guide: guide)
+        trace("\(event)/\(evidence) validatedRawClear=\(validatedRawClear)", window: window, frame: converted, guide: guide)
         if isPhone && completed { scheduleReconciliation(in: webview, window: window) }
     }
 
@@ -352,15 +437,22 @@ import WebKit
                       bounds: window.bounds, remaining: 5, previousUptime: nil, budget: budget)
     }
 
-    private func finishReconciliation(_ generation: UInt64) {
-        if reconciliationGeneration == generation { reconciliationGeneration &+= 1 }
+    private func finishReconciliation(_ generation: UInt64, aborted: Bool = true) {
+        if reconciliationGeneration == generation {
+            state.reconciliationEnded(aborted: aborted)
+            reconciliationGeneration &+= 1
+        }
     }
 
     private func reconcileNext(in webview: WKWebView, window: UIWindow, generation: UInt64,
                                bounds: CGRect, remaining: Int, previousUptime: TimeInterval?,
                                budget: ReconciliationBudget) {
         guard reconciliationGeneration == generation else { return }
-        guard remaining > 0, budget.canSchedule(at: ProcessInfo.processInfo.systemUptime) else {
+        guard remaining > 0 else {
+            finishReconciliation(generation, aborted: false)
+            return
+        }
+        guard budget.canSchedule(at: ProcessInfo.processInfo.systemUptime) else {
             finishReconciliation(generation)
             return
         }
@@ -414,7 +506,8 @@ import WebKit
             }
             let guide = window.keyboardLayoutGuide.layoutFrame
             let evidence = Self.guideEvidence(guide, in: window.bounds)
-            self.publish(self.state.apply(.settle, geometry: evidence, isPhone: true), in: webview)
+            self.publish(self.state.apply(.settle, geometry: evidence, isPhone: true,
+                                            zeroGuide: guide == .zero, now: now), in: webview)
             self.trace("settle", window: window, frame: nil, guide: guide)
             self.reconcileNext(in: webview, window: window, generation: generation,
                                bounds: bounds, remaining: remaining - 1,

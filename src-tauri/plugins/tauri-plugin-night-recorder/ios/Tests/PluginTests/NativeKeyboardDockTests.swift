@@ -281,6 +281,203 @@ final class NativeKeyboardDockTests: XCTestCase {
         XCTAssertFalse(delayed.consume(at: .nan))
     }
 
+    @MainActor func testObservedR9RawDidHideZeroGuideRecoversOnlyAfterThirdSettledSample() {
+        // Exact R9 trace relative to 02:44:04 local: completed raw clear +
+        // duplicate didHide, then five CGRect.zero guide observations.
+        let bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let raw = CGRect(x: 0, y: 844, width: 390, height: 376)
+        let valid = NativeKeyboardDock.isValidatedRawDismissalFrame(raw, in: bounds)
+        XCTAssertTrue(valid)
+        XCTAssertEqual(NativeKeyboardDock.guideEvidence(.zero, in: bounds), .ambiguous)
+        var state = NativeKeyboardDock.VisibilityState()
+        XCTAssertTrue(state.apply(.willShow, geometry: .docked, isPhone: true))
+        XCTAssertTrue(state.apply(.frameWillChange, geometry: .clear, isPhone: true, now: 0.250))
+        XCTAssertTrue(state.apply(.willHide, geometry: .ambiguous, isPhone: true, now: 0.251))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: valid, now: 0.787))
+        XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 0.787))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: valid, now: 0.791))
+        XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 0.792))
+        XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 0.943))
+        XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 1.257))
+        XCTAssertFalse(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 1.572))
+        XCTAssertFalse(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 1.886))
+        XCTAssertFalse(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 2.200))
+    }
+
+    @MainActor func testZeroGuideAloneOrMissingHideProofNeverRestoresDock() {
+        for hasRawProof in [false, true] {
+            var state = NativeKeyboardDock.VisibilityState()
+            XCTAssertTrue(state.apply(.willShow, geometry: .docked, isPhone: true))
+            XCTAssertTrue(state.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: hasRawProof, now: 10))
+            if !hasRawProof {
+                XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 10.1))
+            }
+            // In one case only explicit hide, in the other only validated raw
+            // completed clear. Neither is sufficient with an unavailable guide.
+            for now in [10.4, 10.8, 11.2, 11.6, 12.0] {
+                XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: now))
+            }
+        }
+        var state = NativeKeyboardDock.VisibilityState()
+        XCTAssertTrue(state.apply(.willShow, geometry: .docked, isPhone: true))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: true, now: 10))
+        XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 10.1))
+        // Nonzero ambiguous guide is not the observed unavailable zero guide.
+        XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: false, now: 10.4))
+        for now in [10.8, 11.2, 11.6] {
+            XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: now))
+        }
+    }
+
+    @MainActor func testRawDismissalFrameStrictCurrentBoundsValidation() {
+        let bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let valid = CGRect(x: 0, y: 844, width: 390, height: 376)
+        XCTAssertTrue(NativeKeyboardDock.isValidatedRawDismissalFrame(valid, in: bounds))
+        XCTAssertTrue(NativeKeyboardDock.isValidatedRawDismissalFrame(CGRect(x: 97.5, y: 845, width: 292.5, height: 376), in: bounds))
+        for frame in [
+            CGRect(x: 0, y: 1288, width: 390, height: 376),
+            CGRect(x: 0, y: 843, width: 390, height: 376),
+            CGRect(x: 0, y: 844, width: 1, height: 376),
+            CGRect(x: 500, y: 844, width: 390, height: 376),
+            CGRect(x: 0, y: 844, width: 390, height: 44),
+            CGRect(x: 0, y: 844, width: 390, height: 900),
+            CGRect(x: 0, y: 844, width: 844, height: 376),
+            CGRect(x: 390, y: 844, width: -390, height: 376),
+            CGRect(x: CGFloat.nan, y: 844, width: 390, height: 376),
+            .zero
+        ] {
+            XCTAssertFalse(NativeKeyboardDock.isValidatedRawDismissalFrame(frame, in: bounds))
+        }
+        let translated = CGRect(x: 50, y: 20, width: 844, height: 390)
+        XCTAssertTrue(NativeKeyboardDock.isValidatedRawDismissalFrame(CGRect(x: 50, y: 410, width: 844, height: 180), in: translated))
+    }
+
+    @MainActor func testRotationInactiveAndPositiveEvidenceInvalidateRawHideProof() {
+        let invalidations: [NativeKeyboardDock.VisibilityEvent] = [.geometryTransition, .sceneSuspend, .resume, .willShow, .frameDidChange, .settle]
+        for event in invalidations {
+            var state = NativeKeyboardDock.VisibilityState()
+            XCTAssertTrue(state.apply(.willShow, geometry: .docked, isPhone: true))
+            XCTAssertTrue(state.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: true, now: 20))
+            XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 20.1))
+            let evidence: NativeKeyboardDock.GeometryEvidence = [.willShow, .frameDidChange, .settle].contains(event) ? .docked : .ambiguous
+            XCTAssertTrue(state.apply(event, geometry: evidence, isPhone: true, now: 20.2))
+            if event == .sceneSuspend {
+                XCTAssertTrue(state.apply(.resume, geometry: .ambiguous, isPhone: true, now: 20.3))
+            }
+            for now in [20.5, 20.9, 21.3] {
+                XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: now))
+            }
+        }
+        var protected = NativeKeyboardDock.VisibilityState()
+        XCTAssertTrue(protected.apply(.willShow, geometry: .docked, isPhone: true))
+        XCTAssertTrue(protected.apply(.geometryTransition, geometry: .ambiguous, isPhone: true))
+        XCTAssertTrue(protected.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: true, now: 30))
+        XCTAssertTrue(protected.apply(.didHide, geometry: .clear, isPhone: true, now: 30.1))
+        for now in [30.4, 30.8, 31.2] {
+            XCTAssertTrue(protected.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: now))
+        }
+    }
+
+    @MainActor func testStaleRawProofAndRenewedWillHideCannotPairWithOldEvidence() {
+        var stale = NativeKeyboardDock.VisibilityState()
+        XCTAssertTrue(stale.apply(.willShow, geometry: .docked, isPhone: true))
+        XCTAssertTrue(stale.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: true, now: 1))
+        XCTAssertTrue(stale.apply(.didHide, geometry: .clear, isPhone: true, now: 6))
+        for now in [6.3, 6.7, 7.1] {
+            XCTAssertTrue(stale.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: now))
+        }
+        var renewed = NativeKeyboardDock.VisibilityState()
+        XCTAssertTrue(renewed.apply(.willShow, geometry: .docked, isPhone: true))
+        XCTAssertTrue(renewed.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: true, now: 10))
+        XCTAssertTrue(renewed.apply(.didHide, geometry: .clear, isPhone: true, now: 10.1))
+        XCTAssertTrue(renewed.apply(.willHide, geometry: .ambiguous, isPhone: true, now: 10.2))
+        XCTAssertTrue(renewed.apply(.didHide, geometry: .clear, isPhone: true, now: 10.3))
+        for now in [10.6, 11.0, 11.4] {
+            XCTAssertTrue(renewed.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: now))
+        }
+        var newFrame = NativeKeyboardDock.VisibilityState()
+        XCTAssertTrue(newFrame.apply(.willShow, geometry: .docked, isPhone: true))
+        XCTAssertTrue(newFrame.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: true, now: 20))
+        XCTAssertTrue(newFrame.apply(.didHide, geometry: .clear, isPhone: true, now: 20.1))
+        XCTAssertTrue(newFrame.apply(.frameWillChange, geometry: .clear, isPhone: true, now: 20.2))
+        XCTAssertTrue(newFrame.apply(.didHide, geometry: .clear, isPhone: true, now: 20.3))
+        for now in [20.6, 21.0, 21.4] {
+            XCTAssertTrue(newFrame.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: now))
+        }
+    }
+
+    @MainActor func testExplicitHideBeforeRawCompletionCanPairWithinActiveStableWindow() {
+        var state = NativeKeyboardDock.VisibilityState()
+        XCTAssertTrue(state.apply(.willShow, geometry: .docked, isPhone: true))
+        XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 40))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: true, now: 40.1))
+        XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 40.4))
+        XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 40.8))
+        XCTAssertFalse(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 41.2))
+    }
+
+    @MainActor func testAbortedGenerationCannotLendRawOrHideProofToLaterDismissal() {
+        // Missing scene notifications do not preserve proof after a callback
+        // itself detects detached/inactive window or an exhausted deadline.
+        for rawFirst in [true, false] {
+            var state = NativeKeyboardDock.VisibilityState()
+            XCTAssertTrue(state.apply(.willShow, geometry: .docked, isPhone: true))
+            if rawFirst {
+                XCTAssertTrue(state.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: true, now: 10))
+            } else {
+                XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 10))
+            }
+            state.reconciliationEnded(aborted: true)
+            XCTAssertFalse(state.pendingDismissal)
+            if rawFirst {
+                XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 10.1))
+            } else {
+                XCTAssertTrue(state.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: true, now: 10.1))
+            }
+            for now in [10.4, 10.8, 11.2] {
+                XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: now))
+            }
+        }
+    }
+
+    @MainActor func testMissingFrameNewEventCancelsPriorProofAndPartialSamples() {
+        for _ in [NativeKeyboardDock.VisibilityEvent.willShow, .frameWillChange] {
+            var state = NativeKeyboardDock.VisibilityState()
+            XCTAssertTrue(state.apply(.willShow, geometry: .docked, isPhone: true))
+            XCTAssertTrue(state.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: true, now: 20))
+            XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 20.1))
+            XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 20.4))
+            XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 20.8))
+            // receive() cancels the current generation before returning on
+            // either malformed notification. Source guard checks that wiring.
+            state.reconciliationEnded(aborted: true)
+            XCTAssertFalse(state.pendingDismissal)
+            XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 21.2))
+            XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 21.3))
+            for now in [21.6, 22.0, 22.4] {
+                XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: now))
+            }
+        }
+    }
+
+    @MainActor func testNormalEndRetiresProofAndSamplesButKeepsOrdinaryDismissalCandidate() {
+        var state = NativeKeyboardDock.VisibilityState()
+        XCTAssertTrue(state.apply(.willShow, geometry: .docked, isPhone: true))
+        XCTAssertTrue(state.apply(.frameDidChange, geometry: .clear, isPhone: true, validatedRawClear: true, now: 30))
+        XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 30.1))
+        XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 30.4))
+        XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 30.8))
+        state.reconciliationEnded(aborted: false)
+        XCTAssertEqual(state.dismissalOrigin, .explicitHide)
+        XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: 31.2))
+        XCTAssertTrue(state.apply(.didHide, geometry: .clear, isPhone: true, now: 31.3))
+        for now in [31.6, 32.0, 32.4] {
+            XCTAssertTrue(state.apply(.settle, geometry: .ambiguous, isPhone: true, zeroGuide: true, now: now))
+        }
+        // A future real anchored guide can still confirm ordinary absence.
+        assertSettledDismissal(&state)
+    }
+
     @MainActor func testIPadFloatingFrameStillRestoresDock() {
         var state = NativeKeyboardDock.VisibilityState()
         let bounds = CGRect(x: 0, y: 0, width: 1024, height: 1366)

@@ -91,11 +91,11 @@ test("iPhone protects keyboard visibility across rotation, inactive and resume u
   assert.match(source, /window\.bounds != bounds/);
   assert.match(
     source,
-    /self\.state\.apply\(\.settle, geometry: evidence, isPhone: true\)/,
+    /self\.state\.apply\(\.settle, geometry: evidence, isPhone: true,\s*zeroGuide: guide == \.zero, now: now\)/,
   );
   assert.match(
     source,
-    /let visible = state\.apply\(event, geometry: evidence, isPhone: isPhone, guide: guideEvidence\)/,
+    /let visible = state\.apply\(event, geometry: evidence, isPhone: isPhone, guide: guideEvidence,\s*validatedRawClear: validatedRawClear, now: ProcessInfo\.processInfo\.systemUptime\)/,
   );
   assert.match(source, /publish\(visible, in: webview\)/);
 });
@@ -213,4 +213,123 @@ test("geometry rebases and spacing retries share finite monotonic attempt and de
     .split("private func reconcileNext(")[1]
     .split("private func trace(")[0];
   assert.doesNotMatch(inner, /scheduleReconciliation\(/);
+});
+
+test("zero guide fallback requires recent explicit native hide and validated completed raw clear in stable scene", () => {
+  const source = readFileSync(ios + "NativeKeyboardDock.swift", "utf8");
+  assert.match(source, /private var rawClearUptime: TimeInterval\?/);
+  assert.match(source, /private var explicitHideUptime: TimeInterval\?/);
+  assert.match(
+    source,
+    /guard visible, sceneActive, !transitionProtected, dismissalOrigin == \.explicitHide/,
+  );
+  assert.match(
+    source,
+    /let raw = rawClearUptime, let hide = explicitHideUptime, let now/,
+  );
+  assert.match(source, /now >= max\(raw, hide\)/);
+  assert.match(
+    source,
+    /now - min\(raw, hide\) <= ReconciliationBudget\.maximumDuration/,
+  );
+  assert.match(
+    source,
+    /if !transitionProtected, let now, now\.isFinite \{\s*explicitHideUptime = now/,
+  );
+  assert.match(
+    source,
+    /validatedRawClear && !transitionProtected && guide != \.docked,[\s\S]*?rawClearUptime = now/,
+  );
+  assert.match(source, /zeroGuide && canSettleWithZeroGuide\(at: now\)/);
+  assert.match(
+    source,
+    /notification\.name == UIResponder\.keyboardDidChangeFrameNotification &&\s*scene\.activationState == \.foregroundActive && Self\.isValidatedRawDismissalFrame/,
+  );
+  assert.match(source, /zeroGuide: guide == \.zero, now: now/);
+  assert.doesNotMatch(source, /if frame == \.zero \{ return \.clear \}/);
+});
+
+test("raw dismissal frame proof requires finite full-width geometry adjacent to current window bottom and resets on invalidation", () => {
+  const source = readFileSync(ios + "NativeKeyboardDock.swift", "utf8");
+  const predicate = source
+    .split("static func isValidatedRawDismissalFrame(")[1]
+    .split("private func receive(")[0];
+  assert.match(
+    predicate,
+    /frame\.size\.width > 0, frame\.size\.width <= bounds\.width \+ 4/,
+  );
+  assert.match(
+    predicate,
+    /frame\.size\.height > 80, frame\.size\.height <= bounds\.height/,
+  );
+  assert.match(predicate, /coverage >= bounds\.width \* 0\.75/);
+  assert.match(
+    predicate,
+    /frame\.minY >= bounds\.maxY && frame\.minY <= bounds\.maxY \+ 2/,
+  );
+  assert.match(source, /lastWindow !== window/);
+  assert.match(
+    source,
+    /case \.geometryTransition:[\s\S]*?clearRawHideProof\(\)/,
+  );
+  assert.match(source, /case \.resume:[\s\S]*?clearRawHideProof\(\)/);
+  assert.match(source, /case \.willHide:[\s\S]*?clearRawHideProof\(\)/);
+  assert.match(
+    source,
+    /private mutating func clearCandidate\(\)[\s\S]*?clearRawHideProof\(\)/,
+  );
+  assert.match(
+    source,
+    /if geometry == \.ambiguous && !zeroGuide \{ clearRawHideProof\(\) \}/,
+  );
+  assert.match(
+    source,
+    /else if event == \.frameWillChange \|\| geometry != \.clear \|\| event == \.frameDidChange \{[\s\S]*?clearRawHideProof\(\)/,
+  );
+});
+
+test("every current-generation reconciliation finish invalidates raw-hide evidence and samples, abort also cancels candidate", () => {
+  const source = readFileSync(ios + "NativeKeyboardDock.swift", "utf8");
+  const end = source
+    .split("mutating func reconciliationEnded(")[1]
+    ?.split("@discardableResult")[0];
+  assert.ok(end);
+  assert.match(
+    end,
+    /if aborted \{[\s\S]*?deferredHide = false[\s\S]*?clearCandidate\(\)/,
+  );
+  assert.match(
+    end,
+    /else \{[\s\S]*?nonDockedSamples = 0[\s\S]*?clearRawHideProof\(\)/,
+  );
+  const finish = source
+    .split("private func finishReconciliation(")[1]
+    .split("private func reconcileNext(")[0];
+  assert.match(
+    finish,
+    /if reconciliationGeneration == generation \{\s*state\.reconciliationEnded\(aborted: aborted\)\s*reconciliationGeneration &\+= 1/,
+  );
+  assert.match(
+    source,
+    /guard remaining > 0 else \{\s*finishReconciliation\(generation, aborted: false\)/,
+  );
+  assert.match(
+    source,
+    /guard budget\.canSchedule\(at: ProcessInfo\.processInfo\.systemUptime\) else \{\s*finishReconciliation\(generation\)/,
+  );
+});
+
+test("missing keyboard frame invalidates previous dismissal and cancels pending samples before returning", () => {
+  const source = readFileSync(ios + "NativeKeyboardDock.swift", "utf8");
+  const receive = source
+    .split("private func receive(")[1]
+    .split("static func guideEvidence(")[0];
+  assert.match(
+    receive,
+    /guard let frame = [^\n]*keyboardFrameEndUserInfoKey[^\n]* else \{\s*if isPhone \{ finishReconciliation\(reconciliationGeneration\) \}\s*return\s*\}/,
+  );
+  assert.match(
+    receive,
+    /guard let webview = webview, let window = webview\.window,\s*let scene = window\.windowScene else \{\s*finishReconciliation\(reconciliationGeneration\)\s*return/,
+  );
 });
